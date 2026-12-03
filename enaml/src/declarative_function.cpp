@@ -111,7 +111,7 @@ _Invoke( PyObject* func, PyObject* key, PyObject* self, PyObject* args,
     if ( !empty )
         return 0;
     PyObject* d_storage_get_args[] = { d_storage.get(), key, empty.get() };
-    cppy::ptr f_locals( PyObject_VectorcallMethod( get_str, d_storage_get_args, 2 | PY_VECTORCALL_ARGUMENTS_OFFSET, 0 ) );
+    cppy::ptr f_locals( PyObject_VectorcallMethod( get_str, d_storage_get_args, 3 | PY_VECTORCALL_ARGUMENTS_OFFSET, 0 ) );
     if ( !f_locals )
         return 0;
     PyObject* dynamicscope_args[] = { self, f_locals.get(), f_globals.get(), f_builtins.get() };
