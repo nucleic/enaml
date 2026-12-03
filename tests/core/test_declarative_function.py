@@ -274,6 +274,28 @@ def test_invoking_broken_dfunc(attribute):
     assert attribute in excinfo.exconly()
 
 
+def test_invoking_dfunc_without_stored_scope():
+    """Test invoking a declarative function whose scope is not in _d_storage.
+
+    The function should run with an empty local scope, as it does once its
+    object has been destroyed (destroy clears _d_storage).
+
+    """
+    source = dedent("""    from enaml.widgets.window import Window
+
+    enamldef MyWindow(Window): main:
+        attr value = 1
+
+        func call():
+            return self.value
+
+    """)
+    tester = compile_source(source, 'MyWindow')()
+    assert tester.call() == 1
+    tester.destroy()
+    assert tester.call() == 1
+
+
 def test_traversing_bound_method():
     """Test traversing a bound method.
 
