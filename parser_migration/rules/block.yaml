@@ -25,31 +25,38 @@ evidence:
   ast_references: []
   version_gates: []
 migration:
-  status: "needs-review"
+  status: "confirmed"
   classification:
     suggested: "recursive-descent"
-    confirmed: null
+    confirmed: "recursive-descent"
   parser:
-    entry: null
+    entry: "parse_suite"
     strategy: "recursive-descent"
     binding_power: null
     associativity: null
     expression_context: null
   syntax:
-    nodes: []
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    nodes:
+      - "SUITE"
+      - "STMT_LIST"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NEWLINE"
+      - "SIMPLE_STMT"
+    follow_tokens:
+      - "DEDENT"
+      - "EOF"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
     route: "no-ast"
-    reviewed: false
+    reviewed: true
   tests:
-    valid_fixtures: []
+    valid_fixtures:
+      - "tests/core/parser/valid/python/statements"
     invalid_fixtures: []
-    round_trip: false
+    round_trip: true
     precedence: false
     version_gate: false
   review:

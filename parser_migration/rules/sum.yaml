@@ -32,7 +32,7 @@ evidence:
     - "Sub"
   version_gates: []
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "pratt-infix"
     confirmed: "pratt-infix"
@@ -61,7 +61,8 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/python/expressions/binary_operators.py"
-    invalid_fixtures: []
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/malformed/missing_comma_after_first_expression.py"
     round_trip: true
     precedence: true
     version_gate: false

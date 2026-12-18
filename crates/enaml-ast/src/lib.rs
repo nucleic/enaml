@@ -1,0 +1,659 @@
+use enaml_parser::parse_expression;
+use enaml_syntax::{SyntaxKind, SyntaxNode};
+use pyo3::exceptions::PySyntaxError;
+use pyo3::prelude::*;
+use pyo3::types::{PyBool, PyDict, PyDictMethods, PyList, PyModule};
+use rowan::NodeOrToken;
+
+#[derive(Debug, Clone)]
+struct LineIndex {
+    line_starts: Vec<usize>,
+}
+
+impl LineIndex {
+    fn new(source: &str) -> Self {
+        let mut line_starts = vec![0];
+        for (offset, byte) in source.bytes().enumerate() {
+            if byte == b'\n' || (byte == b'\r' && source.as_bytes().get(offset + 1) != Some(&b'\n'))
+            {
+                line_starts.push(offset + 1);
+            }
+        }
+        Self { line_starts }
+    }
+
+    fn position(&self, offset: usize) -> (usize, usize) {
+        let line_index = self
+            .line_starts
+            .partition_point(|&start| start <= offset)
+            .saturating_sub(1);
+        let line_start = self.line_starts[line_index];
+        (line_index + 1, offset.saturating_sub(line_start))
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SourceRange {
+    start: (usize, usize),
+    end: (usize, usize),
+}
+
+struct AstConversion<'py> {
+    py: Python<'py>,
+    ast: Bound<'py, PyModule>,
+    line_index: LineIndex,
+}
+
+impl<'py> AstConversion<'py> {
+    fn new(py: Python<'py>, source: &str) -> PyResult<Self> {
+        Ok(Self {
+            py,
+            ast: PyModule::import(py, "ast")?,
+            line_index: LineIndex::new(source),
+        })
+    }
+
+    fn constructor(
+        &self,
+        name: &str,
+        fields: &[(&str, Bound<'py, PyAny>)],
+        range: SourceRange,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let constructor = self.ast.getattr(name)?;
+        let kwargs = PyDict::new(self.py);
+        for (key, value) in fields {
+            kwargs.set_item(*key, value)?;
+        }
+        kwargs.set_item("lineno", range.start.0)?;
+        kwargs.set_item("col_offset", range.start.1)?;
+        kwargs.set_item("end_lineno", range.end.0)?;
+        kwargs.set_item("end_col_offset", range.end.1)?;
+        constructor.call((), Some(&kwargs))
+    }
+
+    fn semantic_range(&self, node: &SyntaxNode) -> SourceRange {
+        let mut first: Option<usize> = None;
+        let mut last: Option<usize> = None;
+
+        for element in node.descendants_with_tokens() {
+            if let NodeOrToken::Token(token) = element
+                && !matches!(
+                    token.kind(),
+                    SyntaxKind::Whitespace
+                        | SyntaxKind::Comment
+                        | SyntaxKind::Nl
+                        | SyntaxKind::Newline
+                        | SyntaxKind::Indent
+                        | SyntaxKind::Dedent
+                )
+            {
+                let range = token.text_range();
+                let start = u32::from(range.start()) as usize;
+                let end = u32::from(range.end()) as usize;
+                first.get_or_insert(start);
+                last = Some(end);
+            }
+        }
+
+        let (start_offset, end_offset) = match (first, last) {
+            (Some(start), Some(end)) => (start, end),
+            _ => {
+                let range = node.text_range();
+                (
+                    u32::from(range.start()) as usize,
+                    u32::from(range.end()) as usize,
+                )
+            }
+        };
+        SourceRange {
+            start: self.line_index.position(start_offset),
+            end: self.line_index.position(end_offset),
+        }
+    }
+
+    fn range_cover_nodes(&self, first: &SyntaxNode, last: &SyntaxNode) -> SourceRange {
+        let first = self.semantic_range(first);
+        let last = self.semantic_range(last);
+        SourceRange {
+            start: first.start,
+            end: last.end,
+        }
+    }
+
+    fn token_range(&self, range: rowan::TextRange) -> SourceRange {
+        let start = u32::from(range.start()) as usize;
+        let end = u32::from(range.end()) as usize;
+        SourceRange {
+            start: self.line_index.position(start),
+            end: self.line_index.position(end),
+        }
+    }
+
+    fn lower_expression(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        match node.kind() {
+            SyntaxKind::NameExpr => self.lower_name(node),
+            SyntaxKind::LiteralExpr => self.lower_literal(node),
+            SyntaxKind::StringExpr => self.lower_string(node),
+            SyntaxKind::BinaryExpr => self.lower_binary(node),
+            SyntaxKind::UnaryExpr => self.lower_unary(node),
+            SyntaxKind::GroupExpr => self.lower_group(node),
+            SyntaxKind::TupleExpr => self.lower_tuple(node),
+            SyntaxKind::ListExpr => self.lower_list(node),
+            SyntaxKind::DictExpr => self.lower_dict(node),
+            SyntaxKind::SetExpr => self.lower_set(node),
+            SyntaxKind::CallExpr => self.lower_call(node),
+            SyntaxKind::AttrExpr => self.lower_attr(node),
+            SyntaxKind::IndexExpr => self.lower_subscript(node),
+            SyntaxKind::ErrorNode => Err(PySyntaxError::new_err(
+                "cannot lower an expression containing an ERROR node",
+            )),
+            other => Err(PySyntaxError::new_err(format!(
+                "unsupported expression syntax node: {other:?}"
+            ))),
+        }
+    }
+
+    fn lower_name(&self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let token = node
+            .descendants_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token)
+                    if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+                {
+                    Some(token)
+                }
+                _ => None,
+            })
+            .ok_or_else(|| PySyntaxError::new_err("missing name token"))?;
+        let load = self.ast.getattr("Load")?.call0()?;
+        self.constructor(
+            "Name",
+            &[
+                (
+                    "id",
+                    token.text().to_string().into_pyobject(self.py)?.into_any(),
+                ),
+                ("ctx", load),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_literal(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let token = node
+            .descendants_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token) => Some(token),
+                _ => None,
+            })
+            .ok_or_else(|| PySyntaxError::new_err("missing literal token"))?;
+
+        let value = match token.kind() {
+            SyntaxKind::TrueKw => PyBool::new(self.py, true).to_owned().into_any(),
+            SyntaxKind::FalseKw => PyBool::new(self.py, false).to_owned().into_any(),
+            SyntaxKind::NoneKw => self.py.None().into_bound(self.py),
+            SyntaxKind::Ellipsis => pyo3::types::PyEllipsis::get(self.py).to_owned().into_any(),
+            SyntaxKind::Number => {
+                let literal_eval = self.ast.getattr("literal_eval")?;
+                literal_eval.call1((token.text().to_string(),))?
+            }
+            _ => {
+                return Err(PySyntaxError::new_err(format!(
+                    "unsupported literal token: {:?}",
+                    token.kind()
+                )));
+            }
+        };
+        self.constructor("Constant", &[("value", value)], self.semantic_range(node))
+    }
+
+    fn lower_string(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let mut segment = None;
+        for element in node.descendants_with_tokens() {
+            if let NodeOrToken::Token(token) = element
+                && matches!(token.kind(), SyntaxKind::String)
+            {
+                let literal_eval = self.ast.getattr("literal_eval")?;
+                segment = Some(literal_eval.call1((token.text().to_string(),))?);
+                break;
+            }
+        }
+        let value = segment.ok_or_else(|| PySyntaxError::new_err("missing string token"))?;
+        self.constructor("Constant", &[("value", value)], self.semantic_range(node))
+    }
+
+    fn lower_unary(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let operator_token = node
+            .descendants_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token)
+                    if matches!(
+                        token.kind(),
+                        SyntaxKind::Plus | SyntaxKind::Minus | SyntaxKind::Tilde
+                    ) =>
+                {
+                    Some(token)
+                }
+                _ => None,
+            })
+            .ok_or_else(|| PySyntaxError::new_err("missing unary operator"))?;
+        let operand = node
+            .children()
+            .next()
+            .ok_or_else(|| PySyntaxError::new_err("missing unary operand"))?;
+        let operand = self.lower_expression(&operand)?;
+        let operator = match operator_token.kind() {
+            SyntaxKind::Plus => self.ast.getattr("UAdd")?.call0()?,
+            SyntaxKind::Minus => self.ast.getattr("USub")?.call0()?,
+            SyntaxKind::Tilde => self.ast.getattr("Invert")?.call0()?,
+            _ => unreachable!(),
+        };
+        self.constructor(
+            "UnaryOp",
+            &[("op", operator), ("operand", operand)],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_binary(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let children: Vec<_> = node.children().collect();
+        if children.len() != 2 {
+            return Err(PySyntaxError::new_err(
+                "binary expression requires a left and right operand",
+            ));
+        }
+        let left = self.lower_expression(&children[0])?;
+        let right = self.lower_expression(&children[1])?;
+
+        let operator_token = node
+            .children_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token) if is_binary_operator(token.kind()) => Some(token),
+                _ => None,
+            })
+            .ok_or_else(|| PySyntaxError::new_err("missing binary operator"))?;
+        let operator_name = binary_operator_name(operator_token.kind())
+            .ok_or_else(|| PySyntaxError::new_err("unsupported binary operator"))?;
+        let operator = self.ast.getattr(operator_name)?.call0()?;
+        self.constructor(
+            "BinOp",
+            &[("left", left), ("op", operator), ("right", right)],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_group(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let child = node
+            .children()
+            .next()
+            .ok_or_else(|| PySyntaxError::new_err("missing grouped expression"))?;
+        self.lower_expression(&child)
+    }
+
+    fn lower_tuple(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let mut elts = Vec::new();
+        for child in node.children() {
+            if is_expression_kind(child.kind()) {
+                elts.push(self.lower_expression(&child)?);
+            }
+        }
+        let elts = PyList::new(self.py, elts)?;
+        let load = self.ast.getattr("Load")?.call0()?;
+        self.constructor(
+            "Tuple",
+            &[("elts", elts.into_any()), ("ctx", load)],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_list(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let mut elts = Vec::new();
+        for child in node.children() {
+            if is_expression_kind(child.kind()) {
+                elts.push(self.lower_expression(&child)?);
+            }
+        }
+        let elts = PyList::new(self.py, elts)?;
+        let load = self.ast.getattr("Load")?.call0()?;
+        self.constructor(
+            "List",
+            &[("elts", elts.into_any()), ("ctx", load)],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_set(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let mut elts = Vec::new();
+        for child in node.children() {
+            if is_expression_kind(child.kind()) {
+                elts.push(self.lower_expression(&child)?);
+            }
+        }
+        let elts = PyList::new(self.py, elts)?;
+        self.constructor(
+            "Set",
+            &[("elts", elts.into_any())],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_dict(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let children: Vec<_> = node.children().collect();
+        let mut keys = Vec::new();
+        let mut values = Vec::new();
+        let mut saw_colon = false;
+        for child in &children {
+            if is_expression_kind(child.kind()) {
+                if saw_colon {
+                    values.push(self.lower_expression(child)?);
+                    saw_colon = false;
+                } else {
+                    keys.push(self.lower_expression(child)?);
+                    saw_colon = true;
+                }
+            }
+        }
+        let keys = PyList::new(self.py, keys)?;
+        let values = PyList::new(self.py, values)?;
+        self.constructor(
+            "Dict",
+            &[("keys", keys.into_any()), ("values", values.into_any())],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_call(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let elements: Vec<_> = node.children_with_tokens().collect();
+        let callee_index = elements
+            .iter()
+            .position(|element| matches!(element, NodeOrToken::Node(child) if is_expression_kind(child.kind())))
+            .ok_or_else(|| PySyntaxError::new_err("missing call callee"))?;
+        let callee = match &elements[callee_index] {
+            NodeOrToken::Node(callee) => self.lower_expression(callee)?,
+            NodeOrToken::Token(_) => unreachable!(),
+        };
+
+        let mut args = Vec::new();
+        let mut keywords = Vec::new();
+        let mut index = callee_index + 1;
+        let mut pending_star: Option<SourceRange> = None;
+        let mut pending_double_star: Option<SourceRange> = None;
+
+        while index < elements.len() {
+            match &elements[index] {
+                NodeOrToken::Token(token) if token.kind() == SyntaxKind::Star => {
+                    pending_star = Some(self.token_range(token.text_range()));
+                    index += 1;
+                }
+                NodeOrToken::Token(token) if token.kind() == SyntaxKind::StarStar => {
+                    pending_double_star = Some(self.token_range(token.text_range()));
+                    index += 1;
+                }
+                NodeOrToken::Node(child) if is_expression_kind(child.kind()) => {
+                    if let Some(star_range) = pending_star.take() {
+                        let value = self.lower_expression(child)?;
+                        let load = self.ast.getattr("Load")?.call0()?;
+                        let mut range = star_range;
+                        range.end = self.semantic_range(child).end;
+                        let starred =
+                            self.constructor("Starred", &[("value", value), ("ctx", load)], range)?;
+                        args.push(starred);
+                        index += 1;
+                        continue;
+                    }
+                    if let Some(star_range) = pending_double_star.take() {
+                        let value = self.lower_expression(child)?;
+                        let mut range = star_range;
+                        range.end = self.semantic_range(child).end;
+                        let keyword = self.constructor(
+                            "keyword",
+                            &[
+                                ("arg", self.py.None().into_bound(self.py)),
+                                ("value", value),
+                            ],
+                            range,
+                        )?;
+                        keywords.push(keyword);
+                        index += 1;
+                        continue;
+                    }
+
+                    let is_keyword = index + 1 < elements.len()
+                        && matches!(
+                            &elements[index + 1],
+                            NodeOrToken::Token(token) if token.kind() == SyntaxKind::Equal
+                        );
+                    if is_keyword && child.kind() == SyntaxKind::NameExpr {
+                        let name = child
+                            .descendants_with_tokens()
+                            .find_map(|element| match element {
+                                NodeOrToken::Token(token)
+                                    if matches!(token.kind(), SyntaxKind::Ident) =>
+                                {
+                                    Some(token.text().to_string())
+                                }
+                                _ => None,
+                            })
+                            .ok_or_else(|| PySyntaxError::new_err("missing keyword name"))?;
+                        index += 2;
+                        if index >= elements.len() {
+                            return Err(PySyntaxError::new_err("missing keyword value"));
+                        }
+                        let value_node = match &elements[index] {
+                            NodeOrToken::Node(value) if is_expression_kind(value.kind()) => value,
+                            _ => {
+                                return Err(PySyntaxError::new_err(
+                                    "missing keyword value expression",
+                                ));
+                            }
+                        };
+                        let value = self.lower_expression(value_node)?;
+                        let keyword = self.constructor(
+                            "keyword",
+                            &[
+                                ("arg", name.into_pyobject(self.py)?.into_any()),
+                                ("value", value),
+                            ],
+                            self.range_cover_nodes(child, value_node),
+                        )?;
+                        keywords.push(keyword);
+                        index += 1;
+                        continue;
+                    }
+
+                    args.push(self.lower_expression(child)?);
+                    index += 1;
+                }
+                _ => {
+                    index += 1;
+                }
+            }
+        }
+
+        let args = PyList::new(self.py, args)?;
+        let keywords = PyList::new(self.py, keywords)?;
+        self.constructor(
+            "Call",
+            &[
+                ("func", callee),
+                ("args", args.into_any()),
+                ("keywords", keywords.into_any()),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_attr(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let mut children = node.children();
+        let value_node = children
+            .next()
+            .ok_or_else(|| PySyntaxError::new_err("missing attribute value"))?;
+        let value = self.lower_expression(&value_node)?;
+        let attr = node
+            .descendants_with_tokens()
+            .filter_map(|element| match element {
+                NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::Ident) => {
+                    Some(token.text().to_string())
+                }
+                _ => None,
+            })
+            .last()
+            .ok_or_else(|| PySyntaxError::new_err("missing attribute name"))?;
+        let load = self.ast.getattr("Load")?.call0()?;
+        self.constructor(
+            "Attribute",
+            &[
+                ("value", value),
+                ("attr", attr.into_pyobject(self.py)?.into_any()),
+                ("ctx", load),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_subscript(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let children: Vec<_> = node.children().collect();
+        let Some(value_node) = children.first() else {
+            return Err(PySyntaxError::new_err("missing subscript value"));
+        };
+        let value = self.lower_expression(value_node)?;
+
+        let has_colon = node.descendants_with_tokens().any(|element| {
+            matches!(
+                element,
+                NodeOrToken::Token(token) if token.kind() == SyntaxKind::Colon
+            )
+        });
+
+        let slice = if has_colon {
+            let exprs: Vec<_> = children
+                .iter()
+                .skip(1)
+                .filter(|child| is_expression_kind(child.kind()))
+                .collect();
+            let lower = if exprs.is_empty() {
+                self.py.None().into_bound(self.py)
+            } else {
+                self.lower_expression(exprs[0])?
+            };
+            let upper = if exprs.len() > 1 {
+                self.lower_expression(exprs[1])?
+            } else {
+                self.py.None().into_bound(self.py)
+            };
+            let range = match exprs.as_slice() {
+                [lower_node, upper_node] => self.range_cover_nodes(lower_node, upper_node),
+                [lower_node] => self.semantic_range(lower_node),
+                _ => self.semantic_range(node),
+            };
+            self.constructor(
+                "Slice",
+                &[
+                    ("lower", lower),
+                    ("upper", upper),
+                    ("step", self.py.None().into_bound(self.py)),
+                ],
+                range,
+            )?
+        } else if let Some(slice_node) = children.get(1) {
+            self.lower_expression(slice_node)?
+        } else {
+            return Err(PySyntaxError::new_err("missing subscription expression"));
+        };
+
+        let load = self.ast.getattr("Load")?.call0()?;
+        self.constructor(
+            "Subscript",
+            &[("value", value), ("slice", slice), ("ctx", load)],
+            self.semantic_range(node),
+        )
+    }
+}
+
+fn is_expression_kind(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::NameExpr
+            | SyntaxKind::LiteralExpr
+            | SyntaxKind::StringExpr
+            | SyntaxKind::GroupExpr
+            | SyntaxKind::TupleExpr
+            | SyntaxKind::ListExpr
+            | SyntaxKind::DictExpr
+            | SyntaxKind::SetExpr
+            | SyntaxKind::BinaryExpr
+            | SyntaxKind::UnaryExpr
+            | SyntaxKind::CallExpr
+            | SyntaxKind::AttrExpr
+            | SyntaxKind::IndexExpr
+    )
+}
+
+fn is_binary_operator(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::Plus
+            | SyntaxKind::Minus
+            | SyntaxKind::Star
+            | SyntaxKind::Slash
+            | SyntaxKind::SlashSlash
+            | SyntaxKind::Percent
+            | SyntaxKind::MatMul
+            | SyntaxKind::StarStar
+            | SyntaxKind::LShift
+            | SyntaxKind::RShift
+            | SyntaxKind::Amp
+            | SyntaxKind::Pipe
+            | SyntaxKind::Caret
+    )
+}
+
+fn binary_operator_name(kind: SyntaxKind) -> Option<&'static str> {
+    match kind {
+        SyntaxKind::Plus => Some("Add"),
+        SyntaxKind::Minus => Some("Sub"),
+        SyntaxKind::Star => Some("Mult"),
+        SyntaxKind::Slash => Some("Div"),
+        SyntaxKind::SlashSlash => Some("FloorDiv"),
+        SyntaxKind::Percent => Some("Mod"),
+        SyntaxKind::MatMul => Some("MatMult"),
+        SyntaxKind::StarStar => Some("Pow"),
+        SyntaxKind::LShift => Some("LShift"),
+        SyntaxKind::RShift => Some("RShift"),
+        SyntaxKind::Amp => Some("BitAnd"),
+        SyntaxKind::Pipe => Some("BitOr"),
+        SyntaxKind::Caret => Some("BitXor"),
+        _ => None,
+    }
+}
+
+fn find_outer_expression(root: &SyntaxNode) -> Option<SyntaxNode> {
+    root.descendants().find(|node| {
+        is_expression_kind(node.kind())
+            && node
+                .parent()
+                .is_none_or(|parent| !is_expression_kind(parent.kind()))
+    })
+}
+
+pub fn lower_expression_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
+    let parsed = parse_expression(source);
+    if parsed.has_errors() {
+        let message = parsed
+            .diagnostics()
+            .first()
+            .map(|diagnostic| diagnostic.message.clone())
+            .unwrap_or_else(|| "invalid expression".to_string());
+        return Err(PySyntaxError::new_err(message));
+    }
+
+    let root = parsed.syntax();
+    let expression =
+        find_outer_expression(&root).ok_or_else(|| PySyntaxError::new_err("missing expression"))?;
+    let mut conversion = AstConversion::new(py, source)?;
+    let body = conversion.lower_expression(&expression)?;
+    let expression_constructor = conversion.ast.getattr("Expression")?;
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("body", body)?;
+    Ok(expression_constructor.call((), Some(&kwargs))?.unbind())
+}

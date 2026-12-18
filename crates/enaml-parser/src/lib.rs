@@ -2,6 +2,9 @@ use enaml_lexer::{LexResult, Span, Token, TokenKind, TriviaKind, lex};
 use enaml_syntax::{SyntaxKind, SyntaxNode};
 use rowan::{GreenNode, GreenNodeBuilder};
 
+mod enaml;
+mod statements;
+
 pub use enaml_lexer::Diagnostic as LexerDiagnostic;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -10,6 +13,30 @@ pub enum ParserDiagnosticKind {
     MissingToken,
     UnexpectedToken,
     Unterminated,
+    TargetVersion,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeatureKind {
+    LazyImports,
+    AssignmentExpressions,
+    PositionalOnlyParameters,
+    PatternMatching,
+    ExceptionGroups,
+    ParenthesizedContextManagers,
+    TypeAliases,
+    TypeParameters,
+    UnparenthesizedExceptionLists,
+    TString,
+    StarredComprehensionUnpacking,
+    DoubleStarredDictionaryComprehension,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeatureUse {
+    pub kind: FeatureKind,
+    pub minimum_version: (u8, u8),
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +68,8 @@ pub struct Parse {
     green: GreenNode,
     diagnostics: Vec<ParserDiagnostic>,
     events: Vec<Event>,
+    feature_uses: Vec<FeatureUse>,
+    target_version: (u8, u8),
 }
 
 impl Parse {
@@ -60,6 +89,14 @@ impl Parse {
         &self.events
     }
 
+    pub fn feature_uses(&self) -> &[FeatureUse] {
+        &self.feature_uses
+    }
+
+    pub fn target_version(&self) -> (u8, u8) {
+        self.target_version
+    }
+
     pub fn has_errors(&self) -> bool {
         !self.diagnostics.is_empty()
     }
@@ -77,12 +114,64 @@ pub fn parse(source: &str) -> Parse {
     Parser::new(source).parse()
 }
 
+pub fn parse_expression(source: &str) -> Parse {
+    Parser::new(source).parse_expression_only()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParserOptions {
+    pub target_version: (u8, u8),
+}
+
+impl Default for ParserOptions {
+    fn default() -> Self {
+        Self {
+            target_version: (3, 15),
+        }
+    }
+}
+
+pub fn parse_with_options(source: &str, options: ParserOptions) -> Parse {
+    Parser::new(source).with_options(options).parse()
+}
+
+#[derive(Debug, Clone)]
+pub struct SyntaxSnapshot {
+    pub version: u64,
+    pub parse: Parse,
+}
+
+impl SyntaxSnapshot {
+    pub fn is_current(&self, version: u64) -> bool {
+        self.version == version
+    }
+}
+
+pub fn parse_document(source: &str, version: u64) -> SyntaxSnapshot {
+    SyntaxSnapshot {
+        version,
+        parse: parse(source),
+    }
+}
+
+pub fn parse_document_with_options(
+    source: &str,
+    version: u64,
+    options: ParserOptions,
+) -> SyntaxSnapshot {
+    SyntaxSnapshot {
+        version,
+        parse: parse_with_options(source, options),
+    }
+}
+
 struct Parser<'a> {
     lex: LexResult<'a>,
     index: usize,
     builder: GreenNodeBuilder<'static>,
     diagnostics: Vec<ParserDiagnostic>,
     events: Vec<Event>,
+    options: ParserOptions,
 }
 
 impl<'a> Parser<'a> {
@@ -104,32 +193,19 @@ impl<'a> Parser<'a> {
             builder: GreenNodeBuilder::new(),
             diagnostics,
             events: Vec::new(),
+            options: ParserOptions::default(),
         }
     }
 
+    fn with_options(mut self, options: ParserOptions) -> Self {
+        self.options = options;
+        self
+    }
+
     fn parse(mut self) -> Parse {
+        let feature_uses = self.collect_feature_uses();
         self.start_node(SyntaxKind::Root);
-
-        while !matches!(self.current_kind(), Some(SyntaxKind::Eof) | None) {
-            match self.current_kind() {
-                Some(SyntaxKind::Newline) | Some(SyntaxKind::Indent) | Some(SyntaxKind::Dedent) => {
-                    self.bump()
-                }
-                Some(_) => {
-                    if !self.parse_expression(0) {
-                        let before = self.index;
-                        self.start_node(SyntaxKind::ErrorNode);
-                        self.bump();
-                        self.finish_node();
-                        if self.index == before {
-                            break;
-                        }
-                    }
-                }
-                None => break,
-            }
-        }
-
+        self.parse_module_items();
         self.bump_eof();
         self.finish_node();
 
@@ -138,7 +214,90 @@ impl<'a> Parser<'a> {
             green,
             diagnostics: self.diagnostics,
             events: self.events,
+            feature_uses,
+            target_version: self.options.target_version,
         }
+    }
+
+    fn parse_expression_only(mut self) -> Parse {
+        let feature_uses = self.collect_feature_uses();
+        self.start_node(SyntaxKind::Root);
+        let checkpoint = self.builder.checkpoint();
+        if !self.parse_expression(0) {
+            self.start_node_at(checkpoint, SyntaxKind::ErrorNode);
+            if !matches!(
+                self.current_kind(),
+                Some(SyntaxKind::Newline) | Some(SyntaxKind::Semicolon) | Some(SyntaxKind::Eof)
+            ) {
+                self.bump();
+            }
+            self.finish_node();
+        }
+
+        while !matches!(self.current_kind(), Some(SyntaxKind::Eof) | None) {
+            if matches!(self.current_kind(), Some(SyntaxKind::Newline)) {
+                self.bump();
+                continue;
+            }
+            let before = self.index;
+            self.bump();
+            if self.index == before {
+                break;
+            }
+        }
+        self.bump_eof();
+        self.finish_node();
+
+        let green = self.builder.finish();
+        Parse {
+            green,
+            diagnostics: self.diagnostics,
+            events: self.events,
+            feature_uses,
+            target_version: self.options.target_version,
+        }
+    }
+
+    fn collect_feature_uses(&mut self) -> Vec<FeatureUse> {
+        let mut uses = Vec::new();
+
+        for token in &self.lex.tokens {
+            let (kind, minimum_version) = match token.kind {
+                TokenKind::Identifier("lazy") => (FeatureKind::LazyImports, (3, 15)),
+                TokenKind::Identifier("match" | "case") => (FeatureKind::PatternMatching, (3, 10)),
+                TokenKind::Identifier("type") => (FeatureKind::TypeAliases, (3, 12)),
+                TokenKind::TStringStart(_) => (FeatureKind::TString, (3, 14)),
+                TokenKind::Operator(":=") => (FeatureKind::AssignmentExpressions, (3, 8)),
+                TokenKind::Operator("except") => (FeatureKind::ExceptionGroups, (3, 11)),
+                TokenKind::Operator("*") => (FeatureKind::StarredComprehensionUnpacking, (3, 15)),
+                TokenKind::Operator("**") => {
+                    (FeatureKind::DoubleStarredDictionaryComprehension, (3, 15))
+                }
+                _ => continue,
+            };
+
+            let use_info = FeatureUse {
+                kind,
+                minimum_version,
+                span: token.span,
+            };
+            if self.options.target_version < minimum_version {
+                self.diagnostics.push(ParserDiagnostic {
+                    kind: ParserDiagnosticKind::TargetVersion,
+                    message: format!(
+                        "{kind:?} requires Python {}.{}, target is {}.{}",
+                        minimum_version.0,
+                        minimum_version.1,
+                        self.options.target_version.0,
+                        self.options.target_version.1,
+                    ),
+                    span: token.span,
+                    offending: token.text.to_string(),
+                });
+            }
+            uses.push(use_info);
+        }
+        uses
     }
 
     fn current(&self) -> Option<&Token<'a>> {
@@ -764,8 +923,9 @@ fn map_token_kind(kind: TokenKind<'_>) -> SyntaxKind {
             "|=" => SyntaxKind::PipeEqual,
             "^=" => SyntaxKind::CaretEqual,
             "~=" => SyntaxKind::TildeEqual,
-            "::" => SyntaxKind::Unknown,
+            "::" => SyntaxKind::ColonColon,
             "->" => SyntaxKind::Arrow,
+            "=>" => SyntaxKind::FatArrow,
             _ => SyntaxKind::Unknown,
         },
         TokenKind::Eof => SyntaxKind::Eof,

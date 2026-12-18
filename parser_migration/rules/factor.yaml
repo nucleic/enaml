@@ -35,7 +35,7 @@ evidence:
     - "UnaryOp"
   version_gates: []
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "pratt-prefix"
     confirmed: "pratt-prefix"
@@ -65,7 +65,8 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/python/expressions/unary_operators.py"
-    invalid_fixtures: []
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/malformed/missing_comma_after_first_expression.py"
     round_trip: true
     precedence: true
     version_gate: false

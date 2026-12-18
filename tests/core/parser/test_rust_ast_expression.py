@@ -1,0 +1,54 @@
+import ast
+
+import pytest
+
+from enaml._rust import lower_expression_ast
+from enaml.core.parser import parse
+
+
+SUPPORTED_EXPRESSIONS = [
+    "a + b * c",
+    "-2**2",
+    "2**-3",
+    "a << b >> c",
+    "obj.attr",
+    "items[0]",
+    "items[1:3]",
+    "f()",
+    "f(a, b=1)",
+    "f(*a, c=1)",
+    "f(**b)",
+    "[a, b]",
+    "(1, 2)",
+    "{a: b}",
+    "{a, b}",
+    "True",
+    "None",
+    "1.25",
+    "...",
+]
+
+
+@pytest.mark.parametrize("source", SUPPORTED_EXPRESSIONS)
+def test_rust_expression_ast_matches_ast_parse(source):
+    rust_ast = lower_expression_ast(source)
+    expected = ast.parse(source, mode="eval")
+    assert ast.dump(rust_ast, include_attributes=True) == ast.dump(
+        expected, include_attributes=True
+    )
+
+
+@pytest.mark.parametrize("source", SUPPORTED_EXPRESSIONS)
+def test_rust_expression_ast_matches_existing_enaml_parser(source):
+    rust_ast = lower_expression_ast(source)
+
+    enaml_ast = parse(
+        "enamldef Test(Window):\n"
+        f"    value = {source}\n"
+    )
+    binding = enaml_ast.body[0].body[0]
+    existing_ast = binding.expr.value.ast
+
+    assert ast.dump(rust_ast, include_attributes=False) == ast.dump(
+        existing_ast, include_attributes=False
+    )

@@ -40,12 +40,12 @@ evidence:
     - "3.12"
     - "3.5"
 migration:
-  status: "needs-review"
+  status: "confirmed"
   classification:
     suggested: "recursive-descent"
-    confirmed: null
+    confirmed: "recursive-descent"
   parser:
-    entry: null
+    entry: "parse_function_def"
     strategy: "recursive-descent"
     binding_power: null
     associativity: null
@@ -54,19 +54,24 @@ migration:
     nodes:
       - "ASYNC_FUNCTION_DEF"
       - "FUNCTION_DEF"
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "DEF"
+      - "ASYNC"
+    follow_tokens:
+      - "NEWLINE"
+      - "EOF"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
     route: "direct-python-ast"
-    reviewed: false
+    reviewed: true
   tests:
-    valid_fixtures: []
+    valid_fixtures:
+      - "tests/core/parser/valid/python/function_def"
     invalid_fixtures: []
-    round_trip: false
+    round_trip: true
     precedence: false
     version_gate: false
   review:

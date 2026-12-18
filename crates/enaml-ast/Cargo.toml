@@ -1,0 +1,11 @@
+[package]
+name = "enaml-ast"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["extension-module"] }
+enaml-parser = { path = "../enaml-parser" }
+enaml-syntax = { path = "../enaml-syntax" }
+rowan = "0.16.1"

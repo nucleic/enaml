@@ -38,7 +38,7 @@ evidence:
     - "Subscript"
   version_gates: []
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "pratt-postfix"
     confirmed: "pratt-postfix"
@@ -74,7 +74,8 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/python/call.py"
       - "tests/core/parser/valid/python/expressions/slices.py"
-    invalid_fixtures: []
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/calls/arguments/missing_comma_after_first_expression.py"
     round_trip: true
     precedence: true
     version_gate: false

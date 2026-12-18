@@ -32,9 +32,16 @@ use subscription_observer::{SubscriptionCallableRef, SubscriptionObserver};
 use weakmethod::WeakMethod;
 use winutil::WinEnum;
 
+/// Lower a complete source expression through the Rust Rowan parser.
+#[pyfunction]
+fn lower_expression_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
+    enaml_ast::lower_expression_ast(py, source)
+}
+
 /// Python module entry point for enaml Rust extensions
 #[pymodule]
 fn _rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(lower_expression_ast, m)?)?;
     // Color class
     m.add_class::<Color>()?;
 

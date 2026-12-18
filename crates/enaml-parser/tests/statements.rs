@@ -1,0 +1,255 @@
+use enaml_parser::{FeatureKind, ParserOptions, parse, parse_document, parse_with_options};
+use enaml_syntax::SyntaxKind;
+use std::fs;
+use std::path::PathBuf;
+
+fn assert_round_trip(source: &str) {
+    let parsed = parse(source);
+    assert_eq!(parsed.text(), source, "{}", parsed.dump());
+}
+
+fn assert_node(source: &str, kind: SyntaxKind) {
+    let parsed = parse(source);
+    assert_eq!(parsed.text(), source, "{}", parsed.dump());
+    assert!(
+        parsed
+            .syntax()
+            .descendants()
+            .any(|node| node.kind() == kind),
+        "missing {kind:?}: {}",
+        parsed.dump()
+    );
+}
+
+#[test]
+fn simple_statements_round_trip() {
+    for source in [
+        "x = 1\n",
+        "x: int = 1\n",
+        "x += 1\n",
+        "pass\n",
+        "break\n",
+        "continue\n",
+        "return 1\n",
+        "raise ValueError(\"bad\")\n",
+        "assert ok, \"message\"\n",
+        "global x, y\n",
+        "nonlocal x\n",
+        "del value\n",
+        "yield value\n",
+        "import os\n",
+        "from pkg.mod import name\n",
+        "lazy import pkg\n",
+        "a = 1; b = 2\n",
+    ] {
+        assert_round_trip(source);
+    }
+}
+
+#[test]
+fn compound_statements_have_typed_nodes() {
+    assert_node("if a:\n    pass\n", SyntaxKind::IfStmt);
+    assert_node("while a:\n    break\n", SyntaxKind::WhileStmt);
+    assert_node("for i in items:\n    pass\n", SyntaxKind::ForStmt);
+    assert_node(
+        "def f(a: int = 1) -> int:\n    return a\n",
+        SyntaxKind::FunctionDef,
+    );
+    assert_node("class C(Base):\n    pass\n", SyntaxKind::ClassDef);
+    assert_node("with context():\n    pass\n", SyntaxKind::WithStmt);
+    assert_node(
+        "try:\n    pass\nexcept Exception:\n    pass\nfinally:\n    pass\n",
+        SyntaxKind::TryStmt,
+    );
+    assert_node(
+        "match value:\n    case 1:\n        pass\n",
+        SyntaxKind::MatchStmt,
+    );
+}
+
+#[test]
+fn suites_round_trip_without_synthetic_tokens() {
+    let sources = [
+        "if a:\n    b = 1\nelse:\n    b = 2\n",
+        "for i in items:\n    if i:\n        pass\n",
+        "def outer():\n    def inner():\n        pass\n",
+        "try:\n    pass\nexcept:\n    pass\nelse:\n    pass\nfinally:\n    pass\n",
+    ];
+    for source in sources {
+        let parsed = parse(source);
+        assert_eq!(parsed.text(), source, "{}", parsed.dump());
+        assert!(
+            parsed
+                .syntax()
+                .descendants()
+                .any(|node| node.kind() == SyntaxKind::Suite),
+            "{}",
+            parsed.dump()
+        );
+    }
+}
+
+#[test]
+fn enaml_declarations_round_trip() {
+    for source in [
+        "enamldef Main(Window):\n    attr value: int = 1\n",
+        "enamldef Main(Window): main:\n    attr model\n    main.a <<\n        print(\"update\")\n        return model.a == 1\n",
+        "template LabelPanel(Content):\n    const panel_label = \"Apply\"\n    Container:\n        Content: content:\n            pass\n",
+        "pragma key\n",
+        "alias item: package.Item\n",
+        "func update(self):\n    pass\n",
+        "async func refresh():\n    await asyncio.sleep(0)\n    return value.upper()\n",
+        "template LabelPanel(a: int, b = \"x\", *rest): pass\n",
+        "LabelPanel(*test): panel:\n    pass\n",
+    ] {
+        let parsed = parse(source);
+        assert_eq!(parsed.text(), source, "{}", parsed.dump());
+    }
+}
+
+#[test]
+fn enaml_operators_round_trip() {
+    for source in [
+        "enamldef Main(Window):\n    value = 1\n",
+        "enamldef Main(Window):\n    value << source\n",
+        "enamldef Main(Window):\n    value := source\n",
+        "enamldef Main(Window):\n    main.a >> source\n",
+        "enamldef Main(Window):\n    main.a <<\n        print(\"update\")\n",
+    ] {
+        let parsed = parse(source);
+        assert_eq!(parsed.text(), source, "{}", parsed.dump());
+    }
+}
+
+fn repo() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn assert_fixture_set(directory: &str, extensions: &[&str]) {
+    fn visit(root: &std::path::Path, extensions: &[&str], failures: &mut Vec<String>) {
+        if let Ok(entries) = fs::read_dir(root) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    visit(&path, extensions, failures);
+                } else if path
+                    .extension()
+                    .and_then(|value| value.to_str())
+                    .is_some_and(|ext| extensions.contains(&ext))
+                    && let Ok(source) = fs::read_to_string(&path)
+                {
+                    let parsed = parse(&source);
+                    if parsed.text() != source {
+                        let first_difference = source
+                            .chars()
+                            .zip(parsed.text().chars())
+                            .position(|(left, right)| left != right)
+                            .unwrap_or_else(|| source.len().min(parsed.text().len()));
+                        failures.push(format!(
+                                "round-trip: {} parsed_len={} source_len={} first_diff={} source={:?} parsed={:?}",
+                                path.display(),
+                                parsed.text().len(),
+                                source.len(),
+                                first_difference,
+                                &source[first_difference.saturating_sub(10)..source.len().min(first_difference + 30)],
+                                &parsed.text()[first_difference.saturating_sub(10)..parsed.text().len().min(first_difference + 30)]
+                            ));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut failures = Vec::new();
+    visit(&repo().join(directory), extensions, &mut failures);
+    assert!(
+        failures.is_empty(),
+        "fixture failures:\n{}",
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn existing_statement_and_enaml_fixtures_round_trip() {
+    assert_fixture_set("tests/core/parser/valid/python/statements", &["py"]);
+    assert_fixture_set("tests/core/parser/valid/python/function_def", &["py"]);
+    assert_fixture_set("tests/core/parser/valid/enaml", &["enaml"]);
+}
+
+#[test]
+fn all_existing_valid_fixture_files_round_trip() {
+    assert_fixture_set("tests/core/parser/valid/python", &["py"]);
+    assert_fixture_set("tests/core/parser/valid/enaml", &["enaml"]);
+}
+
+#[test]
+fn invalid_fixture_sources_terminate_and_preserve_text() {
+    fn visit(root: &std::path::Path, failures: &mut Vec<String>) {
+        if let Ok(entries) = fs::read_dir(root) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    visit(&path, failures);
+                } else if path.extension().and_then(|value| value.to_str()) == Some("py")
+                    && let Ok(text) = fs::read_to_string(&path)
+                    && let Some(marker) = text.split_once("# --- source ---")
+                {
+                    let source = marker.1;
+                    let parsed = parse(source);
+                    if parsed.text() != source {
+                        failures.push(format!("round-trip: {}", path.display()));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut failures = Vec::new();
+    visit(
+        &repo().join("tests/core/parser/invalid/python"),
+        &mut failures,
+    );
+    assert!(
+        failures.is_empty(),
+        "invalid fixture failures:\n{}",
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn target_feature_tracking_is_separate_from_syntax_shape() {
+    let source = "lazy import package\nmatch value:\n    case 1:\n        pass\n";
+    let current = parse_with_options(
+        source,
+        ParserOptions {
+            target_version: (3, 15),
+        },
+    );
+    let old = parse_with_options(
+        source,
+        ParserOptions {
+            target_version: (3, 9),
+        },
+    );
+
+    assert_eq!(current.text(), source);
+    assert_eq!(old.text(), source);
+    assert!(
+        current
+            .feature_uses()
+            .iter()
+            .any(|feature| feature.kind == FeatureKind::LazyImports)
+    );
+    assert!(
+        old.diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.kind == enaml_parser::ParserDiagnosticKind::TargetVersion)
+    );
+}
+
+#[test]
+fn document_snapshots_reject_stale_versions() {
+    let snapshot = parse_document("x = 1\n", 7);
+    assert!(snapshot.is_current(7));
+    assert!(!snapshot.is_current(8));
+}

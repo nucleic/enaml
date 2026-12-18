@@ -46,7 +46,7 @@ evidence:
   version_gates:
     - "3.9"
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -96,7 +96,8 @@ migration:
       - "tests/core/parser/valid/python/expressions/binary_operators.py"
       - "tests/core/parser/valid/python/expressions/unary_operators.py"
       - "tests/core/parser/valid/python/call.py"
-    invalid_fixtures: []
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/malformed/missing_comma_after_first_expression.py"
     round_trip: true
     precedence: true
     version_gate: false
