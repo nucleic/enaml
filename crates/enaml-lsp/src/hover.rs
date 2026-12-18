@@ -260,6 +260,33 @@ mod tests {
     }
 
     #[test]
+    fn hover_tracks_for_with_and_comprehension_target_lifetime() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Targets.enaml",
+            5,
+            r#"for item in items:
+    print(item)
+print(item)
+
+with manager as resource:
+    print(resource)
+
+values = [box for box in boxes]
+"#,
+        );
+        let inside_for = hover_for_position(&snapshot, Position::new(1, 10)).unwrap();
+        let inside_for_value = match inside_for.contents {
+            tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
+            _ => String::new(),
+        };
+        assert!(inside_for_value.contains("local declaration"));
+        let after_with = hover_for_position(&snapshot, Position::new(4, 6));
+        assert!(after_with.is_some());
+        let comprehension = hover_for_position(&snapshot, Position::new(7, 20));
+        assert!(comprehension.is_some());
+    }
+
+    #[test]
     fn hover_for_concrete_provider_is_distinguished() {
         let snapshot = DocumentSnapshot::new(
             "file:///tmp/Main.enaml",

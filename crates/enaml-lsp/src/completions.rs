@@ -173,6 +173,30 @@ mod tests {
     }
 
     #[test]
+    fn completion_tracks_for_and_with_targets_before_and_after_statement() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Targets.enaml",
+            4,
+            r#"for item in items:
+    print(item)
+print(item)
+
+with manager as resource:
+    print(resource)
+print(resource)
+"#,
+        );
+        let inside_for = completion_items(&snapshot, Position::new(1, 14));
+        assert!(inside_for.iter().any(|item| item.label == "item"));
+        let after_for = completion_items(&snapshot, Position::new(2, 10));
+        assert!(after_for.iter().any(|item| item.label == "item"));
+        let inside_with = completion_items(&snapshot, Position::new(5, 16));
+        assert!(inside_with.iter().any(|item| item.label == "resource"));
+        let after_with = completion_items(&snapshot, Position::new(6, 14));
+        assert!(after_with.iter().any(|item| item.label == "resource"));
+    }
+
+    #[test]
     fn completion_excludes_names_declared_after_cursor() {
         let snapshot = DocumentSnapshot::new(
             "file:///tmp/Main.enaml",

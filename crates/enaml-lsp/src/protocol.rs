@@ -1974,6 +1974,55 @@ mod tower_lsp_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_target_scopes_hover_and_completion_transcript() {
+        let (mut service, _) = LspService::new(ProtocolServer::new);
+        let _ = service
+            .ready()
+            .await
+            .unwrap()
+            .call(initialize_request(1))
+            .await;
+        let open = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/Targets.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": "for item in items:\n    print(item)\nprint(item)\n\nwith manager as resource:\n    print(resource)\nprint(resource)\n"
+                }
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(open).await;
+
+        let inside_hover = Request::build("textDocument/hover")
+            .params(json!({
+                "textDocument": {"uri": "file:///tmp/Targets.enaml"},
+                "position": {"line": 1, "character": 10}
+            }))
+            .id(2)
+            .finish();
+        let inside_hover_response = service.ready().await.unwrap().call(inside_hover).await;
+        assert!(matches!(
+            inside_hover_response,
+            Ok(Some(response)) if response.error().is_none()
+                && response.result().is_some()
+        ));
+
+        let after_completion = Request::build("textDocument/completion")
+            .params(json!({
+                "textDocument": {"uri": "file:///tmp/Targets.enaml"},
+                "position": {"line": 6, "character": 10}
+            }))
+            .id(3)
+            .finish();
+        let after_completion_response = service.ready().await.unwrap().call(after_completion).await;
+        assert!(matches!(
+            after_completion_response,
+            Ok(Some(response)) if response.error().is_none()
+        ));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn tower_lsp_strict_dynamic_diagnostics_transition() {
         let (mut service, mut socket) = LspService::new(ProtocolServer::new);
         let _ = service

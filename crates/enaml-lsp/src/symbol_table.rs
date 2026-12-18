@@ -330,6 +330,15 @@ fn exposed_import_names(node: &SyntaxNode) -> Vec<(String, TextRange)> {
     result
 }
 
+fn parent_scope_id(node: &SyntaxNode, scope_ids: &HashMap<TextRange, usize>) -> usize {
+    for ancestor in node.ancestors().skip(1) {
+        if let Some(scope_id) = scope_ids.get(&ancestor.text_range()) {
+            return *scope_id;
+        }
+    }
+    0
+}
+
 fn scope_parent(
     offset: rowan::TextSize,
     node_range: TextRange,
@@ -718,7 +727,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 }
             }
             SyntaxKind::ForStmt | SyntaxKind::AsyncForStmt => {
-                let scope = scope_ids.get(&node.text_range()).copied().unwrap_or(0);
+                let scope = parent_scope_id(&node, &scope_ids);
                 let mut after_in = false;
                 for element in node.descendants_with_tokens() {
                     let token = match element {
@@ -745,7 +754,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 }
             }
             SyntaxKind::WithStmt | SyntaxKind::AsyncWithStmt => {
-                let scope = scope_ids.get(&node.text_range()).copied().unwrap_or(0);
+                let scope = parent_scope_id(&node, &scope_ids);
                 let mut saw_as = false;
                 for element in node.descendants_with_tokens() {
                     let token = match element {
@@ -768,7 +777,10 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 }
             }
             SyntaxKind::ExceptClause => {
-                let scope = scope_ids.get(&node.text_range()).copied().unwrap_or(0);
+                let scope = scope_ids
+                    .get(&node.text_range())
+                    .copied()
+                    .unwrap_or_else(|| parent_scope_id(&node, &scope_ids));
                 let mut saw_as = false;
                 for element in node.descendants_with_tokens() {
                     let token = match element {
@@ -797,22 +809,32 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 let scope = scope_ids.get(&node.text_range()).copied().unwrap_or(0);
                 for child in node.descendants() {
                     if child.kind() == SyntaxKind::ForIfClause {
-                        let identifiers = child
-                            .descendants_with_tokens()
-                            .filter_map(|element| match element {
-                                NodeOrToken::Token(token) if token.kind() == SyntaxKind::Ident => {
-                                    Some((token.text().to_string(), token.text_range()))
-                                }
-                                _ => None,
-                            })
-                            .collect::<Vec<_>>();
-                        if let Some((name, range)) = identifiers.first() {
-                            symbols.push(SymbolTableSymbol {
-                                name: name.clone(),
-                                kind: PythonSymbolKind::Comprehension,
-                                declaration: *range,
-                                scope,
-                            });
+                        let mut after_for = false;
+                        for element in child.children_with_tokens() {
+                            let token = match element {
+                                NodeOrToken::Token(token) => token,
+                                NodeOrToken::Node(_) => continue,
+                            };
+                            if token.text() == "for" {
+                                after_for = true;
+                                continue;
+                            }
+                            if token.text() == "in" {
+                                break;
+                            }
+                            if after_for
+                                && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+                            {
+                                let name = token.text().to_string();
+                                let range = token.text_range();
+                                symbols.push(SymbolTableSymbol {
+                                    name,
+                                    kind: PythonSymbolKind::Comprehension,
+                                    declaration: range,
+                                    scope,
+                                });
+                                break;
+                            }
                         }
                     }
                 }
@@ -935,6 +957,56 @@ enamldef Main(Window):
         assert!(!table.symbols.iter().any(|symbol| {
             symbol.name == "Label" && symbol.kind == PythonSymbolKind::EnamlChild
         }));
+    }
+
+    #[test]
+    fn python_target_scopes_distinguish_containing_isolated_and_exception_lifetime() {
+        let source = r#"for item in items:
+    print(item)
+print(item)
+
+with manager as resource:
+    print(resource)
+print(resource)
+
+try:
+    pass
+except Error as exc:
+    print(exc)
+print(exc)
+
+values = [box for box in boxes]
+print(box)
+"#;
+        let snapshot = DocumentSnapshot::new("file:///tmp/M22.enaml", 1, source);
+        let table = build_symbol_table(&snapshot);
+
+        let item_after = source.find("print(item)").unwrap() + "print(".len();
+        assert_eq!(
+            table.resolve_name("item", item_after).kind,
+            NameResolutionKind::Local
+        );
+        let item_after_loop = source.rfind("print(item)").unwrap() + "print(".len();
+        assert_eq!(
+            table.resolve_name("item", item_after_loop).kind,
+            NameResolutionKind::Local
+        );
+
+        let resource_after = source.rfind("print(resource)").unwrap() + "print(".len();
+        assert_eq!(
+            table.resolve_name("resource", resource_after).kind,
+            NameResolutionKind::Local
+        );
+        let exc_after = source.rfind("print(exc)").unwrap() + "print(".len();
+        assert_ne!(
+            table.resolve_name("exc", exc_after).kind,
+            NameResolutionKind::Local
+        );
+        let box_after = source.rfind("print(box)").unwrap() + "print(".len();
+        assert_ne!(
+            table.resolve_name("box", box_after).kind,
+            NameResolutionKind::Local
+        );
     }
 
     #[test]
