@@ -34,6 +34,19 @@ impl Notification for ProcessInfoNotification {
     const METHOD: &'static str = "enaml/processInfo";
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ProcessExitParams {
+    pub code: i32,
+    pub reason: String,
+}
+
+pub enum ProcessExitNotification {}
+
+impl Notification for ProcessExitNotification {
+    type Params = ProcessExitParams;
+    const METHOD: &'static str = "enaml/processExit";
+}
+
 #[derive(Debug, Clone)]
 pub struct InitializationState {
     pub workspace_roots: Vec<Url>,
@@ -393,6 +406,12 @@ impl LanguageServer for ProtocolServer {
     async fn shutdown(&self) -> Result<()> {
         let _lifecycle = self.lifecycle.lock().await;
         self.shutdown_received.store(true, Ordering::SeqCst);
+        self.client
+            .send_notification::<ProcessExitNotification>(ProcessExitParams {
+                code: 0,
+                reason: "shutdown".to_string(),
+            })
+            .await;
         Ok(())
     }
 
@@ -1013,7 +1032,7 @@ mod tower_lsp_tests {
     async fn tower_lsp_shutdown_then_exit_obeys_service_lifecycle() {
         let shutdown_received = Arc::new(AtomicBool::new(false));
         let state = Arc::clone(&shutdown_received);
-        let (mut service, _) = LspService::new(move |client| {
+        let (mut service, mut socket) = LspService::new(move |client| {
             ProtocolServer::with_shutdown_state(client, Arc::clone(&state))
         });
         let initialize = initialize_request(1);
@@ -1022,6 +1041,14 @@ mod tower_lsp_tests {
         let shutdown = Request::build("shutdown").id(2).finish();
         let _ = service.ready().await.unwrap().call(shutdown.clone()).await;
         assert!(shutdown_received.load(std::sync::atomic::Ordering::SeqCst));
+        let notification = tokio::time::timeout(Duration::from_secs(1), socket.next())
+            .await
+            .expect("process exit notification")
+            .expect("client socket");
+        assert_eq!(notification.method(), "enaml/processExit");
+        let params = notification.params().expect("process exit params");
+        assert_eq!(params["code"], 0);
+        assert_eq!(params["reason"], "shutdown");
         let duplicate = service.ready().await.unwrap().call(shutdown).await;
         assert!(matches!(duplicate, Ok(Some(response)) if response.error().is_some()));
 

@@ -113,6 +113,7 @@ def test_extension_serializes_startup_restart_and_dispose():
     assert "lifecycle.startPromise" in extension
     assert "_serverProcess" not in extension
     assert "enaml/processInfo" in extension
+    assert "enaml/processExit" in extension
     assert "const pendingStart = lifecycle.startPromise" in extension
     assert "markStartFailed" in extension
     assert "markDisposed" in extension

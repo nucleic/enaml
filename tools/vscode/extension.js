@@ -148,6 +148,7 @@ async function startServer(context, executable, extraEnvironment, trace) {
     );
     languageClient = client;
     const processInfoType = new NotificationType("enaml/processInfo");
+    const processExitType = new NotificationType("enaml/processExit");
     client.onNotification(processInfoType, params => {
         if (lifecycle.generation !== generation) {
             return;
@@ -155,8 +156,21 @@ async function startServer(context, executable, extraEnvironment, trace) {
         if (typeof params.pid === "number") {
             lastChildPid = params.pid;
             activeChildPid = params.pid;
+            lastChildExitCode = null;
             recordLifecycleTransition(generation, "processInfo", `pid=${params.pid}`);
         }
+    });
+    client.onNotification(processExitType, params => {
+        if (lifecycle.generation !== generation) {
+            return;
+        }
+        lastChildExitCode = typeof params.code === "number" ? params.code : null;
+        activeChildPid = null;
+        recordLifecycleTransition(
+            generation,
+            "processExit",
+            typeof params.reason === "string" ? params.reason : null
+        );
     });
     recordLifecycleTransition(generation, "starting", executable);
     client.onDidChangeState(event => {
