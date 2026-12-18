@@ -12,7 +12,7 @@ use tower_lsp::lsp_types::{
     DidCloseTextDocumentParams, DidOpenTextDocumentParams, DocumentHighlight,
     DocumentHighlightParams, DocumentSymbolParams, DocumentSymbolResponse, FoldingRange,
     FoldingRangeParams, FoldingRangeProviderCapability, InitializeParams, InitializeResult,
-    InitializedParams, OneOf, SelectionRange, SelectionRangeParams,
+    Hover, HoverParams, HoverProviderCapability, InitializedParams, OneOf, SelectionRange, SelectionRangeParams,
     SelectionRangeProviderCapability, SemanticTokensFullOptions, SemanticTokensOptions,
     SemanticTokensParams, SemanticTokensRangeParams, SemanticTokensRangeResult,
     SemanticTokensResult, SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo,
@@ -28,6 +28,7 @@ use crate::document::DocumentStore;
 use crate::document_highlights::document_highlights;
 use crate::document_symbols::document_symbols;
 use crate::folding_ranges::folding_ranges;
+use crate::hover::hover_for_position;
 use crate::selection_ranges::selection_ranges;
 use crate::semantic_tokens::{
     full_semantic_tokens_cancellable, range_semantic_tokens, semantic_classification_signature,
@@ -606,6 +607,7 @@ impl LanguageServer for ProtocolServer {
                     TextDocumentSyncKind::FULL,
                 )),
                 document_symbol_provider: Some(OneOf::Left(true)),
+                hover_provider: Some(HoverProviderCapability::Simple(true)),
                 folding_range_provider: Some(FoldingRangeProviderCapability::Simple(true)),
                 document_highlight_provider: Some(OneOf::Left(true)),
                 selection_range_provider: Some(SelectionRangeProviderCapability::Simple(true)),
@@ -832,6 +834,31 @@ impl LanguageServer for ProtocolServer {
             self.semantic_refresh_pending.store(false, Ordering::SeqCst);
         }
         self.client.publish_diagnostics(uri, Vec::new(), None).await;
+    }
+
+    async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
+        let position_params = params.text_document_position_params;
+        let uri = position_params.text_document.uri;
+        let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
+        let Some(snapshot) = snapshot else {
+            return Err(tower_lsp::jsonrpc::Error::invalid_params(
+                "document is not open",
+            ));
+        };
+        let document_generation = self.document_generation(uri.as_str()).await;
+        let position = position_params.position;
+        let hover = self
+            .run_blocking_analysis(
+                uri.as_str(),
+                snapshot,
+                document_generation,
+                move |snapshot, _control| hover_for_position(snapshot, position),
+            )
+            .await;
+        match hover {
+            Some(hover) => Ok(hover),
+            None => Err(tower_lsp::jsonrpc::Error::request_cancelled()),
+        }
     }
 
     async fn document_symbol(

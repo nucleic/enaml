@@ -1,0 +1,259 @@
+use enaml_syntax::SyntaxKind;
+use lsp_types::{
+    Hover, HoverContents, MarkupContent, MarkupKind, Position as LspPosition,
+    Range as LspRange,
+};
+use rowan::{NodeOrToken, TextRange};
+
+use crate::{
+    LineIndex,
+    PythonSymbolKind,
+    parent_matching::match_parent_requirements,
+    parent_scope::infer_parent_scope_contracts,
+    snapshot::DocumentSnapshot,
+    symbol_table::build_symbol_table,
+};
+
+fn lsp_range(index: &LineIndex, range: TextRange) -> Option<LspRange> {
+    let start = u32::from(range.start()) as usize;
+    let end = u32::from(range.end()) as usize;
+    let start = index.offset_to_position(start).ok()?;
+    let end = index.offset_to_position(end).ok()?;
+    Some(LspRange {
+        start: LspPosition::new(start.line, start.character),
+        end: LspPosition::new(end.line, end.character),
+    })
+}
+
+pub fn hover_for_snapshot(
+    snapshot: &DocumentSnapshot,
+    position: LspPosition,
+) -> Option<Hover> {
+    hover_for_position(snapshot, position)
+}
+
+pub fn hover_for_position(
+    snapshot: &DocumentSnapshot,
+    position: LspPosition,
+) -> Option<Hover> {
+    let index = LineIndex::new(snapshot.text());
+    let offset = index
+        .position_to_offset(crate::Position {
+            line: position.line,
+            character: position.character,
+        })
+        .ok()? as u32;
+    let root = snapshot.parse().syntax();
+
+    let mut token_range = None;
+    let mut name = None;
+    for element in root.descendants_with_tokens() {
+        let token = match element {
+            NodeOrToken::Token(token) => token,
+            NodeOrToken::Node(_) => continue,
+        };
+        if !matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
+            continue;
+        }
+        let range = token.text_range();
+        if u32::from(range.start()) <= offset
+            && offset <= u32::from(range.end())
+        {
+            token_range = Some(range);
+            name = Some(token.text().to_string());
+            break;
+        }
+    }
+
+    let token_range = token_range?;
+    let name = name?;
+    let range = lsp_range(&index, token_range)?;
+    let table = build_symbol_table(snapshot);
+    let resolution = table.resolve_name(&name, offset as usize);
+
+    let mut text = match resolution.kind {
+        crate::NameResolutionKind::ImplicitSelf => {
+            "`{name}` is an implicit `self` member.\n\n\
+Declared as an Enaml attribute or event in the enclosing definition."
+                .replace("{name}", &name)
+        }
+        crate::NameResolutionKind::Local => {
+            "`{name}` resolves to a local declaration."
+                .replace("{name}", &name)
+        }
+        crate::NameResolutionKind::ChildAlias => {
+            "`{name}` resolves to a child identifier or alias."
+                .replace("{name}", &name)
+        }
+        crate::NameResolutionKind::GlobalImport => {
+            "`{name}` resolves to a module import or global."
+                .replace("{name}", &name)
+        }
+        crate::NameResolutionKind::UnknownDynamic => {
+            "`{name}` cannot be proven statically; it may be supplied dynamically."
+                .replace("{name}", &name)
+        }
+        crate::NameResolutionKind::Unresolved => {
+            "`{name}` is unresolved in this scope."
+                .replace("{name}", &name)
+        }
+        crate::NameResolutionKind::AncestorRequirement => {
+            "`{name}` is an ancestor-scope requirement."
+                .replace("{name}", &name)
+        }
+    };
+
+    if let Some(symbol) = table.resolve(&name, offset as usize) {
+        text = format!(
+            "{}\n\nKind: {}",
+            text,
+            match symbol.kind {
+                PythonSymbolKind::EnamlAttr => "Enaml attribute",
+                PythonSymbolKind::EnamlEvent => "Enaml event",
+                PythonSymbolKind::EnamlConst => "Enaml const",
+                PythonSymbolKind::EnamlAlias => "Enaml alias",
+                PythonSymbolKind::EnamlChild => "Enaml child",
+                PythonSymbolKind::EnamlFunction => "declarative function",
+                PythonSymbolKind::TemplateParameter => "template parameter",
+                PythonSymbolKind::Argument => "Python argument",
+                PythonSymbolKind::Assignment => "local assignment",
+                PythonSymbolKind::Import => "Python import",
+                PythonSymbolKind::Function => "Python function",
+                PythonSymbolKind::Class => "Python class",
+                PythonSymbolKind::Comprehension => "comprehension target",
+                PythonSymbolKind::ForTarget => "for-loop target",
+                PythonSymbolKind::WithTarget => "with-target",
+                PythonSymbolKind::ExceptionTarget => "exception target",
+                PythonSymbolKind::EnamlComponent => "Enaml component",
+                PythonSymbolKind::EnamlTemplate => "Enaml template",
+                PythonSymbolKind::EnamlOverride => "Enaml override",
+                PythonSymbolKind::TemplateArgument => "template argument",
+                PythonSymbolKind::GeneratedId => "generated template ID",
+            }
+        );
+    }
+
+    let mut requirement = None;
+    for contract in infer_parent_scope_contracts(snapshot) {
+        for req in contract.requirements {
+            if req.name == name
+                && req.use_ranges.iter().any(|range| {
+                    u32::from(range.start()) <= offset
+                        && offset <= u32::from(range.end())
+                })
+            {
+                requirement = Some((contract.owner_name, req.name));
+                break;
+            }
+        }
+    }
+    if let Some((owner_name, requirement_name)) = requirement {
+        let owner = owner_name.unwrap_or_else(|| "an Enaml definition".to_string());
+        text = format!(
+            "`{requirement_name}` is an ancestor-scope requirement from `{owner}`.\n\n\
+No visible provider is guaranteed at this definition site."
+        );
+    }
+
+    for matched in match_parent_requirements(snapshot) {
+        if matched.name == name
+            && matched.use_ranges.iter().any(|range| {
+                u32::from(range.start()) <= offset
+                    && offset <= u32::from(range.end())
+            })
+        {
+            text = format!(
+                "`{}` is ancestor-provided by a visible parent provider.",
+                name
+            );
+            break;
+        }
+    }
+
+    Some(Hover {
+        contents: HoverContents::Markup(MarkupContent {
+            kind: MarkupKind::Markdown,
+            value: text,
+        }),
+        range: Some(range),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hover_for_position;
+    use crate::snapshot::DocumentSnapshot;
+    use lsp_types::Position;
+
+    #[test]
+    fn hover_for_local_and_enaml_attributes() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            1,
+            r#"enamldef MainView(Window):
+    attr title: str
+    text << title
+"#,
+        );
+        let hover = hover_for_position(
+            &snapshot,
+            Position::new(2, 12),
+        )
+        .unwrap();
+        let value = match hover.contents {
+            lsp_types::HoverContents::Markup(content) => content.value,
+            _ => String::new(),
+        };
+        assert!(value.contains("implicit"));
+        assert!(value.contains("Enaml attribute"));
+        assert!(hover.range.is_some());
+    }
+
+    #[test]
+    fn hover_for_uninstantiated_requirement() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            2,
+            r#"enamldef ChildView(Label):
+    text << model.title
+"#,
+        );
+        let hover = hover_for_position(
+            &snapshot,
+            Position::new(1, 12),
+        )
+        .unwrap();
+        let value = match hover.contents {
+            lsp_types::HoverContents::Markup(content) => content.value,
+            _ => String::new(),
+        };
+        assert!(value.contains("ancestor-scope requirement"));
+        assert!(value.contains("No visible provider"));
+    }
+
+    #[test]
+    fn hover_for_concrete_provider_is_distinguished() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            3,
+            r#"enamldef ChildView(Label):
+    text << model.title
+
+enamldef MainView(Window):
+    attr model: Person
+    ChildView:
+        pass
+"#,
+        );
+        let hover = hover_for_position(
+            &snapshot,
+            Position::new(1, 12),
+        )
+        .unwrap();
+        let value = match hover.contents {
+            lsp_types::HoverContents::Markup(content) => content.value,
+            _ => String::new(),
+        };
+        assert!(value.contains("ancestor-provided"));
+    }
+}
