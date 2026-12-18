@@ -450,3 +450,10 @@ impl From<SyntaxKind> for rowan::SyntaxKind {
         rowan::SyntaxKind(kind as u16)
     }
 }
+
+mod ast;
+pub use ast::{
+    AstNode, AstSeparatedList, Binding, CallExpr, DeclFunc, EnamlDef, Expr, FString, FStringField,
+    FormatConversion, FormatSpec, MatchCase, Param, ParamList, SeparatedElement, StringConcat,
+    StringExpr, Target, TypeParam, TypeParamList, WithItem, WithStmt,
+};

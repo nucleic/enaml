@@ -176,6 +176,72 @@ fn omitted_slice_bounds_accept_step_components() {
 }
 
 #[test]
+fn typed_cst_facade_exposes_parameters_bindings_and_fields() {
+    use enaml_syntax::{AstNode, Binding, FStringField, MatchCase, ParamList, WithStmt};
+
+    let function = parse("def f(a: int = 1, *args, **kwargs):\n    pass\n");
+    let param_list = function
+        .syntax()
+        .descendants()
+        .find(|node| node.kind() == SyntaxKind::ParamList)
+        .unwrap();
+    let typed = ParamList::cast(param_list).unwrap();
+    let parameters = typed.parameters().elements().collect::<Vec<_>>();
+    assert_eq!(parameters.len(), 1);
+    assert_eq!(parameters[0].name().unwrap().text(), "a");
+    assert!(parameters[0].annotation().is_some());
+    assert!(parameters[0].default().is_some());
+    assert!(typed.vararg().is_some());
+    assert!(typed.kwarg().is_some());
+
+    let with = parse("with (context() as item, other,):\n    pass\n");
+    let with_node = with
+        .syntax()
+        .descendants()
+        .find(|node| node.kind() == SyntaxKind::WithStmt)
+        .unwrap();
+    let typed = WithStmt::cast(with_node).unwrap();
+    assert!(typed.parenthesized());
+    let items = typed.items().elements().collect::<Vec<_>>();
+    assert_eq!(items.len(), 2);
+    assert!(items[0].context_expr().is_some());
+    assert!(items[0].target().is_some());
+    assert!(typed.items().trailing_comma());
+
+    let binding = parse("enamldef Main(Window):\n    text << model.title\n");
+    let binding_node = binding
+        .syntax()
+        .descendants()
+        .find(|node| node.kind() == SyntaxKind::Binding)
+        .unwrap();
+    let typed = Binding::cast(binding_node).unwrap();
+    assert_eq!(typed.target().as_deref(), Some("text"));
+    assert_eq!(typed.operator().unwrap().text(), "<<");
+    assert!(typed.rhs().is_some());
+
+    let match_case = parse("match value:\n    case 1 if ok:\n        pass\n");
+    let case_node = match_case
+        .syntax()
+        .descendants()
+        .find(|node| node.kind() == SyntaxKind::MatchCase)
+        .unwrap();
+    let typed = MatchCase::cast(case_node).unwrap();
+    assert!(typed.pattern().is_some());
+    assert!(typed.guard().is_some());
+    assert!(typed.body().is_some());
+
+    let formatted = parse("value = f'{name:.3}'\n");
+    let field = formatted
+        .syntax()
+        .descendants()
+        .find(|node| node.kind() == SyntaxKind::FStringField)
+        .unwrap();
+    let typed = FStringField::cast(field).unwrap();
+    assert!(typed.expression().is_some());
+    assert!(typed.format_spec().is_some());
+}
+
+#[test]
 fn yield_and_fstring_rowan_shapes() {
     use enaml_parser::parse_expression;
 
