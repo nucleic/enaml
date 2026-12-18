@@ -1,10 +1,10 @@
-use enaml_syntax::{SyntaxKind, SyntaxToken};
+use enaml_syntax::SyntaxKind;
 use rowan::{NodeOrToken, TextRange};
 use tower_lsp::lsp_types::{
     DocumentHighlight, DocumentHighlightKind, Position as LspPosition, Range as LspRange,
 };
 
-use crate::{LineIndex, queries::query_rowan, snapshot::DocumentSnapshot};
+use crate::{LineIndex, snapshot::DocumentSnapshot, symbols::SymbolResolver};
 
 fn lsp_range(index: &LineIndex, range: TextRange) -> Option<LspRange> {
     let start = u32::from(range.start()) as usize;
@@ -15,26 +15,6 @@ fn lsp_range(index: &LineIndex, range: TextRange) -> Option<LspRange> {
         start: LspPosition::new(start.line, start.character),
         end: LspPosition::new(end.line, end.character),
     })
-}
-
-fn lexical_scope_range(token: &SyntaxToken) -> Option<TextRange> {
-    let mut node = token.parent();
-    while let Some(current) = node {
-        if matches!(
-            current.kind(),
-            SyntaxKind::EnamlDef
-                | SyntaxKind::Template
-                | SyntaxKind::ChildDef
-                | SyntaxKind::DeclFunc
-                | SyntaxKind::FunctionDef
-                | SyntaxKind::AsyncFunctionDef
-                | SyntaxKind::ClassDef
-        ) {
-            return Some(current.text_range());
-        }
-        node = current.parent();
-    }
-    None
 }
 
 pub fn document_highlights(
@@ -94,115 +74,10 @@ pub fn document_highlights_for_position(
         None => return Vec::new(),
     };
 
-    let scope_nodes = root
-        .descendants()
-        .filter(|node| {
-            matches!(
-                node.kind(),
-                SyntaxKind::EnamlDef
-                    | SyntaxKind::Template
-                    | SyntaxKind::ChildDef
-                    | SyntaxKind::DeclFunc
-                    | SyntaxKind::FunctionDef
-                    | SyntaxKind::AsyncFunctionDef
-                    | SyntaxKind::ClassDef
-            )
-        })
-        .collect::<Vec<_>>();
-    let scope_for_range = |range: TextRange| {
-        scope_nodes
-            .iter()
-            .filter(|node| node.text_range().contains_range(range))
-            .min_by_key(|node| {
-                u32::from(node.text_range().end()) - u32::from(node.text_range().start())
-            })
-            .map(|node| node.text_range())
-    };
-
-    let queries = query_rowan(snapshot.parse());
-    let mut declaration_candidates = Vec::new();
-    for declaration in queries.declarations {
-        if let Some(range) = declaration.name_range
-            && declaration.name.as_deref() == Some(name.as_str())
-        {
-            declaration_candidates.push((range, scope_for_range(range)));
-        }
-    }
-    for parameter in queries.template_parameters {
-        if let Some(range) = parameter.name_range
-            && parameter.name.as_deref() == Some(name.as_str())
-        {
-            declaration_candidates.push((range, scope_for_range(range)));
-        }
-    }
-    for binding in queries.bindings {
-        if let Some(range) = binding.lhs_range
-            && binding.lhs.as_deref() == Some(name.as_str())
-        {
-            declaration_candidates.push((range, scope_for_range(range)));
-        }
-    }
-
-    let exact_candidate = declaration_candidates
-        .iter()
-        .find(|(range, _)| *range == cursor_range)
-        .cloned();
-    let (identity_range, identity_scope) = if let Some((range, scope)) = exact_candidate {
-        (Some(range), scope)
-    } else {
-        let mut resolved = None;
-        let mut ancestor = root
-            .descendants()
-            .filter(|node| node.text_range().contains_range(cursor_range))
-            .min_by_key(|node| {
-                u32::from(node.text_range().end()) - u32::from(node.text_range().start())
-            });
-        while let Some(node) = ancestor {
-            if matches!(
-                node.kind(),
-                SyntaxKind::EnamlDef
-                    | SyntaxKind::Template
-                    | SyntaxKind::ChildDef
-                    | SyntaxKind::DeclFunc
-                    | SyntaxKind::FunctionDef
-                    | SyntaxKind::AsyncFunctionDef
-                    | SyntaxKind::ClassDef
-            ) {
-                let scope = node.text_range();
-                let candidates = declaration_candidates
-                    .iter()
-                    .filter(|(_, candidate_scope)| *candidate_scope == Some(scope))
-                    .map(|(range, _)| *range)
-                    .collect::<Vec<_>>();
-                if candidates.len() == 1 {
-                    resolved = Some((None, Some(scope)));
-                    break;
-                }
-                if candidates.len() > 1 {
-                    return Vec::new();
-                }
-            }
-            ancestor = node.parent();
-        }
-        resolved.unwrap_or((None, None))
-    };
-
-    let identity_scope = match identity_scope {
-        Some(scope) => scope,
+    let resolver = SymbolResolver::for_snapshot(snapshot);
+    let identity = match resolver.resolve_range(&root, cursor_range) {
+        Some(identity) => identity,
         None => return Vec::new(),
-    };
-    let identity_write = identity_range;
-    let candidate_writes = declaration_candidates
-        .iter()
-        .filter(|(_, scope)| *scope == Some(identity_scope))
-        .map(|(range, _)| *range)
-        .collect::<Vec<_>>();
-    let write_ranges = if let Some(identity_write) = identity_write {
-        vec![identity_write]
-    } else if candidate_writes.len() == 1 {
-        candidate_writes
-    } else {
-        return Vec::new();
     };
 
     let mut highlights = Vec::new();
@@ -218,8 +93,10 @@ pub fn document_highlights_for_position(
             continue;
         }
         let range = token.text_range();
-        let token_scope = lexical_scope_range(&token);
-        if write_ranges.contains(&range) {
+        if resolver
+            .declaration_for_range(range)
+            .is_some_and(|declaration| declaration.identity == identity)
+        {
             if let Some(lsp_range) = lsp_range(&index, range) {
                 highlights.push(DocumentHighlight {
                     range: lsp_range,
@@ -228,20 +105,16 @@ pub fn document_highlights_for_position(
             }
             continue;
         }
-        if declaration_candidates
-            .iter()
-            .any(|(candidate, _)| *candidate == range)
+        if resolver
+            .resolve_range(&root, range)
+            .is_some_and(|resolved| resolved == identity)
         {
-            continue;
-        }
-        if token_scope != Some(identity_scope) {
-            continue;
-        }
-        if let Some(lsp_range) = lsp_range(&index, range) {
-            highlights.push(DocumentHighlight {
-                range: lsp_range,
-                kind: Some(DocumentHighlightKind::READ),
-            });
+            if let Some(lsp_range) = lsp_range(&index, range) {
+                highlights.push(DocumentHighlight {
+                    range: lsp_range,
+                    kind: Some(DocumentHighlightKind::READ),
+                });
+            }
         }
     }
 
@@ -304,7 +177,17 @@ mod tests {
             "def title():\n    return title\n",
         );
         let highlights = document_highlights(&snapshot, Position::new(1, 11));
-        assert!(highlights.is_empty());
+        assert_eq!(highlights.len(), 2);
+        assert!(
+            highlights
+                .iter()
+                .any(|highlight| highlight.kind == Some(DocumentHighlightKind::WRITE))
+        );
+        assert!(
+            highlights
+                .iter()
+                .any(|highlight| highlight.kind == Some(DocumentHighlightKind::READ))
+        );
     }
 
     #[test]
@@ -377,6 +260,56 @@ mod tests {
                 .filter(|highlight| highlight.kind == Some(DocumentHighlightKind::WRITE))
                 .count(),
             1
+        );
+    }
+
+    #[test]
+    fn function_arguments_and_python_locals_have_distinct_identity() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            6,
+            r#"def outer(title):
+    local_value = title
+    return local_value
+"#,
+        );
+
+        let parameter = document_highlights(&snapshot, Position::new(0, 10));
+        assert!(
+            parameter
+                .iter()
+                .any(|highlight| highlight.kind == Some(DocumentHighlightKind::WRITE))
+        );
+        assert!(
+            parameter
+                .iter()
+                .any(|highlight| highlight.range.start.line == 1)
+        );
+
+        let local = document_highlights(&snapshot, Position::new(1, 4));
+        assert!(
+            local
+                .iter()
+                .any(|highlight| highlight.range.start.line == 2)
+        );
+    }
+
+    #[test]
+    fn binding_expression_uses_resolve_to_the_declaration() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            7,
+            r#"enamldef MainWindow(Window):
+    attr title: str
+    text << title
+"#,
+        );
+        let highlights = document_highlights(&snapshot, Position::new(2, 12));
+        assert_eq!(highlights.len(), 2);
+        assert!(
+            highlights
+                .iter()
+                .any(|highlight| highlight.kind == Some(DocumentHighlightKind::READ))
         );
     }
 }

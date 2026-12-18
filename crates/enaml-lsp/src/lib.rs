@@ -10,6 +10,7 @@ pub mod folding_ranges;
 pub mod queries;
 pub mod selection_ranges;
 pub mod semantic_tokens;
+pub mod symbols;
 pub mod uri;
 
 pub use diagnostics::diagnostics_for_snapshot;
