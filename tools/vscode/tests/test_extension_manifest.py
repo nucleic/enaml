@@ -71,6 +71,12 @@ def test_extension_reloads_process_configuration():
     assert 'event.affectsConfiguration("enaml-lsp.path")' in extension
 
 
+def test_extension_configures_language_client_trace():
+    extension = (EXTENSION_ROOT / "extension.js").read_text(encoding="utf-8")
+    assert "setTrace(traceLevel(trace))" in extension
+    assert "Trace.Verbose" in extension
+
+
 def test_trace_extra_environment_and_commands(package):
     properties = package["contributes"]["configuration"]["properties"]
     assert properties["enaml-lsp.trace"]["default"] == "messages"

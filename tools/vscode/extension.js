@@ -7,6 +7,7 @@ const {
     TransportKind,
     State
 } = require("vscode-languageclient/node");
+const { Trace } = require("vscode-jsonrpc");
 const {
     resolveServerExecutable,
     redactExtraEnvironment
@@ -18,6 +19,16 @@ let outputChannel = null;
 const lifecycle = new ServerLifecycle();
 let stopPromise = null;
 let restartPromise = null;
+
+function traceLevel(trace) {
+    if (trace === "verbose") {
+        return Trace.Verbose;
+    }
+    if (trace === "messages") {
+        return Trace.Messages;
+    }
+    return Trace.Off;
+}
 
 function logMessage(message) {
     if (outputChannel) {
@@ -112,6 +123,7 @@ async function startServer(context, executable, extraEnvironment, trace) {
 
     try {
         await client.start();
+        await client.setTrace(traceLevel(trace));
     } catch (error) {
         if (lifecycle.generation === generation) {
             lifecycle.markStopped(generation);

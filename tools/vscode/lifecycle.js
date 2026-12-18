@@ -6,6 +6,7 @@ class ServerLifecycle {
         this.generation = 0;
         this.restartPromise = null;
         this.stopPromise = null;
+        this.pendingRestart = null;
     }
 
     beginStart() {
@@ -39,9 +40,18 @@ class ServerLifecycle {
 
     coalesceRestart(restart) {
         if (this.restartPromise) {
+            this.pendingRestart = restart;
             return this.restartPromise;
         }
-        this.restartPromise = Promise.resolve(restart()).finally(() => {
+        const execute = async () => {
+            await restart();
+            while (this.pendingRestart) {
+                const next = this.pendingRestart;
+                this.pendingRestart = null;
+                await next();
+            }
+        };
+        this.restartPromise = execute().finally(() => {
             this.restartPromise = null;
         });
         return this.restartPromise;
