@@ -169,21 +169,20 @@ impl SymbolTable {
         let text_size = u32::try_from(offset).ok().map(rowan::TextSize::from);
         if let Some(text_size) = text_size
             && let Some(scope) = self.scope_at(text_size)
-        {
-            if matches!(
+            && matches!(
                 self.scopes[scope].kind,
                 ScopeKind::EnamlDef
                     | ScopeKind::Template
                     | ScopeKind::Child
                     | ScopeKind::DeclarativeFunction
                     | ScopeKind::TemplateInstantiation
-            ) {
-                return NameResolution {
-                    kind: NameResolutionKind::UnknownDynamic,
-                    declaration: None,
-                    requirement_owner: None,
-                };
-            }
+            )
+        {
+            return NameResolution {
+                kind: NameResolutionKind::UnknownDynamic,
+                declaration: None,
+                requirement_owner: None,
+            };
         }
 
         NameResolution {
@@ -551,15 +550,14 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                     }
                     if saw_header_colon
                         && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+                        && !matches!(token.text(), "pass")
                     {
-                        if !matches!(token.text(), "pass") {
-                            symbols.push(SymbolTableSymbol {
-                                name: token.text().to_string(),
-                                kind: PythonSymbolKind::GeneratedId,
-                                declaration: token.text_range(),
-                                scope,
-                            });
-                        }
+                        symbols.push(SymbolTableSymbol {
+                            name: token.text().to_string(),
+                            kind: PythonSymbolKind::GeneratedId,
+                            declaration: token.text_range(),
+                            scope,
+                        });
                     }
                 }
             }
