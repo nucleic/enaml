@@ -224,7 +224,5 @@ fn decode_python_source(bytes: &[u8], encoding_name: &str) -> io::Result<String>
         ));
     }
 
-    let mut text = text.into_owned();
-    text = text.replace("\r\n", "\n").replace('\r', "\n");
-    Ok(text)
+    Ok(text.into_owned())
 }

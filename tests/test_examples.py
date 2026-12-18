@@ -12,7 +12,7 @@ import types
 import pytest
 
 from enaml import imports
-from enaml.core.parser import parse
+from enaml.core.parser import parse_file
 from enaml.core.enaml_compiler import EnamlCompiler
 from enaml.widgets.api import Window
 from utils import (
@@ -233,7 +233,7 @@ def test_examples(enaml_qtbot, enaml_sleep, path, handler):
         enaml_code = f.read()
 
     # Parse and compile the Enaml source into a code object
-    ast = parse(enaml_code, filename=enaml_file)
+    ast = parse_file(enaml_file)
     code = EnamlCompiler.compile(ast, enaml_file)
 
     # Create a proper module in which to execute the compiled code so

@@ -253,7 +253,7 @@ fn decode_source_bytes_respects_bom_and_cookie() {
     assert_eq!(decoded.encoding, "iso-8859-1");
     assert_eq!(
         decoded.text,
-        "# a comment\n# coding: latin-1\nname = café\n"
+        "# a comment\r\n# coding: latin-1\r\nname = café\r\n"
     );
 }
 

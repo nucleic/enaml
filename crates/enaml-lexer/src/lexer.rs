@@ -119,6 +119,7 @@ pub fn lex<'a>(source: &'a str) -> LexResult<'a> {
 
 pub struct Lexer<'a> {
     source: &'a str,
+    line_starts: Vec<usize>,
     offset: usize,
     line: usize,
     column: usize,
@@ -134,8 +135,30 @@ pub struct Lexer<'a> {
 impl<'a> Lexer<'a> {
     pub fn new(source: &'a str) -> Self {
         let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+        let mut line_starts = vec![0usize];
+        let mut offset = 0usize;
+        while offset < source.len() {
+            if source.as_bytes()[offset] == b'\r' {
+                offset += 1;
+                if offset < source.len() && source.as_bytes()[offset] == b'\n' {
+                    offset += 1;
+                }
+                line_starts.push(offset);
+            } else if source.as_bytes()[offset] == b'\n' {
+                offset += 1;
+                line_starts.push(offset);
+            } else {
+                let width = source[offset..]
+                    .chars()
+                    .next()
+                    .map(char::len_utf8)
+                    .unwrap_or(1);
+                offset = (offset + width).min(source.len());
+            }
+        }
         Self {
             source,
+            line_starts,
             offset: 0,
             line: 1,
             column: 1,
@@ -149,6 +172,28 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    fn position_at_offset(&self, offset: usize) -> Position {
+        let offset = offset.min(self.source.len());
+        let line_index = self
+            .line_starts
+            .partition_point(|start| *start <= offset)
+            .saturating_sub(1);
+        let line_start = self.line_starts[line_index];
+        let prefix = &self.source[line_start..offset];
+        Position {
+            line: line_index + 1,
+            column: prefix.chars().count() + 1,
+            offset,
+        }
+    }
+
+    fn span_for(&self, start: usize, end: usize) -> Span {
+        Span {
+            start: self.position_at_offset(start),
+            end: self.position_at_offset(end),
+        }
+    }
+
     pub fn run(mut self) -> LexResult<'a> {
         while self.offset < self.source.len() {
             self.step();
@@ -159,7 +204,7 @@ impl<'a> Lexer<'a> {
             self.emit_inserted(TokenKind::Dedent, "");
         }
 
-        let eof_pos = offset_to_position(self.source, self.source.len());
+        let eof_pos = self.position_at_offset(self.source.len());
         self.emit(
             TokenKind::Eof,
             &self.source[self.source.len()..],
@@ -213,7 +258,7 @@ impl<'a> Lexer<'a> {
             self.attach_trivia(Trivia {
                 kind: TriviaKind::Nl,
                 text,
-                span: span_for(self.source, start, end),
+                span: self.span_for(start, end),
             });
             self.offset = end;
             self.line += newline_text.matches('\n').count();
@@ -237,7 +282,7 @@ impl<'a> Lexer<'a> {
             self.attach_trivia(Trivia {
                 kind: TriviaKind::Comment,
                 text,
-                span: span_for(self.source, start, end),
+                span: self.span_for(start, end),
             });
             self.offset = end;
             self.column += text.chars().count();
@@ -251,7 +296,7 @@ impl<'a> Lexer<'a> {
             self.attach_trivia(Trivia {
                 kind: TriviaKind::Whitespace,
                 text,
-                span: span_for(self.source, self.offset, ws_end),
+                span: self.span_for(self.offset, ws_end),
             });
             self.offset = ws_end;
             self.column += text.len();
@@ -284,7 +329,7 @@ impl<'a> Lexer<'a> {
                 let start = self.offset;
                 let end = self.source.len();
                 let text = &self.source[start..end];
-                let span = span_for(self.source, start, end);
+                let span = self.span_for(start, end);
                 self.diagnostics.push(Diagnostic {
                     message: "unterminated string literal".to_string(),
                     span,
@@ -330,7 +375,7 @@ impl<'a> Lexer<'a> {
             let start = self.offset;
             let end = start + ch.len_utf8();
             let text = &self.source[start..end];
-            let span = span_for(self.source, start, end);
+            let span = self.span_for(start, end);
             self.diagnostics.push(Diagnostic {
                 message: format!("Unexpected character {}", ch.escape_default()),
                 span,
@@ -429,7 +474,7 @@ impl<'a> Lexer<'a> {
             self.pending_trivia.push(Trivia {
                 kind: TriviaKind::Whitespace,
                 text: whitespace_text,
-                span: span_for(self.source, start, start + prefix_len),
+                span: self.span_for(start, start + prefix_len),
             });
         }
 
@@ -469,7 +514,7 @@ impl<'a> Lexer<'a> {
                 self.emit_inserted(TokenKind::Dedent, "");
             }
             if self.indent_stack.last().copied().unwrap_or(0) != indent_width {
-                let span = span_for(self.source, start, start + prefix_len);
+                let span = self.span_for(start, start + prefix_len);
                 self.diagnostics.push(Diagnostic {
                     message: format!(
                         "Indentation does not match any previous block level: {} vs {}",
@@ -497,7 +542,7 @@ impl<'a> Lexer<'a> {
         };
 
         let text = &self.source[start..start + newline_len];
-        let span = span_for(self.source, start, start + newline_len);
+        let span = self.span_for(start, start + newline_len);
         if !self.bracket_stack.is_empty() || !self.line_has_code {
             self.attach_trivia(Trivia {
                 kind: TriviaKind::Nl,
@@ -695,7 +740,7 @@ impl<'a> Lexer<'a> {
 
                 if self.offset >= self.source.len() {
                     let start = self.offset.saturating_sub(1);
-                    let span = span_for(self.source, start, self.source.len());
+                    let span = self.span_for(start, self.source.len());
                     self.diagnostics.push(Diagnostic {
                         message: format!(
                             "unterminated {} literal",
@@ -739,7 +784,7 @@ impl<'a> Lexer<'a> {
         }
 
         let start = self.offset.saturating_sub(1);
-        let span = span_for(self.source, start, self.source.len());
+        let span = self.span_for(start, self.source.len());
         self.diagnostics.push(Diagnostic {
             message: format!(
                 "unterminated {} literal",
@@ -904,8 +949,8 @@ impl<'a> Lexer<'a> {
     fn emit_inserted(&mut self, kind: TokenKind<'a>, text: &'a str) {
         let start = self.offset;
         let span = Span {
-            start: offset_to_position(self.source, start),
-            end: offset_to_position(self.source, start),
+            start: self.position_at_offset(start),
+            end: self.position_at_offset(start),
         };
         let leading_trivia = std::mem::take(&mut self.pending_trivia);
         self.tokens.push(Token {
@@ -918,7 +963,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn emit(&mut self, kind: TokenKind<'a>, text: &'a str, start: usize, end: usize) {
-        let span = span_for(self.source, start, end);
+        let span = self.span_for(start, end);
         let leading_trivia = std::mem::take(&mut self.pending_trivia);
         self.tokens.push(Token {
             kind,
@@ -1002,46 +1047,4 @@ fn split_string_prefix(rest: &str) -> Option<(usize, &str)> {
 
 fn starts_with_string_prefix(rest: &str) -> bool {
     split_string_prefix(rest).is_some()
-}
-
-fn offset_to_position(source: &str, offset: usize) -> Position {
-    let mut line = 1usize;
-    let mut column = 1usize;
-    let mut byte_index = 0usize;
-
-    for ch in source.chars() {
-        let next = byte_index + ch.len_utf8();
-        if next > offset {
-            break;
-        }
-
-        if ch == '\n' {
-            line += 1;
-            column = 1;
-        } else if ch == '\r' {
-            if next < source.len() && source.as_bytes()[next] != b'\n' {
-                line += 1;
-                column = 1;
-            }
-        } else {
-            column += 1;
-        }
-
-        byte_index = next;
-    }
-
-    Position {
-        line,
-        column,
-        offset,
-    }
-}
-
-fn span_for(source: &str, start: usize, end: usize) -> Span {
-    let start_pos = offset_to_position(source, start);
-    let end_pos = offset_to_position(source, end);
-    Span {
-        start: start_pos,
-        end: end_pos,
-    }
 }

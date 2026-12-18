@@ -56,6 +56,18 @@ def pytest_addoption(parser):
         type=int,
         help="Time to sleep after handling a ui event",
     )
+    parser.addoption(
+        "--rust-parser",
+        action="store_true",
+        default=False,
+        help="Use the Rust Rowan parser for parser fixture tests",
+    )
+    parser.addoption(
+        "--legacy-parser",
+        action="store_true",
+        default=False,
+        help="Use the legacy Pegen Enaml parser for parser fixture tests",
+    )
 
 
 def pytest_configure(config):
@@ -64,6 +76,15 @@ def pytest_configure(config):
     if s is not None:
         global DIALOG_SLEEP
         DIALOG_SLEEP = s
+    if config.getoption("--rust-parser"):
+        os.environ["ENAML_RUST_PARSER"] = "1"
+        os.environ.pop("ENAML_LEGACY_PARSER", None)
+    if config.getoption("--legacy-parser"):
+        os.environ["ENAML_LEGACY_PARSER"] = "1"
+        os.environ.pop("ENAML_RUST_PARSER", None)
+    elif not config.getoption("--rust-parser"):
+        os.environ["ENAML_RUST_PARSER"] = "1"
+        os.environ.pop("ENAML_LEGACY_PARSER", None)
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -17,7 +17,7 @@ from atom.api import Atom, Bool
 import enaml
 from enaml.application import timed_call
 from enaml.core.enaml_compiler import EnamlCompiler
-from enaml.core.parser import parse
+from enaml.core.parser import parse_bytes
 from enaml.widgets.api import Window, Dialog, PopupView
 with enaml.imports():
     from enaml.stdlib.message_box import MessageBox
@@ -51,7 +51,7 @@ def compile_source(source, item, filename='<test>', namespace=None):
         The named object from the resulting namespace.
 
     """
-    ast = parse(source, filename)
+    ast = parse_bytes(source.encode("utf-8"), filename)
     code = EnamlCompiler.compile(ast, filename)
     namespace = namespace or {}
     exec(code, namespace)
