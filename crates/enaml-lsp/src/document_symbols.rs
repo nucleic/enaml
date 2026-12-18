@@ -304,7 +304,36 @@ pub fn document_symbols(snapshot: &DocumentSnapshot) -> Vec<DocumentSymbol> {
             node.text_range(),
             name_range.as_ref().map(|(_, range)| *range),
             match node.kind() {
-                SyntaxKind::EnamlDef | SyntaxKind::Template => nested_children(&index, &node),
+                SyntaxKind::EnamlDef | SyntaxKind::Template
+                    if node.children().any(|child| {
+                        matches!(
+                            child.kind(),
+                            SyntaxKind::EnamlDefBody
+                                | SyntaxKind::TemplateBody
+                                | SyntaxKind::ChildDefBody
+                                | SyntaxKind::TemplateInstBody
+                                | SyntaxKind::Suite
+                        ) && child.children().any(|nested| {
+                            matches!(
+                                nested.kind(),
+                                SyntaxKind::StorageExpr
+                                    | SyntaxKind::ConstExpr
+                                    | SyntaxKind::AliasExpr
+                                    | SyntaxKind::ChildDef
+                                    | SyntaxKind::DeclFunc
+                                    | SyntaxKind::FunctionDef
+                                    | SyntaxKind::AsyncFunctionDef
+                                    | SyntaxKind::Template
+                                    | SyntaxKind::TemplateInst
+                                    | SyntaxKind::Binding
+                                    | SyntaxKind::ExBinding
+                            )
+                        })
+                    }) =>
+                {
+                    nested_children(&index, &node)
+                }
+                SyntaxKind::EnamlDef | SyntaxKind::Template => None,
                 _ => None,
             },
         ) {

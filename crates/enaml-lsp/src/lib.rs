@@ -31,7 +31,10 @@ pub use document_highlights::{document_highlights, document_highlights_for_posit
 pub use document_symbols::{document_symbols, top_level_document_symbols};
 pub use folding_ranges::{folding_ranges, folding_ranges_for_snapshot};
 pub use hover::{hover_for_position, hover_for_snapshot};
-pub use parent_matching::{ParentMatchStatus, ParentRequirementMatch, match_parent_requirements};
+pub use parent_matching::{
+    AggregatedRequirementMatch, ConcreteRequirementOutcome, ParentMatchStatus,
+    ParentRequirementMatch, aggregate_parent_requirements, match_parent_requirements,
+};
 pub use parent_scope::{
     ParentRequirement, ParentScopeContract, infer_parent_scope_contracts, is_ancestor_requirement,
 };
@@ -48,7 +51,7 @@ pub use semantic_tokens::{
 pub use snapshot::DocumentSnapshot;
 pub use symbol_table::{
     NameResolution, NameResolutionKind, PythonSymbolKind, ScopeKind, ScopeSymbol, SymbolTable,
-    SymbolTableSymbol,
+    SymbolTableSymbol, build_symbol_table_for_parse,
 };
 pub use uri::{path_to_uri, uri_to_path};
 
@@ -63,14 +66,93 @@ mod tests {
         full_semantic_tokens, selection_ranges, semantic_classification_signature,
         semantic_tokens_legend, version,
     };
+    use crate::build_symbol_table_for_parse;
+    use enaml_parser::parse;
     use std::sync::mpsc;
     use std::thread;
     use std::time::{Duration, Instant};
     use tower_lsp::lsp_types::Position;
 
+    fn nanos(duration: Duration) -> u128 {
+        duration.as_nanos()
+    }
+
+    fn median_duration(mut durations: Vec<Duration>) -> Duration {
+        durations.sort();
+        durations[durations.len() / 2]
+    }
+
     #[test]
     fn package_version_is_available() {
         assert_eq!(version(), env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn milestone2_release_snapshot_index_gate() {
+        if cfg!(debug_assertions) {
+            eprintln!("M2.0 release gate skipped in debug profile");
+            return;
+        }
+
+        let mut timings = Vec::new();
+        for line_count in [5000usize, 10000usize] {
+            let source = (0..line_count)
+                .map(|index| format!("enamldef View{index}(Window):\n    attr value{index}: str\n"))
+                .collect::<String>();
+            let warm_parsed = parse(&source);
+            let _ = build_symbol_table_for_parse(&warm_parsed);
+            let _ = DocumentSnapshot::new("file:///tmp/M2ReleaseWarmup.enaml", 1, &source);
+
+            let mut parse_runs = Vec::new();
+            let mut index_runs = Vec::new();
+            let mut snapshot_runs = Vec::new();
+            let mut index = None;
+            for _ in 0..3 {
+                let parse_started = Instant::now();
+                let parsed = parse(&source);
+                parse_runs.push(parse_started.elapsed());
+
+                let index_started = Instant::now();
+                index = Some(build_symbol_table_for_parse(&parsed));
+                index_runs.push(index_started.elapsed());
+
+                let snapshot_started = Instant::now();
+                let _snapshot = DocumentSnapshot::new("file:///tmp/M2Release.enaml", 1, &source);
+                snapshot_runs.push(snapshot_started.elapsed());
+            }
+            let parse_elapsed = median_duration(parse_runs);
+            let index_elapsed = median_duration(index_runs);
+            let snapshot_elapsed = median_duration(snapshot_runs);
+            let index = index.expect("M2 index run");
+
+            eprintln!(
+                "M2.0 release gate: lines={} parse={:?} index={:?} snapshot={:?} scopes={} declarations={} scopes_visited={}",
+                line_count,
+                parse_elapsed,
+                index_elapsed,
+                snapshot_elapsed,
+                index.scopes.len(),
+                index.symbols.len(),
+                index.construction_counters.scope_nodes_visited,
+            );
+
+            timings.push((parse_elapsed, index_elapsed, snapshot_elapsed));
+        }
+
+        let (parse_5000, index_5000, snapshot_5000) = timings[0];
+        let (parse_10000, index_10000, snapshot_10000) = timings[1];
+        assert!(index_10000 < Duration::from_millis(250));
+        assert!(snapshot_10000 < Duration::from_millis(350));
+        assert!(
+            nanos(parse_10000) as f64 <= nanos(parse_5000) as f64 * 2.6 || parse_5000.is_zero()
+        );
+        assert!(
+            nanos(index_10000) as f64 <= nanos(index_5000) as f64 * 2.6 || index_5000.is_zero()
+        );
+        assert!(
+            nanos(snapshot_10000) as f64 <= nanos(snapshot_5000) as f64 * 2.6
+                || snapshot_5000.is_zero()
+        );
     }
 
     #[test]
@@ -153,6 +235,9 @@ mod tests {
         assert_eq!(highlight_count, 0);
         assert!(signature_len > 0);
         assert!(tokens_advertised);
+        eprintln!(
+            "M1 10k timings: parse={parse_elapsed:?} symbols={symbols_elapsed:?} selection={selection_elapsed:?} folding={folding_elapsed:?} highlights={highlight_elapsed:?} tokens={token_elapsed:?} signature={signature_elapsed:?}"
+        );
         assert!(symbols_elapsed.as_millis() < 50);
         assert!(selection_elapsed.as_millis() < 50);
         assert!(folding_elapsed.as_millis() < 50);

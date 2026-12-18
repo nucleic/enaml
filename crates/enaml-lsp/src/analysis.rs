@@ -6,6 +6,7 @@ use enaml_parser::Parse;
 use enaml_syntax::{SyntaxKind, SyntaxNode};
 use rowan::{NodeOrToken, TextRange};
 
+use crate::symbol_table::{SymbolTable, build_symbol_table_for_parse};
 use crate::symbols::SymbolResolver;
 
 #[derive(Debug)]
@@ -72,6 +73,7 @@ pub struct AnalysisToken {
 #[derive(Debug)]
 pub struct SnapshotAnalysis {
     resolver: SymbolResolver,
+    symbol_table: Arc<SymbolTable>,
     tokens: Vec<AnalysisToken>,
     binding_operators: HashSet<TextRange>,
     child_type_ranges: HashSet<TextRange>,
@@ -84,8 +86,9 @@ pub struct SnapshotAnalysis {
 impl SnapshotAnalysis {
     pub fn build(parse: &Parse) -> Self {
         let root: SyntaxNode = parse.syntax();
-        let resolver = SymbolResolver::for_parse(parse);
-        let declaration_count = resolver.declarations().len();
+        let symbol_table = Arc::new(build_symbol_table_for_parse(parse));
+        let resolver = SymbolResolver::for_symbol_table(parse, &symbol_table);
+        let declaration_count = symbol_table.symbols.len();
         let mut tokens = Vec::new();
         let mut binding_operators = HashSet::new();
         let mut child_type_ranges = HashSet::new();
@@ -193,6 +196,7 @@ impl SnapshotAnalysis {
         let token_iteration_count = tokens.len();
         Self {
             resolver,
+            symbol_table,
             tokens,
             binding_operators,
             child_type_ranges,
@@ -207,6 +211,9 @@ impl SnapshotAnalysis {
         &self.resolver
     }
 
+    pub fn symbol_table(&self) -> &SymbolTable {
+        &self.symbol_table
+    }
     pub fn tokens(&self) -> &[AnalysisToken] {
         &self.tokens
     }

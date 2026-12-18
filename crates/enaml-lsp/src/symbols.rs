@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use crate::{
     queries::{DeclarationKind, query_rowan},
     snapshot::DocumentSnapshot,
+    symbol_table::{PythonSymbolKind, SymbolTable, build_symbol_table_for_parse},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -132,7 +133,189 @@ impl SymbolResolver {
         Self::for_parse(snapshot.parse())
     }
 
+    pub fn for_symbol_table(parse: &enaml_parser::Parse, table: &SymbolTable) -> Self {
+        fn legacy_kind(kind: PythonSymbolKind) -> SymbolKind {
+            match kind {
+                PythonSymbolKind::EnamlComponent => SymbolKind::EnamlDef,
+                PythonSymbolKind::EnamlTemplate => SymbolKind::Template,
+                PythonSymbolKind::EnamlAttr => SymbolKind::Attribute,
+                PythonSymbolKind::EnamlEvent => SymbolKind::Event,
+                PythonSymbolKind::EnamlConst => SymbolKind::Const,
+                PythonSymbolKind::EnamlAlias => SymbolKind::Alias,
+                PythonSymbolKind::EnamlChild => SymbolKind::Child,
+                PythonSymbolKind::EnamlFunction => SymbolKind::DeclarativeFunction,
+                PythonSymbolKind::TemplateParameter => SymbolKind::TemplateParameter,
+                PythonSymbolKind::Function => SymbolKind::PythonFunction,
+                PythonSymbolKind::Class => SymbolKind::PythonClass,
+                PythonSymbolKind::Argument => SymbolKind::PythonParameter,
+                PythonSymbolKind::Import => SymbolKind::PythonImport,
+                PythonSymbolKind::Assignment
+                | PythonSymbolKind::Comprehension
+                | PythonSymbolKind::ForTarget
+                | PythonSymbolKind::WithTarget
+                | PythonSymbolKind::ExceptionTarget
+                | PythonSymbolKind::GeneratedId
+                | PythonSymbolKind::TemplateArgument
+                | PythonSymbolKind::EnamlOverride => SymbolKind::PythonLocal,
+            }
+        }
+
+        let root = parse.syntax();
+        let mut declarations = Vec::new();
+        for symbol in &table.symbols {
+            let scope_range = table
+                .scopes
+                .get(symbol.scope)
+                .map(|scope| scope.range)
+                .unwrap_or_else(|| root.text_range());
+            declarations.push(SymbolDeclaration {
+                name: symbol.name.clone(),
+                name_range: symbol.declaration,
+                identity: SymbolIdentity {
+                    declaration_range: symbol.declaration,
+                    scope_range,
+                    kind: legacy_kind(symbol.kind),
+                },
+            });
+        }
+        declarations.sort_by_key(|declaration| {
+            (
+                u32::from(declaration.name_range.start()),
+                u32::from(declaration.name_range.end()),
+            )
+        });
+
+        let mut declarations_by_range = HashMap::new();
+        let mut declarations_by_scope_name: HashMap<(TextRange, String), Vec<SymbolIdentity>> =
+            HashMap::new();
+        for declaration in &declarations {
+            declarations_by_range.insert(declaration.name_range, declaration.identity.clone());
+            declarations_by_scope_name
+                .entry((declaration.identity.scope_range, declaration.name.clone()))
+                .or_default()
+                .push(declaration.identity.clone());
+        }
+
+        for symbol in &table.symbols {
+            if !matches!(
+                symbol.kind,
+                PythonSymbolKind::Assignment
+                    | PythonSymbolKind::ForTarget
+                    | PythonSymbolKind::WithTarget
+                    | PythonSymbolKind::ExceptionTarget
+                    | PythonSymbolKind::Comprehension
+            ) {
+                continue;
+            }
+            let scope_range = table
+                .scopes
+                .get(symbol.scope)
+                .map(|scope| scope.range)
+                .unwrap_or_else(|| root.text_range());
+            let parameter_identity = table.symbols.iter().find_map(|candidate| {
+                if candidate.scope == symbol.scope
+                    && candidate.name == symbol.name
+                    && candidate.kind == PythonSymbolKind::Argument
+                    && candidate.declaration.start() <= symbol.declaration.start()
+                {
+                    Some(SymbolIdentity {
+                        declaration_range: candidate.declaration,
+                        scope_range,
+                        kind: SymbolKind::PythonParameter,
+                    })
+                } else {
+                    None
+                }
+            });
+            if let Some(parameter_identity) = parameter_identity {
+                declarations_by_range.insert(symbol.declaration, parameter_identity.clone());
+                declarations_by_scope_name
+                    .entry((scope_range, symbol.name.clone()))
+                    .or_default()
+                    .push(parameter_identity);
+            }
+        }
+
+        let mut names_by_range = HashMap::new();
+        for element in root.descendants_with_tokens() {
+            if let NodeOrToken::Token(token) = element
+                && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+            {
+                names_by_range.insert(token.text_range(), token.text().to_string());
+            }
+        }
+
+        let mut scope_by_range = HashMap::new();
+        for (range, scope_index) in &table.token_scope_by_range {
+            if let Some(scope) = table.scopes.get(*scope_index) {
+                scope_by_range.insert(*range, scope.range);
+            }
+        }
+
+        let mut stable_identity_keys = HashMap::new();
+        for declaration in &declarations {
+            let peers = declarations_by_scope_name
+                .get(&(declaration.identity.scope_range, declaration.name.clone()))
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let ordinal = peers
+                .iter()
+                .position(|identity| {
+                    identity.declaration_range == declaration.identity.declaration_range
+                })
+                .unwrap_or(0);
+            stable_identity_keys.insert(
+                declaration.name_range,
+                format!("{:?}|{}", declaration.identity.kind, ordinal),
+            );
+        }
+        for symbol in &table.symbols {
+            if matches!(
+                symbol.kind,
+                PythonSymbolKind::Assignment
+                    | PythonSymbolKind::ForTarget
+                    | PythonSymbolKind::WithTarget
+                    | PythonSymbolKind::ExceptionTarget
+                    | PythonSymbolKind::Comprehension
+            ) && table.symbols.iter().any(|candidate| {
+                candidate.scope == symbol.scope
+                    && candidate.name == symbol.name
+                    && candidate.kind == PythonSymbolKind::Argument
+            }) {
+                stable_identity_keys.insert(
+                    symbol.declaration,
+                    format!("{:?}|{}", SymbolKind::PythonParameter, 0),
+                );
+            }
+        }
+
+        let mut scope_parents = HashMap::new();
+        for scope in table.scopes.iter() {
+            if let Some(parent) = scope.parent
+                && let Some(parent_scope) = table.scopes.get(parent)
+            {
+                scope_parents.insert(scope.range, parent_scope.range);
+            }
+        }
+
+        Self {
+            declarations,
+            declarations_by_range,
+            declarations_by_scope_name,
+            names_by_range,
+            scope_by_range,
+            stable_identity_keys,
+            scope_parents,
+        }
+    }
+
     pub fn for_parse(parse: &enaml_parser::Parse) -> Self {
+        let table = build_symbol_table_for_parse(parse);
+        Self::for_symbol_table(parse, &table)
+    }
+
+    #[allow(dead_code)]
+    fn for_parse_legacy(parse: &enaml_parser::Parse) -> Self {
         let root = parse.syntax();
         let queries = query_rowan(parse);
         let mut declarations = Vec::new();
@@ -489,7 +672,12 @@ impl SymbolResolver {
             return Some(identity.clone());
         }
         let mut scope = Some(scope_range);
+        let mut visited = Vec::new();
         while let Some(current_scope) = scope {
+            if visited.contains(&current_scope) {
+                break;
+            }
+            visited.push(current_scope);
             if let Some(identity) = self
                 .declarations_by_scope_name
                 .get(&(current_scope, name.to_string()))

@@ -1,5 +1,5 @@
 use enaml_syntax::SyntaxKind;
-use rowan::{NodeOrToken, TextRange};
+use rowan::TextRange;
 use tower_lsp::lsp_types::{Position as LspPosition, Range as LspRange, SelectionRange};
 
 use crate::{LineIndex, snapshot::DocumentSnapshot};
@@ -91,30 +91,14 @@ pub fn selection_ranges_for_positions(
 
             let mut innermost_range: Option<TextRange> = None;
             let mut innermost_node = None;
-
-            for element in root.descendants_with_tokens() {
-                let range = match &element {
-                    NodeOrToken::Token(token) => token.text_range(),
-                    NodeOrToken::Node(node) if is_meaningful_node(node.kind()) => node.text_range(),
-                    NodeOrToken::Node(_) => continue,
-                };
-                let start = u32::from(range.start()) as usize;
-                let end = u32::from(range.end()) as usize;
-                if offset >= start
-                    && offset <= end
-                    && innermost_range
-                        .map(|current| {
-                            u32::from(range.end()) - u32::from(range.start())
-                                < u32::from(current.end()) - u32::from(current.start())
-                        })
-                        .unwrap_or(true)
-                {
-                    innermost_range = Some(range);
-                    innermost_node = match element {
-                        NodeOrToken::Token(token) => token.parent(),
-                        NodeOrToken::Node(node) => Some(node),
-                    };
-                }
+            if let Some(token) = root
+                .token_at_offset(rowan::TextSize::from(
+                    u32::try_from(offset).unwrap_or(u32::MAX),
+                ))
+                .right_biased()
+            {
+                innermost_range = Some(token.text_range());
+                innermost_node = token.parent();
             }
 
             let mut inner_to_outer = Vec::new();
