@@ -15,14 +15,12 @@ pub const ENAML_KEYWORD: SemanticTokenType = SemanticTokenType::new("enamlKeywor
 pub const PYTHON_KEYWORD: SemanticTokenType = SemanticTokenType::new("pythonKeyword");
 pub const COMPONENT_CLASS: SemanticTokenType = SemanticTokenType::new("componentClass");
 pub const CHILD_IDENTIFIER: SemanticTokenType = SemanticTokenType::new("childIdentifier");
-pub const ATTRIBUTE_DECLARATION: SemanticTokenType =
-    SemanticTokenType::new("attributeDeclaration");
+pub const ATTRIBUTE_DECLARATION: SemanticTokenType = SemanticTokenType::new("attributeDeclaration");
 pub const ATTRIBUTE_USE: SemanticTokenType = SemanticTokenType::new("attributeUse");
 pub const EVENT_SUBTYPE: SemanticTokenType = SemanticTokenType::new("event");
 pub const ALIAS_SUBTYPE: SemanticTokenType = SemanticTokenType::new("alias");
 pub const TEMPLATE_SUBTYPE: SemanticTokenType = SemanticTokenType::new("template");
-pub const DECLARATIVE_FUNCTION: SemanticTokenType =
-    SemanticTokenType::new("declarativeFunction");
+pub const DECLARATIVE_FUNCTION: SemanticTokenType = SemanticTokenType::new("declarativeFunction");
 pub const BINDING_OPERATOR: SemanticTokenType = SemanticTokenType::new("bindingOperator");
 
 pub fn semantic_tokens_legend() -> SemanticTokensLegend {
@@ -276,11 +274,39 @@ fn declaration_type(parent_kind: SyntaxKind) -> Option<SemanticTokenType> {
 struct SemanticSubtypeContext {
     declaration_ranges: HashMap<TextRange, SemanticTokenType>,
     binding_operators: HashSet<TextRange>,
+    scope_declarations: HashMap<TextRange, Vec<(String, SemanticTokenType)>>,
 }
 
 fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext {
-    let queries = query_rowan(&snapshot.parse());
+    let queries = query_rowan(snapshot.parse());
     let mut declaration_ranges = HashMap::new();
+    let mut scope_declarations: HashMap<TextRange, Vec<(String, SemanticTokenType)>> =
+        HashMap::new();
+    let root = snapshot.parse().syntax();
+    let scope_nodes = root
+        .descendants()
+        .filter(|node| {
+            matches!(
+                node.kind(),
+                SyntaxKind::EnamlDef
+                    | SyntaxKind::Template
+                    | SyntaxKind::ChildDef
+                    | SyntaxKind::DeclFunc
+                    | SyntaxKind::FunctionDef
+                    | SyntaxKind::AsyncFunctionDef
+                    | SyntaxKind::ClassDef
+            )
+        })
+        .collect::<Vec<_>>();
+    let lexical_scope = |range: TextRange| {
+        scope_nodes
+            .iter()
+            .filter(|node| node.text_range().contains_range(range))
+            .min_by_key(|node| {
+                u32::from(node.text_range().end()) - u32::from(node.text_range().start())
+            })
+            .map(|node| node.text_range())
+    };
     for declaration in queries.declarations {
         let Some(range) = declaration.name_range else {
             continue;
@@ -296,9 +322,28 @@ fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext {
             DeclarationKind::DeclarativeFunction => DECLARATIVE_FUNCTION,
             DeclarationKind::TemplateParameter => SemanticTokenType::PARAMETER,
         };
-        declaration_ranges.insert(range, kind);
+        declaration_ranges.insert(range, kind.clone());
+        if let (Some(name), Some(scope)) = (declaration.name, lexical_scope(range)) {
+            scope_declarations
+                .entry(scope)
+                .or_default()
+                .push((name, kind));
+        }
     }
-    let binding_operators = queries
+    for parameter in queries.template_parameters {
+        if let (Some(name), Some(range), Some(scope)) = (
+            parameter.name,
+            parameter.name_range,
+            parameter.name_range.and_then(lexical_scope),
+        ) {
+            scope_declarations
+                .entry(scope)
+                .or_default()
+                .push((name, SemanticTokenType::PARAMETER));
+            declaration_ranges.insert(range, SemanticTokenType::PARAMETER);
+        }
+    }
+    let mut binding_operators: HashSet<TextRange> = queries
         .bindings
         .into_iter()
         .filter_map(|binding| match (binding.operator, binding.operator_range) {
@@ -310,9 +355,38 @@ fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext {
             _ => None,
         })
         .collect();
+    for element in root.descendants_with_tokens() {
+        let rowan::NodeOrToken::Token(token) = element else {
+            continue;
+        };
+        if matches!(
+            token.kind(),
+            SyntaxKind::Equal
+                | SyntaxKind::Walrus
+                | SyntaxKind::LShift
+                | SyntaxKind::RShift
+                | SyntaxKind::ColonColon
+                | SyntaxKind::FatArrow
+        ) {
+            let valid_parent = token.parent().is_some_and(|parent| {
+                matches!(
+                    parent.kind(),
+                    SyntaxKind::OperatorExpr
+                        | SyntaxKind::Binding
+                        | SyntaxKind::ExBinding
+                        | SyntaxKind::TemplateInstBinding
+                        | SyntaxKind::DeclFunc
+                )
+            });
+            if valid_parent {
+                binding_operators.insert(token.text_range());
+            }
+        }
+    }
     SemanticSubtypeContext {
         declaration_ranges,
         binding_operators,
+        scope_declarations,
     }
 }
 
@@ -391,6 +465,32 @@ fn classification(
             }
             if is_python_keyword(text) {
                 return Some((PYTHON_KEYWORD, 0));
+            }
+            let mut ancestor = parent.cloned();
+            while let Some(node) = ancestor {
+                if matches!(
+                    node.kind(),
+                    SyntaxKind::EnamlDef
+                        | SyntaxKind::Template
+                        | SyntaxKind::ChildDef
+                        | SyntaxKind::DeclFunc
+                        | SyntaxKind::FunctionDef
+                        | SyntaxKind::AsyncFunctionDef
+                        | SyntaxKind::ClassDef
+                ) && let Some(declarations) = context.scope_declarations.get(&node.text_range())
+                    && let Some((_, declaration_kind)) =
+                        declarations.iter().find(|(name, _)| name == text)
+                {
+                    let use_kind = match declaration_kind {
+                        kind if *kind == ATTRIBUTE_DECLARATION => ATTRIBUTE_USE,
+                        kind if *kind == EVENT_SUBTYPE => EVENT_SUBTYPE,
+                        kind if *kind == ALIAS_SUBTYPE => ALIAS_SUBTYPE,
+                        kind if *kind == CHILD_IDENTIFIER => CHILD_IDENTIFIER,
+                        kind => kind.clone(),
+                    };
+                    return Some((use_kind, 0));
+                }
+                ancestor = node.parent();
             }
             if let Some(parent) = parent {
                 if exact_declaration_range(parent).is_some_and(|range| range == token.text_range())
@@ -509,8 +609,7 @@ pub fn full_semantic_tokens(snapshot: &DocumentSnapshot) -> SemanticTokens {
             parent.as_ref(),
             &token,
             &context,
-        )
-        else {
+        ) else {
             continue;
         };
         let type_index = token_type_index(&token_kind);
@@ -694,7 +793,10 @@ pub fn range_semantic_tokens(snapshot: &DocumentSnapshot, range: LspRange) -> Se
 
 #[cfg(test)]
 mod tests {
-    use super::{full_semantic_tokens, semantic_tokens_legend};
+    use super::{
+        full_semantic_tokens, range_semantic_tokens, semantic_classification_signature,
+        semantic_tokens_legend,
+    };
     use crate::diagnostics::diagnostics_for_snapshot;
     use crate::snapshot::DocumentSnapshot;
     use std::process::Command;
@@ -753,12 +855,12 @@ mod tests {
             decoded,
             vec![
                 (0, 0, 8, 3, 0),
-                (0, 9, 10, 7, 1),
+                (0, 9, 10, 13, 1),
                 (0, 20, 6, 7, 0),
                 (1, 4, 4, 3, 0),
-                (1, 9, 5, 9, 1),
-                (2, 4, 5, 7, 0),
-                (3, 13, 2, 5, 0),
+                (1, 9, 5, 15, 1),
+                (2, 4, 5, 14, 1),
+                (3, 13, 2, 21, 0),
                 (3, 16, 7, 1, 0),
             ]
         );
@@ -845,6 +947,129 @@ mod tests {
                 .any(|(line, start, length, kind, modifiers)| {
                     *line == 1 && *start == 9 && *length == 5 && *kind == 9 && *modifiers == 1
                 })
+        );
+    }
+
+    #[test]
+    fn classification_signature_ignores_whitespace_and_offsets() {
+        let base = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            10,
+            "enamldef Main(Window):\n    attr title: str\n    text << title\n",
+        );
+        let before = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            11,
+            "\n\nenamldef Main(Window):\n    attr title: str\n    text << title\n",
+        );
+        let indented = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            12,
+            "enamldef Main(Window):\n        attr title: str\n        text << title\n",
+        );
+        let whitespace = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            13,
+            "enamldef Main(Window):\n    attr   title:   str\n    text  <<  title\n",
+        );
+        let declaration = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            14,
+            "enamldef Main(Window):\n    event title\n    text << title\n",
+        );
+        let operator = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            15,
+            "enamldef Main(Window):\n    attr title: str\n    text := title\n",
+        );
+
+        let base_signature = semantic_classification_signature(&base);
+        assert_eq!(base_signature, semantic_classification_signature(&before));
+        assert_eq!(base_signature, semantic_classification_signature(&indented));
+        assert_eq!(
+            base_signature,
+            semantic_classification_signature(&whitespace)
+        );
+        assert_ne!(
+            base_signature,
+            semantic_classification_signature(&declaration)
+        );
+        assert_ne!(base_signature, semantic_classification_signature(&operator));
+    }
+
+    #[test]
+    fn binding_operators_are_structural_and_not_python_tokens() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            16,
+            r#"enamldef Main(Window):
+    text =
+    text :=
+    text <<
+    text >>
+    text ::
+    text =>
+    value == text
+    # text << title
+"#,
+        );
+        let legend = semantic_tokens_legend();
+        let decoded = decode(&snapshot);
+        let binding_count = decoded
+            .iter()
+            .filter(|(_, _, _, kind, _)| {
+                legend.token_types[*kind as usize].as_str() == "bindingOperator"
+            })
+            .count();
+        assert_eq!(binding_count, 6);
+    }
+
+    #[test]
+    fn scope_subtypes_do_not_cross_components_or_python_code() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            17,
+            r#"enamldef One(Window):
+    attr title: str
+    text << title
+
+enamldef Two(Window):
+    attr title: str
+    text << title
+
+def title():
+    return title
+"#,
+        );
+        let legend = semantic_tokens_legend();
+        let decoded = decode(&snapshot);
+        let attribute_uses = decoded
+            .iter()
+            .filter(|(_, _, _, kind, _)| {
+                legend.token_types[*kind as usize].as_str() == "attributeUse"
+            })
+            .count();
+        assert_eq!(attribute_uses, 2);
+    }
+
+    #[test]
+    fn range_tokens_intersect_unicode_and_crlf_exactly() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            18,
+            "enamldef Main(Window):\r\n    attr emoji: str\r\n    text << \"😀title\"\r\n",
+        );
+        let range = tower_lsp::lsp_types::Range {
+            start: tower_lsp::lsp_types::Position::new(2, 8),
+            end: tower_lsp::lsp_types::Position::new(2, 17),
+        };
+        let ranged = range_semantic_tokens(&snapshot, range);
+        assert!(!ranged.data.is_empty());
+        assert!(
+            ranged
+                .data
+                .iter()
+                .all(|token| token.token_type < semantic_tokens_legend().token_types.len() as u32)
         );
     }
 

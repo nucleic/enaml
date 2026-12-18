@@ -1,8 +1,6 @@
 use enaml_syntax::SyntaxKind;
-use tower_lsp::lsp_types::{
-    Position as LspPosition, Range as LspRange, SelectionRange,
-};
 use rowan::{NodeOrToken, TextRange};
+use tower_lsp::lsp_types::{Position as LspPosition, Range as LspRange, SelectionRange};
 
 use crate::{LineIndex, snapshot::DocumentSnapshot};
 
@@ -53,10 +51,7 @@ fn is_meaningful_node(kind: SyntaxKind) -> bool {
     )
 }
 
-fn offset_for_position(
-    index: &LineIndex,
-    position: LspPosition,
-) -> Option<usize> {
+fn offset_for_position(index: &LineIndex, position: LspPosition) -> Option<usize> {
     index
         .position_to_offset(crate::Position {
             line: position.line,
@@ -90,9 +85,7 @@ pub fn selection_ranges_for_positions(
             for element in root.descendants_with_tokens() {
                 let range = match &element {
                     NodeOrToken::Token(token) => token.text_range(),
-                    NodeOrToken::Node(node) if is_meaningful_node(node.kind()) => {
-                        node.text_range()
-                    }
+                    NodeOrToken::Node(node) if is_meaningful_node(node.kind()) => node.text_range(),
                     NodeOrToken::Node(_) => continue,
                 };
                 let start = u32::from(range.start()) as usize;
@@ -173,10 +166,7 @@ mod tests {
     text << title
 "#,
         );
-        let ranges = selection_ranges(
-            &snapshot,
-            &[Position::new(1, 12)],
-        );
+        let ranges = selection_ranges(&snapshot, &[Position::new(1, 12)]);
 
         let range = &ranges[0];
         assert!(range.range.start.character <= 12);
@@ -211,15 +201,8 @@ mod tests {
 
     #[test]
     fn indentation_cursor_and_malformed_document_remain_valid() {
-        let snapshot = DocumentSnapshot::new(
-            "file:///tmp/Main.enaml",
-            3,
-            "enamldef Main(\n",
-        );
-        let ranges = selection_ranges(
-            &snapshot,
-            &[Position::new(0, 2), Position::new(1, 0)],
-        );
+        let snapshot = DocumentSnapshot::new("file:///tmp/Main.enaml", 3, "enamldef Main(\n");
+        let ranges = selection_ranges(&snapshot, &[Position::new(0, 2), Position::new(1, 0)]);
         assert_eq!(ranges.len(), 2);
         assert!(ranges[0].range.start.character <= 2);
     }

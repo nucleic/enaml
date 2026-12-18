@@ -8,23 +8,22 @@ use tokio::sync::RwLock;
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::notification::Notification;
 use tower_lsp::lsp_types::{
-    ClientCapabilities, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidChangeConfigurationParams, DidOpenTextDocumentParams, DocumentSymbolParams, DocumentSymbolResponse,
-    DocumentHighlight, DocumentHighlightParams,
-    FoldingRange, FoldingRangeParams, FoldingRangeProviderCapability,
-    InitializeParams, InitializeResult, InitializedParams, OneOf,
-    SelectionRange, SelectionRangeParams, SelectionRangeProviderCapability,
-    SemanticTokensFullOptions, SemanticTokensOptions, SemanticTokensParams, SemanticTokensResult,
-    SemanticTokensRangeParams, SemanticTokensRangeResult,
-    SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, TextDocumentSyncCapability,
-    TextDocumentSyncKind, Url,
+    ClientCapabilities, DidChangeConfigurationParams, DidChangeTextDocumentParams,
+    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DocumentHighlight,
+    DocumentHighlightParams, DocumentSymbolParams, DocumentSymbolResponse, FoldingRange,
+    FoldingRangeParams, FoldingRangeProviderCapability, InitializeParams, InitializeResult,
+    InitializedParams, OneOf, SelectionRange, SelectionRangeParams,
+    SelectionRangeProviderCapability, SemanticTokensFullOptions, SemanticTokensOptions,
+    SemanticTokensParams, SemanticTokensRangeParams, SemanticTokensRangeResult,
+    SemanticTokensResult, SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo,
+    TextDocumentSyncCapability, TextDocumentSyncKind, Url,
 };
 use tower_lsp::{Client, LanguageServer};
 
 use crate::diagnostics::diagnostics_for_snapshot;
 use crate::document::DocumentStore;
-use crate::document_symbols::document_symbols;
 use crate::document_highlights::document_highlights;
+use crate::document_symbols::document_symbols;
 use crate::folding_ranges::folding_ranges;
 use crate::selection_ranges::selection_ranges;
 use crate::semantic_tokens::{
@@ -282,6 +281,22 @@ impl ProtocolServer {
             .unwrap_or(0)
     }
 
+    async fn snapshot_is_current(
+        &self,
+        uri: &str,
+        snapshot: &DocumentSnapshot,
+        generation: u64,
+    ) -> bool {
+        if self.shutdown_received.load(Ordering::SeqCst)
+            || generation != self.document_generation(uri).await
+        {
+            return false;
+        }
+        self.documents.read().await.get(uri).is_some_and(|current| {
+            current.version() == snapshot.version() && current.text() == snapshot.text()
+        })
+    }
+
     async fn increment_document_generation(&self, uri: &str) {
         let mut generations = self.document_generations.write().await;
         let generation = generations.entry(uri.to_string()).or_insert(0);
@@ -322,8 +337,7 @@ impl ProtocolServer {
         if !supports_refresh {
             return;
         }
-        self.semantic_refresh_pending
-            .store(false, Ordering::SeqCst);
+        self.semantic_refresh_pending.store(false, Ordering::SeqCst);
         let _ = self.client.semantic_tokens_refresh().await;
     }
 
@@ -469,7 +483,11 @@ impl LanguageServer for ProtocolServer {
     async fn did_change_configuration(&self, params: DidChangeConfigurationParams) {
         let object = params.settings.as_object();
         let target_value = object
-            .and_then(|object| object.get("targetVersion").or_else(|| object.get("target_version")))
+            .and_then(|object| {
+                object
+                    .get("targetVersion")
+                    .or_else(|| object.get("target_version"))
+            })
             .or_else(|| {
                 object
                     .and_then(|object| object.get("enaml"))
@@ -500,8 +518,7 @@ impl LanguageServer for ProtocolServer {
         let snapshots = {
             let mut documents = self.documents.write().await;
             documents.retarget_documents(target);
-            documents
-                .snapshots()
+            documents.snapshots()
         };
         {
             let mut initialization = self.initialization.write().await;
@@ -619,6 +636,17 @@ impl LanguageServer for ProtocolServer {
         let Some(snapshot) = snapshot else {
             return Ok(None);
         };
+        let document_generation = self.document_generation(uri.as_str()).await;
+        #[cfg(test)]
+        if let Some(barrier) = &self.analysis_barrier {
+            barrier.pause().await;
+        }
+        if !self
+            .snapshot_is_current(uri.as_str(), &snapshot, document_generation)
+            .await
+        {
+            return Err(tower_lsp::jsonrpc::Error::request_cancelled());
+        }
         Ok(Some(DocumentSymbolResponse::Nested(document_symbols(
             &snapshot,
         ))))
@@ -633,18 +661,37 @@ impl LanguageServer for ProtocolServer {
         let Some(snapshot) = snapshot else {
             return Ok(None);
         };
+        let document_generation = self.document_generation(uri.as_str()).await;
+        #[cfg(test)]
+        if let Some(barrier) = &self.analysis_barrier {
+            barrier.pause().await;
+        }
+        if !self
+            .snapshot_is_current(uri.as_str(), &snapshot, document_generation)
+            .await
+        {
+            return Err(tower_lsp::jsonrpc::Error::request_cancelled());
+        }
         Ok(Some(selection_ranges(&snapshot, &params.positions)))
     }
 
-    async fn folding_range(
-        &self,
-        params: FoldingRangeParams,
-    ) -> Result<Option<Vec<FoldingRange>>> {
+    async fn folding_range(&self, params: FoldingRangeParams) -> Result<Option<Vec<FoldingRange>>> {
         let uri = params.text_document.uri;
         let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
         let Some(snapshot) = snapshot else {
             return Ok(None);
         };
+        let document_generation = self.document_generation(uri.as_str()).await;
+        #[cfg(test)]
+        if let Some(barrier) = &self.analysis_barrier {
+            barrier.pause().await;
+        }
+        if !self
+            .snapshot_is_current(uri.as_str(), &snapshot, document_generation)
+            .await
+        {
+            return Err(tower_lsp::jsonrpc::Error::request_cancelled());
+        }
         Ok(Some(folding_ranges(&snapshot)))
     }
 
@@ -658,6 +705,17 @@ impl LanguageServer for ProtocolServer {
         let Some(snapshot) = snapshot else {
             return Ok(None);
         };
+        let document_generation = self.document_generation(uri.as_str()).await;
+        #[cfg(test)]
+        if let Some(barrier) = &self.analysis_barrier {
+            barrier.pause().await;
+        }
+        if !self
+            .snapshot_is_current(uri.as_str(), &snapshot, document_generation)
+            .await
+        {
+            return Err(tower_lsp::jsonrpc::Error::request_cancelled());
+        }
         Ok(Some(document_highlights(
             &snapshot,
             position_params.position,
@@ -673,6 +731,17 @@ impl LanguageServer for ProtocolServer {
         let Some(snapshot) = snapshot else {
             return Ok(None);
         };
+        let document_generation = self.document_generation(uri.as_str()).await;
+        #[cfg(test)]
+        if let Some(barrier) = &self.analysis_barrier {
+            barrier.pause().await;
+        }
+        if !self
+            .snapshot_is_current(uri.as_str(), &snapshot, document_generation)
+            .await
+        {
+            return Err(tower_lsp::jsonrpc::Error::request_cancelled());
+        }
         Ok(Some(SemanticTokensRangeResult::Tokens(
             range_semantic_tokens(&snapshot, params.range),
         )))

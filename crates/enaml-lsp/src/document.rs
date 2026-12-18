@@ -61,12 +61,7 @@ impl DocumentStore {
             let text = snapshot.text().to_string();
             self.documents.insert(
                 uri.clone(),
-                DocumentSnapshot::new_with_target_version(
-                    &uri,
-                    version,
-                    text,
-                    target_version,
-                ),
+                DocumentSnapshot::new_with_target_version(&uri, version, text, target_version),
             );
         }
     }

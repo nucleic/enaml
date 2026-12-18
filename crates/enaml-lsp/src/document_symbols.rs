@@ -1,9 +1,9 @@
 use enaml_syntax::SyntaxKind;
+use enaml_syntax::SyntaxNode;
+use rowan::{NodeOrToken, TextRange};
 use tower_lsp::lsp_types::{
     DocumentSymbol, Position as LspPosition, Range as LspRange, SymbolKind,
 };
-use rowan::{NodeOrToken, TextRange};
-use enaml_syntax::SyntaxNode;
 
 use crate::{LineIndex, snapshot::DocumentSnapshot};
 
@@ -41,21 +41,20 @@ fn first_direct_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
             saw_keyword = true;
             continue;
         }
-        if saw_keyword
-            && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
-        {
+        if saw_keyword && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
             return Some((token.text().to_string(), token.text_range()));
         }
     }
 
-    node.children_with_tokens().find_map(|element| match element {
-        NodeOrToken::Token(token)
-            if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
-        {
-            Some((token.text().to_string(), token.text_range()))
-        }
-        _ => None,
-    })
+    node.children_with_tokens()
+        .find_map(|element| match element {
+            NodeOrToken::Token(token)
+                if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+            {
+                Some((token.text().to_string(), token.text_range()))
+            }
+            _ => None,
+        })
 }
 
 fn binding_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
@@ -77,7 +76,9 @@ fn binding_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
             _ => {}
         }
     }
-    let range = start.zip(end).map(|(start, end)| TextRange::new(start, end));
+    let range = start
+        .zip(end)
+        .map(|(start, end)| TextRange::new(start, end));
     let range = range?;
     if name.is_empty() {
         None
@@ -142,16 +143,11 @@ fn symbol(
     })
 }
 
-pub fn top_level_document_symbols(
-    snapshot: &DocumentSnapshot,
-) -> Vec<DocumentSymbol> {
+pub fn top_level_document_symbols(snapshot: &DocumentSnapshot) -> Vec<DocumentSymbol> {
     document_symbols(snapshot)
 }
 
-fn nested_children(
-    index: &LineIndex,
-    node: &SyntaxNode,
-) -> Option<Vec<DocumentSymbol>> {
+fn nested_children(index: &LineIndex, node: &SyntaxNode) -> Option<Vec<DocumentSymbol>> {
     let body = node.children().find(|child| {
         matches!(
             child.kind(),
@@ -252,14 +248,7 @@ fn nested_children(
         };
         let name = name.unwrap_or_else(|| fallback.to_string());
         let children = nested_children(index, &child);
-        if let Some(symbol) = symbol(
-            index,
-            name,
-            kind,
-            child.text_range(),
-            name_range,
-            children,
-        ) {
+        if let Some(symbol) = symbol(index, name, kind, child.text_range(), name_range, children) {
             result.push(symbol);
         }
     }
@@ -277,10 +266,7 @@ pub fn document_symbols(snapshot: &DocumentSnapshot) -> Vec<DocumentSymbol> {
     let module_item_list = root
         .children()
         .find(|node| node.kind() == SyntaxKind::ModuleItemList)
-        .or_else(|| {
-            root.children()
-                .find(|node| node.kind() == SyntaxKind::Root)
-        });
+        .or_else(|| root.children().find(|node| node.kind() == SyntaxKind::Root));
 
     let mut result = Vec::new();
     let items = module_item_list
@@ -318,9 +304,7 @@ pub fn document_symbols(snapshot: &DocumentSnapshot) -> Vec<DocumentSymbol> {
             node.text_range(),
             name_range.as_ref().map(|(_, range)| *range),
             match node.kind() {
-                SyntaxKind::EnamlDef | SyntaxKind::Template => {
-                    nested_children(&index, &node)
-                }
+                SyntaxKind::EnamlDef | SyntaxKind::Template => nested_children(&index, &node),
                 _ => None,
             },
         ) {
@@ -353,11 +337,7 @@ enamldef MainWindow(Window):
 template Panel(item):
     pass
 "#;
-        let snapshot = DocumentSnapshot::new(
-            "file:///tmp/Main.enaml",
-            1,
-            source,
-        );
+        let snapshot = DocumentSnapshot::new("file:///tmp/Main.enaml", 1, source);
         let symbols = document_symbols(&snapshot);
 
         assert_eq!(symbols.len(), 4);

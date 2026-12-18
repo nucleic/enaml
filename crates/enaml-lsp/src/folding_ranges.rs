@@ -1,6 +1,6 @@
 use enaml_syntax::SyntaxKind;
-use tower_lsp::lsp_types::FoldingRange;
 use rowan::TextRange;
+use tower_lsp::lsp_types::FoldingRange;
 
 use crate::{LineIndex, snapshot::DocumentSnapshot};
 
@@ -59,9 +59,7 @@ pub fn folding_ranges(snapshot: &DocumentSnapshot) -> Vec<FoldingRange> {
     folding_ranges_for_snapshot(snapshot)
 }
 
-pub fn folding_ranges_for_snapshot(
-    snapshot: &DocumentSnapshot,
-) -> Vec<FoldingRange> {
+pub fn folding_ranges_for_snapshot(snapshot: &DocumentSnapshot) -> Vec<FoldingRange> {
     let index = LineIndex::new(snapshot.text());
     let root = snapshot.parse().syntax();
     let mut ranges = Vec::new();
@@ -127,15 +125,13 @@ enamldef MainWindow(Window):
         );
         let ranges = folding_ranges(&snapshot);
 
-        assert!(ranges.iter().any(|range| {
-            range.start_line == 0 && range.end_line >= 1
-        }));
-        assert!(ranges.iter().any(|range| {
-            range.start_line == 3
-        }));
-        assert!(ranges.iter().any(|range| {
-            range.start_line == 5
-        }));
+        assert!(
+            ranges
+                .iter()
+                .any(|range| { range.start_line == 0 && range.end_line >= 1 })
+        );
+        assert!(ranges.iter().any(|range| { range.start_line == 3 }));
+        assert!(ranges.iter().any(|range| { range.start_line == 5 }));
     }
 
     #[test]
@@ -150,9 +146,11 @@ enamldef MainWindow(Window):
         );
         let ranges = folding_ranges(&snapshot);
 
-        assert!(ranges.iter().any(|range| {
-            range.start_line == 0 && range.end_line == 2
-        }));
+        assert!(
+            ranges
+                .iter()
+                .any(|range| { range.start_line == 0 && range.end_line == 2 })
+        );
     }
 
     #[test]
@@ -164,11 +162,11 @@ enamldef MainWindow(Window):
         );
         let ranges = folding_ranges(&snapshot);
 
-        assert!(ranges.iter().any(|range| {
-            range.start_line == 0 && range.end_line >= 2
-        }));
-        assert!(ranges.iter().any(|range| {
-            range.start_line == 1
-        }));
+        assert!(
+            ranges
+                .iter()
+                .any(|range| { range.start_line == 0 && range.end_line >= 2 })
+        );
+        assert!(ranges.iter().any(|range| { range.start_line == 1 }));
     }
 }

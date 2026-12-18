@@ -48,35 +48,43 @@ pub struct RowanQueries {
     pub template_parameters: Vec<TemplateParamQuery>,
 }
 
-fn direct_name(node: &rowan::SyntaxNode<enaml_syntax::EnamlLanguage>) -> Option<(String, TextRange)> {
-    node.children_with_tokens().find_map(|element| match element {
-        NodeOrToken::Token(token)
-            if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
-                && !matches!(
-                    token.text(),
-                    "enamldef" | "template" | "attr" | "event" | "const" | "alias"
-                        | "func" | "async"
-                ) =>
-        {
-            Some((token.text().to_string(), token.text_range()))
-        }
-        _ => None,
-    })
+fn direct_name(
+    node: &rowan::SyntaxNode<enaml_syntax::EnamlLanguage>,
+) -> Option<(String, TextRange)> {
+    node.children_with_tokens()
+        .find_map(|element| match element {
+            NodeOrToken::Token(token)
+                if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+                    && !matches!(
+                        token.text(),
+                        "enamldef"
+                            | "template"
+                            | "attr"
+                            | "event"
+                            | "const"
+                            | "alias"
+                            | "func"
+                            | "async"
+                    ) =>
+            {
+                Some((token.text().to_string(), token.text_range()))
+            }
+            _ => None,
+        })
 }
 
 fn direct_keyword(node: &rowan::SyntaxNode<enaml_syntax::EnamlLanguage>) -> Option<String> {
-    node.children_with_tokens().find_map(|element| match element {
-        NodeOrToken::Token(token) => match token.text() {
-            "attr" | "event" | "const" | "alias" => Some(token.text().to_string()),
+    node.children_with_tokens()
+        .find_map(|element| match element {
+            NodeOrToken::Token(token) => match token.text() {
+                "attr" | "event" | "const" | "alias" => Some(token.text().to_string()),
+                _ => None,
+            },
             _ => None,
-        },
-        _ => None,
-    })
+        })
 }
 
-fn binding_parts(
-    node: &rowan::SyntaxNode<enaml_syntax::EnamlLanguage>,
-) -> BindingQuery {
+fn binding_parts(node: &rowan::SyntaxNode<enaml_syntax::EnamlLanguage>) -> BindingQuery {
     let mut lhs = String::new();
     let mut lhs_start = None;
     let mut lhs_end = None;
@@ -99,9 +107,9 @@ fn binding_parts(
         }
     }
 
-    let lhs_range = lhs_start.zip(lhs_end).map(|(start, end)| {
-        TextRange::new(start, end)
-    });
+    let lhs_range = lhs_start
+        .zip(lhs_end)
+        .map(|(start, end)| TextRange::new(start, end));
 
     let mut operator = None;
     let mut operator_range = None;
@@ -119,32 +127,17 @@ fn binding_parts(
                             | SyntaxKind::LShift
                             | SyntaxKind::RShift
                             | SyntaxKind::Walrus
-                            | SyntaxKind::EqualEqual
-                            | SyntaxKind::LShiftEqual
-                            | SyntaxKind::RShiftEqual
-                            | SyntaxKind::PlusEqual
-                            | SyntaxKind::MinusEqual
-                            | SyntaxKind::StarEqual
-                            | SyntaxKind::SlashEqual
-                            | SyntaxKind::SlashSlashEqual
-                            | SyntaxKind::PercentEqual
-                            | SyntaxKind::AmpEqual
-                            | SyntaxKind::PipeEqual
-                            | SyntaxKind::CaretEqual
-                            | SyntaxKind::TildeEqual
-                            | SyntaxKind::MatMulEqual
-                            | SyntaxKind::StarStarEqual
+                            | SyntaxKind::ColonColon
+                            | SyntaxKind::FatArrow
                     ) =>
                 {
                     operator = Some(token.text().to_string());
                     operator_range = Some(token.text_range());
                 }
-                NodeOrToken::Node(expression) => {
-                    if operator_range.is_some()
-                        && rhs_range.is_none()
-                    {
-                        rhs_range = Some(expression.text_range());
-                    }
+                NodeOrToken::Node(expression)
+                    if operator_range.is_some() && rhs_range.is_none() =>
+                {
+                    rhs_range = Some(expression.text_range());
                 }
                 _ => {}
             }
@@ -191,15 +184,13 @@ pub fn query_rowan(parse: &Parse) -> RowanQueries {
                 for child in node.descendants() {
                     if child.kind() == SyntaxKind::TemplateParam {
                         let name = direct_name(&child);
-                        let variadic = child
-                            .descendants_with_tokens()
-                            .any(|element| {
-                                matches!(
-                                    element,
-                                    NodeOrToken::Token(token)
-                                        if token.kind() == SyntaxKind::Star
-                                )
-                            });
+                        let variadic = child.descendants_with_tokens().any(|element| {
+                            matches!(
+                                element,
+                                NodeOrToken::Token(token)
+                                    if token.kind() == SyntaxKind::Star
+                            )
+                        });
                         template_parameters.push(TemplateParamQuery {
                             name: name.as_ref().map(|(name, _)| name.clone()),
                             name_range: name.as_ref().map(|(_, range)| *range),
@@ -240,21 +231,22 @@ pub fn query_rowan(parse: &Parse) -> RowanQueries {
                 });
             }
             SyntaxKind::ChildDef => {
-                let mut identifiers = node.children_with_tokens().filter_map(|element| {
-                    match element {
-                        NodeOrToken::Token(token)
-                            if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
-                        {
-                            Some((token.text().to_string(), token.text_range()))
-                        }
-                        _ => None,
-                    }
-                });
+                let mut identifiers =
+                    node.children_with_tokens()
+                        .filter_map(|element| match element {
+                            NodeOrToken::Token(token)
+                                if matches!(
+                                    token.kind(),
+                                    SyntaxKind::Ident | SyntaxKind::Keyword
+                                ) =>
+                            {
+                                Some((token.text().to_string(), token.text_range()))
+                            }
+                            _ => None,
+                        });
                 let child_type = identifiers.next();
                 let child_id = identifiers.next();
-                let name = child_id
-                    .clone()
-                    .or_else(|| child_type.clone());
+                let name = child_id.clone().or_else(|| child_type.clone());
                 declarations.push(DeclarationQuery {
                     kind: DeclarationKind::Child,
                     name: name.as_ref().map(|(name, _)| name.clone()),
@@ -271,7 +263,7 @@ pub fn query_rowan(parse: &Parse) -> RowanQueries {
                     node_range: node.text_range(),
                 });
             }
-            SyntaxKind::Binding | SyntaxKind::ExBinding => {
+            SyntaxKind::Binding | SyntaxKind::ExBinding | SyntaxKind::TemplateInstBinding => {
                 bindings.push(binding_parts(&node));
             }
             _ => {}
@@ -308,47 +300,45 @@ template Panel(item, *rest):
         let queries = query_rowan(&parse(source));
 
         assert!(queries.declarations.iter().any(|query| {
-            query.kind == DeclarationKind::EnamlDef
-                && query.name.as_deref() == Some("MainWindow")
+            query.kind == DeclarationKind::EnamlDef && query.name.as_deref() == Some("MainWindow")
         }));
         assert!(queries.declarations.iter().any(|query| {
-            query.kind == DeclarationKind::Attr
-                && query.name.as_deref() == Some("title")
+            query.kind == DeclarationKind::Attr && query.name.as_deref() == Some("title")
         }));
         assert!(queries.declarations.iter().any(|query| {
-            query.kind == DeclarationKind::Event
-                && query.name.as_deref() == Some("changed")
+            query.kind == DeclarationKind::Event && query.name.as_deref() == Some("changed")
         }));
         assert!(queries.declarations.iter().any(|query| {
-            query.kind == DeclarationKind::Const
-                && query.name.as_deref() == Some("suffix")
+            query.kind == DeclarationKind::Const && query.name.as_deref() == Some("suffix")
         }));
         assert!(queries.declarations.iter().any(|query| {
-            query.kind == DeclarationKind::Alias
-                && query.name.as_deref() == Some("root")
+            query.kind == DeclarationKind::Alias && query.name.as_deref() == Some("root")
         }));
         assert!(queries.declarations.iter().any(|query| {
             query.kind == DeclarationKind::DeclarativeFunction
                 && query.name.as_deref() == Some("update")
         }));
         assert!(queries.declarations.iter().any(|query| {
-            query.kind == DeclarationKind::Template
-                && query.name.as_deref() == Some("Panel")
+            query.kind == DeclarationKind::Template && query.name.as_deref() == Some("Panel")
         }));
         assert!(queries.declarations.iter().any(|query| {
-            query.kind == DeclarationKind::Child
-                && query.name.as_deref() == Some("label_id")
+            query.kind == DeclarationKind::Child && query.name.as_deref() == Some("label_id")
         }));
         assert!(queries.bindings.iter().any(|query| {
-            query.lhs.as_deref() == Some("text")
-                && query.operator.as_deref() == Some("<<")
+            query.lhs.as_deref() == Some("text") && query.operator.as_deref() == Some("<<")
         }));
-        assert!(queries.template_parameters.iter().any(|query| {
-            query.name.as_deref() == Some("item")
-        }));
-        assert!(queries.template_parameters.iter().any(|query| {
-            query.name.as_deref() == Some("rest") && query.variadic
-        }));
+        assert!(
+            queries
+                .template_parameters
+                .iter()
+                .any(|query| { query.name.as_deref() == Some("item") })
+        );
+        assert!(
+            queries
+                .template_parameters
+                .iter()
+                .any(|query| { query.name.as_deref() == Some("rest") && query.variadic })
+        );
     }
 
     #[test]
@@ -365,11 +355,17 @@ template Panel(item, *rest):
         let source = "enamldef Main(Window):\n    Label: label_\n";
         let queries = query_rowan(&parse(source));
 
-        assert!(queries.declarations.iter().any(|query| {
-            query.kind == DeclarationKind::EnamlDef
-        }));
-        assert!(queries.declarations.iter().any(|query| {
-            query.kind == DeclarationKind::Child
-        }));
+        assert!(
+            queries
+                .declarations
+                .iter()
+                .any(|query| { query.kind == DeclarationKind::EnamlDef })
+        );
+        assert!(
+            queries
+                .declarations
+                .iter()
+                .any(|query| { query.kind == DeclarationKind::Child })
+        );
     }
 }
