@@ -56,6 +56,7 @@ pub use parent_scope::{
 };
 pub use completions::{
     completion_items, completion_items_for_position, completion_items_for_project,
+    resolve_completion_item,
 };
 pub use metadata::{
     MemberMetadata, metadata_for_snapshot, static_member_metadata,

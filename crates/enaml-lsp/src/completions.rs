@@ -356,7 +356,60 @@ pub fn completion_items_for_project(
         left.label == right.label
             && left.insert_text == right.insert_text
     });
+    for item in &mut items {
+        item.data = Some(serde_json::json!({
+            "uri": snapshot.uri(),
+            "version": snapshot.version(),
+            "position": {
+                "line": position.line,
+                "character": position.character,
+            }
+        }));
+    }
     items
+}
+
+pub fn resolve_completion_item(
+    snapshot: &DocumentSnapshot,
+    item: CompletionItem,
+    index: &ProjectIndex,
+) -> Result<CompletionItem, String> {
+    let data = item
+        .data
+        .as_ref()
+        .ok_or_else(|| "completion item has no resolve data".to_string())?;
+    let uri = data
+        .get("uri")
+        .and_then(|value| value.as_str())
+        .ok_or_else(|| "completion item has no source URI".to_string())?;
+    if uri != snapshot.uri() {
+        return Err("completion item belongs to a different document".to_string());
+    }
+    let version = data
+        .get("version")
+        .and_then(|value| value.as_i64())
+        .ok_or_else(|| "completion item has no source version".to_string())?;
+    if version != snapshot.version() {
+        return Err("completion item is stale after a document change".to_string());
+    }
+    let line = data
+        .pointer("/position/line")
+        .and_then(|value| value.as_u64())
+        .ok_or_else(|| "completion item has no cursor line".to_string())?;
+    let character = data
+        .pointer("/position/character")
+        .and_then(|value| value.as_u64())
+        .ok_or_else(|| "completion item has no cursor character".to_string())?;
+    let position = LspPosition::new(line as u32, character as u32);
+    let current = completion_items_for_project(snapshot, position, index);
+    let resolved = current
+        .into_iter()
+        .find(|candidate| {
+            candidate.label == item.label
+                && candidate.insert_text == item.insert_text
+        })
+        .ok_or_else(|| "completion item is no longer available".to_string())?;
+    Ok(resolved)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -951,5 +1004,62 @@ template Panel(item):\n    pass\n",
                 detail.contains("read-only")
             })
         }));
+    }
+
+    #[test]
+    fn completion_resolve_is_version_safe_and_fails_stale_items() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            11,
+            r#"enamldef MainWindow(Window):
+    attr title: str
+"#,
+        );
+        let index = crate::ProjectIndex::new();
+        let items = super::completion_items_for_project(
+            &snapshot,
+            Position::new(2, 0),
+            &index,
+        );
+        let title = items
+            .iter()
+            .find(|item| item.label == "title")
+            .cloned()
+            .unwrap();
+
+        assert!(super::resolve_completion_item(
+            &snapshot,
+            title.clone(),
+            &index,
+        )
+        .is_ok());
+
+        let changed = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            12,
+            r#"enamldef MainWindow(Window):
+    attr title: str
+    ti
+"#,
+        );
+        assert!(super::resolve_completion_item(
+            &changed,
+            title,
+            &index,
+        )
+        .unwrap_err()
+        .contains("stale"));
+
+        let unresolved = lsp_types::CompletionItem {
+            label: "missing".to_string(),
+            data: None,
+            ..lsp_types::CompletionItem::default()
+        };
+        assert!(super::resolve_completion_item(
+            &snapshot,
+            unresolved,
+            &index,
+        )
+        .is_err());
     }
 }
