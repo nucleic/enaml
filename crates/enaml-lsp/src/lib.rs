@@ -30,6 +30,7 @@ pub mod project_navigation;
 pub mod project_symbols;
 pub mod project_references;
 pub mod project_inheritance;
+pub mod project_hierarchy;
 
 pub use completions::{completion_items, completion_items_for_position};
 pub use definitions::{definition_for_position, definition_for_snapshot};
@@ -92,6 +93,7 @@ pub use project_navigation::{
 pub use project_symbols::{ProjectSymbol, workspace_symbols};
 pub use project_references::{ReferenceLocation, project_references};
 pub use project_inheritance::{InheritedMember, inherited_members};
+pub use project_hierarchy::{HierarchyLocation, type_hierarchy};
 
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
