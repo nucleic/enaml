@@ -140,7 +140,7 @@ pub fn definition_for_position(
         }
     }
 
-    if providers.len() == 1 {
+    if !providers.is_empty() {
         let range = lsp_range(&index, providers[0])?;
         Some(Location { uri, range })
     } else {
