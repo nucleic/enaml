@@ -1,3 +1,5 @@
+#[allow(dead_code)]
+mod document;
 mod error;
 mod options;
 mod printer;
@@ -37,9 +39,12 @@ pub fn format_source(
     {
         printer.token(token);
     }
-    Ok(FormattedSource {
-        text: printer.finish(),
-    })
+    let text = printer.finish();
+    let document = document::Document::text(text);
+    let text =
+        document::DocumentPrinter::new(options.line_width as usize, options.indent_width as usize)
+            .print(&document);
+    Ok(FormattedSource { text })
 }
 
 fn rowan_token(element: enaml_syntax::SyntaxElement) -> Option<enaml_syntax::SyntaxToken> {
