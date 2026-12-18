@@ -8,4 +8,5 @@ publish = false
 pyo3 = { version = "0.30", features = ["extension-module"] }
 enaml-parser = { path = "../enaml-parser" }
 enaml-syntax = { path = "../enaml-syntax" }
+enaml-lexer = { path = "../enaml-lexer" }
 rowan = "0.16.1"

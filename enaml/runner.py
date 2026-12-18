@@ -15,8 +15,7 @@ import sys
 import types
 
 from enaml import imports
-from enaml.compat import read_source
-from enaml.core.parser import parse
+from enaml.core.parser import parse_file
 from enaml.core.enaml_compiler import EnamlCompiler
 
 
@@ -37,10 +36,8 @@ def main():
         enaml_file_path = args[0]
         script_argv = args[1:]
 
-    enaml_code = read_source(enaml_file_path)
-
     # Parse and compile the Enaml source into a code object
-    ast = parse(enaml_code, enaml_file_path)
+    ast = parse_file(enaml_file_path)
     code = EnamlCompiler.compile(ast, enaml_file_path)
 
     # Create a proper module in which to execute the compiled code so

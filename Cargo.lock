@@ -42,6 +42,7 @@ dependencies = [
 name = "enaml-ast"
 version = "0.1.0"
 dependencies = [
+ "enaml-lexer",
  "enaml-parser",
  "enaml-syntax",
  "pyo3",

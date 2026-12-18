@@ -14,11 +14,26 @@ import traceback
 from textwrap import dedent
 
 from enaml.core import enaml_ast
-from enaml.core.parser import parse
+from enaml.core.parser import parse, parse_bytes, parse_file
 
 
 def _is_stdlib_ast(node):
     return isinstance(node, ast.AST) and type(node).__module__ == "ast"
+
+
+def test_parse_str_is_deprecated_and_uses_text_compatibility(tmp_path):
+    source = "enamldef Main(Window):\n    attr value = 1\n"
+    with pytest.deprecated_call(match="parse\\(source: str"):
+        module = parse(source)
+    assert isinstance(module, enaml_ast.Module)
+
+
+def test_parse_file_and_parse_bytes_accept_utf8(tmp_path):
+    source = "enamldef Main(Window):\n    attr name = 'café'\n"
+    path = tmp_path / "utf8.enaml"
+    path.write_bytes(source.encode("utf-8"))
+    assert isinstance(parse_file(path), enaml_ast.Module)
+    assert isinstance(parse_bytes(source.encode("utf-8"), str(path)), enaml_ast.Module)
 
 
 def validate_ast(py_node, enaml_node, dump_ast=False, offset=0):
@@ -141,7 +156,7 @@ def test_enamldef_docstring_is_preserved():
                     text = value
         """
     )
-    module = parse(source)
+    module = parse_bytes(source.encode("utf-8"))
     enamldef = next(node for node in module.body if isinstance(node, enaml_ast.EnamlDef))
 
     assert ast.literal_eval(enamldef.docstring) == "Body docstring"
@@ -159,7 +174,7 @@ def test_enamldef_binding_is_parsed():
                 text = value
         """
     )
-    module = parse(source)
+    module = parse_bytes(source.encode("utf-8"))
     enamldef = next(node for node in module.body if isinstance(node, enaml_ast.EnamlDef))
     body = enamldef.body
 
@@ -185,7 +200,7 @@ def test_template_inst_binding_is_parsed():
                 panel.content.text = "hello"
         """
     )
-    module = parse(source)
+    module = parse_bytes(source.encode("utf-8"))
     enamldef = next(node for node in module.body if isinstance(node, enaml_ast.EnamlDef))
     inst = next(item for item in enamldef.body if isinstance(item, enaml_ast.TemplateInst))
 
@@ -212,7 +227,7 @@ def test_template_instantiation_in_enamldef_body():
                 panel.content.text = "hello"
         """
     )
-    module = parse(source)
+    module = parse_bytes(source.encode("utf-8"))
     enamldef = next(node for node in module.body if isinstance(node, enaml_ast.EnamlDef))
     inst = next(item for item in enamldef.body if isinstance(item, enaml_ast.TemplateInst))
 
@@ -229,7 +244,7 @@ def test_pragma_string_argument_is_parsed():
             attr value = "demo"
         """
     )
-    module = parse(source)
+    module = parse_bytes(source.encode("utf-8"))
     enamldef = next(node for node in module.body if isinstance(node, enaml_ast.EnamlDef))
 
     assert len(enamldef.pragmas) == 2
@@ -247,7 +262,7 @@ def test_pragma_numeric_argument_is_parsed():
             attr value = "demo"
         """
     )
-    module = parse(source)
+    module = parse_bytes(source.encode("utf-8"))
     enamldef = next(node for node in module.body if isinstance(node, enaml_ast.EnamlDef))
 
     assert len(enamldef.pragmas) == 1
@@ -264,7 +279,7 @@ def test_alias_expr_is_parsed():
             alias name: ns.value
         """
     )
-    module = parse(source)
+    module = parse_bytes(source.encode("utf-8"))
     enamldef = next(node for node in module.body if isinstance(node, enaml_ast.EnamlDef))
     items = enamldef.body
 
@@ -283,7 +298,7 @@ def test_const_expr_is_parsed():
             const label: str = "demo"
         """
     )
-    module = parse(source)
+    module = parse_bytes(source.encode("utf-8"))
     enamldef = next(node for node in module.body if isinstance(node, enaml_ast.EnamlDef))
     items = enamldef.body
 
@@ -318,7 +333,7 @@ def test_chained_alias_ex_binding_is_parsed():
                     text << str(outer.box.slider.value)
         """
     )
-    module = parse(source)
+    module = parse_bytes(source.encode("utf-8"))
 
     main = next(
         node for node in module.body if isinstance(node, enaml_ast.EnamlDef) and node.typename == "Main"

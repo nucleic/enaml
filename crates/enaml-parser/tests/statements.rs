@@ -207,22 +207,24 @@ fn assert_fixture_set(directory: &str, extensions: &[&str]) {
                     .extension()
                     .and_then(|value| value.to_str())
                     .is_some_and(|ext| extensions.contains(&ext))
-                    && let Ok(source) = fs::read_to_string(&path)
+                    && let Ok(bytes) = fs::read(&path)
+                    && let Ok(source) = enaml_lexer::decode_source_bytes(&bytes)
                 {
-                    let parsed = parse(&source);
-                    if parsed.text() != source {
+                    let parsed = parse(&source.text);
+                    if parsed.text() != source.text {
                         let first_difference = source
+                            .text
                             .chars()
                             .zip(parsed.text().chars())
                             .position(|(left, right)| left != right)
-                            .unwrap_or_else(|| source.len().min(parsed.text().len()));
+                            .unwrap_or_else(|| source.text.len().min(parsed.text().len()));
                         failures.push(format!(
                                 "round-trip: {} parsed_len={} source_len={} first_diff={} source={:?} parsed={:?}",
                                 path.display(),
                                 parsed.text().len(),
-                                source.len(),
+                                source.text.len(),
                                 first_difference,
-                                &source[first_difference.saturating_sub(10)..source.len().min(first_difference + 30)],
+                                &source.text[first_difference.saturating_sub(10)..source.text.len().min(first_difference + 30)],
                                 &parsed.text()[first_difference.saturating_sub(10)..parsed.text().len().min(first_difference + 30)]
                             ));
                     }

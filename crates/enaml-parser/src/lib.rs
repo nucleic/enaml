@@ -1,4 +1,7 @@
-use enaml_lexer::{LexResult, Span, Token, TokenKind, TriviaKind, lex};
+use enaml_lexer::{
+    LexResult, Span, Token, TokenKind, TriviaKind, decode_source_bytes,
+    decode_source_file, lex,
+};
 use enaml_syntax::{SyntaxKind, SyntaxNode};
 use rowan::{GreenNode, GreenNodeBuilder};
 
@@ -155,6 +158,16 @@ impl Parse {
 
 pub fn parse(source: &str) -> Parse {
     Parser::new(source).parse()
+}
+
+pub fn parse_bytes(bytes: &[u8]) -> Result<Parse, String> {
+    let decoded = decode_source_bytes(bytes).map_err(|error| error.to_string())?;
+    Ok(parse(&decoded.text))
+}
+
+pub fn parse_file(path: impl AsRef<std::path::Path>) -> Result<Parse, String> {
+    let decoded = decode_source_file(path).map_err(|error| error.to_string())?;
+    Ok(parse(&decoded.text))
 }
 
 pub fn parse_expression(source: &str) -> Parse {

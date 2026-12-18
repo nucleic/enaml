@@ -6,11 +6,26 @@ use std::path::Path;
 
 pub use lexer::{Diagnostic, LexResult, Position, Span, Token, TokenKind, Trivia, TriviaKind, lex};
 
+#[derive(Debug, Clone)]
+pub struct DecodedSource {
+    pub text: String,
+    pub encoding: String,
+}
+
+pub fn decode_source_bytes(bytes: &[u8]) -> io::Result<DecodedSource> {
+    let (encoding, source_bytes) = detect_python_encoding(bytes)?;
+    let text = decode_python_source(source_bytes, &encoding)?;
+    Ok(DecodedSource { text, encoding })
+}
+
+pub fn decode_source_file(path: impl AsRef<Path>) -> io::Result<DecodedSource> {
+    let bytes = fs::read(path)?;
+    decode_source_bytes(&bytes)
+}
+
 /// Reads a Python source file, detects its encoding, and returns the content as a `String`.
 pub fn read_file(path: impl AsRef<Path>) -> std::io::Result<String> {
-    let bytes = fs::read(path)?;
-    let (encoding, source_bytes) = detect_python_encoding(&bytes)?;
-    decode_python_source(source_bytes, &encoding)
+    Ok(decode_source_file(path)?.text)
 }
 
 fn detect_python_encoding(bytes: &[u8]) -> io::Result<(String, &[u8])> {
@@ -20,12 +35,9 @@ fn detect_python_encoding(bytes: &[u8]) -> io::Result<(String, &[u8])> {
         source = &source[3..];
     }
 
-    let first = source
-        .split_inclusive(|&byte| byte == b'\n' || byte == b'\r')
-        .next();
-    let second = source
-        .split_inclusive(|&byte| byte == b'\n' || byte == b'\r')
-        .nth(1);
+    let mut lines = python_source_lines(source);
+    let first = lines.next();
+    let second = lines.next();
 
     if let Some(line) = first {
         if let Some(name) = parse_python_encoding_cookie(line) {
@@ -43,6 +55,48 @@ fn detect_python_encoding(bytes: &[u8]) -> io::Result<(String, &[u8])> {
     }
 
     Ok(("utf-8".to_string(), source))
+}
+
+fn python_source_lines(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    PythonSourceLines { bytes, index: 0 }
+}
+
+struct PythonSourceLines<'a> {
+    bytes: &'a [u8],
+    index: usize,
+}
+
+impl<'a> Iterator for PythonSourceLines<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.index == self.bytes.len() {
+            return None;
+        }
+        if self.index > self.bytes.len() {
+            return None;
+        }
+
+        let start = self.index;
+        while self.index < self.bytes.len() {
+            match self.bytes[self.index] {
+                b'\n' => {
+                    self.index += 1;
+                    return Some(&self.bytes[start..self.index]);
+                }
+                b'\r' => {
+                    if self.bytes.get(self.index + 1) == Some(&b'\n') {
+                        self.index += 2;
+                    } else {
+                        self.index += 1;
+                    }
+                    return Some(&self.bytes[start..self.index]);
+                }
+                _ => self.index += 1,
+            }
+        }
+        Some(&self.bytes[start..])
+    }
 }
 
 fn validate_python_encoding(
@@ -170,5 +224,7 @@ fn decode_python_source(bytes: &[u8], encoding_name: &str) -> io::Result<String>
         ));
     }
 
-    Ok(text.into_owned())
+    let mut text = text.into_owned();
+    text = text.replace("\r\n", "\n").replace('\r', "\n");
+    Ok(text)
 }

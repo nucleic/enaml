@@ -2166,7 +2166,7 @@ invalid_import_from:
      }
 invalid_import_from_targets[NoReturn]:
     | import_from_as_names ',' NEWLINE {
-        self.raise_syntax_error("trailing comma not allowed without surrounding parentheses")
+         self.raise_syntax_error_at_eof("trailing comma not allowed without surrounding parentheses")
      }
 
 invalid_with_stmt[None]:

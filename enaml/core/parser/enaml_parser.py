@@ -7630,7 +7630,7 @@ class EnamlParser(Parser):
             and (self.expect(","))
             and (self.expect("NEWLINE"))
         ):
-            return self.raise_syntax_error(
+            return self.raise_syntax_error_at_eof(
                 "trailing comma not allowed without surrounding parentheses"
             )
         self._reset(mark)

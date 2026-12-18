@@ -232,6 +232,45 @@ fn read_file_respects_python_encoding_cookie() {
 }
 
 #[test]
+fn decode_source_bytes_respects_bom_and_cookie() {
+    let utf8 = b"# coding: utf-8\ncaf\xc3\xa9 = 1\n";
+    let decoded = enaml_lexer::decode_source_bytes(utf8).unwrap();
+    assert_eq!(decoded.encoding, "utf-8");
+    assert_eq!(decoded.text, "# coding: utf-8\ncafé = 1\n");
+
+    let latin1 = b"# coding: latin-1\ncaf\xe9 = 1\n";
+    let decoded = enaml_lexer::decode_source_bytes(latin1).unwrap();
+    assert_eq!(decoded.encoding, "iso-8859-1");
+    assert_eq!(decoded.text, "# coding: latin-1\ncafé = 1\n");
+
+    let bom = b"\xEF\xBB\xBF# coding: utf-8\ncaf\xc3\xa9 = 1\n";
+    let decoded = enaml_lexer::decode_source_bytes(bom).unwrap();
+    assert_eq!(decoded.encoding, "utf-8");
+    assert_eq!(decoded.text, "# coding: utf-8\ncafé = 1\n");
+
+    let latin1_second_line =
+        b"# a comment\r\n# coding: latin-1\r\nname = caf\xe9\r\n";
+    let decoded = enaml_lexer::decode_source_bytes(latin1_second_line).unwrap();
+    assert_eq!(decoded.encoding, "iso-8859-1");
+    assert_eq!(decoded.text, "# a comment\n# coding: latin-1\nname = café\n");
+}
+
+#[test]
+fn decode_source_bytes_reports_encoding_errors() {
+    let unknown = b"# coding: made-up-encoding\nvalue = 1\n";
+    let error = enaml_lexer::decode_source_bytes(unknown).unwrap_err();
+    assert!(error.to_string().contains("unknown encoding"));
+
+    let invalid_utf8 = b"value = \xFF\n";
+    let error = enaml_lexer::decode_source_bytes(invalid_utf8).unwrap_err();
+    assert!(error.to_string().contains("invalid byte sequence"));
+
+    let conflicting_bom = b"\xEF\xBB\xBF# coding: latin-1\nvalue = 1\n";
+    let error = enaml_lexer::decode_source_bytes(conflicting_bom).unwrap_err();
+    assert!(error.to_string().contains("encoding problem"));
+}
+
+#[test]
 fn comment_after_code_without_trailing_newline_is_consumed() {
     let source = "value = 1  # trailing comment";
     let result = lex(source);

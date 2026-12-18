@@ -7,6 +7,7 @@ use rowan::NodeOrToken;
 
 #[derive(Debug, Clone)]
 struct LineIndex {
+    source: String,
     line_starts: Vec<usize>,
 }
 
@@ -14,12 +15,17 @@ impl LineIndex {
     fn new(source: &str) -> Self {
         let mut line_starts = vec![0];
         for (offset, byte) in source.bytes().enumerate() {
-            if byte == b'\n' || (byte == b'\r' && source.as_bytes().get(offset + 1) != Some(&b'\n'))
+            if byte == b'\n'
+                || (byte == b'\r'
+                    && source.as_bytes().get(offset + 1) != Some(&b'\n'))
             {
                 line_starts.push(offset + 1);
             }
         }
-        Self { line_starts }
+        Self {
+            source: source.to_string(),
+            line_starts,
+        }
     }
 
     fn position(&self, offset: usize) -> (usize, usize) {
@@ -28,7 +34,12 @@ impl LineIndex {
             .partition_point(|&start| start <= offset)
             .saturating_sub(1);
         let line_start = self.line_starts[line_index];
-        (line_index + 1, offset.saturating_sub(line_start))
+        let end = offset.min(self.source.len());
+        let col_offset = self.source[line_start..end]
+            .chars()
+            .map(char::len_utf8)
+            .sum();
+        (line_index + 1, col_offset)
     }
 }
 
@@ -5427,7 +5438,14 @@ fn aug_assign_operator_name(kind: SyntaxKind) -> Option<&'static str> {
     }
 }
 
-pub fn parse_enaml_source(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
+pub fn parse_enaml_source(py: Python<'_>, source: &[u8]) -> PyResult<Py<PyAny>> {
+    let decoded = enaml_lexer::decode_source_bytes(source)
+        .map_err(|error| PySyntaxError::new_err(format!("source encoding error: {error}")))?;
+    let source = decoded.text;
+    parse_enaml_decoded_source(py, &source)
+}
+
+fn parse_enaml_decoded_source(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
     let parsed = parse(source);
     if parsed.has_errors() {
         let message = parsed
