@@ -27,7 +27,16 @@ fn first_direct_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
         };
         if matches!(
             token.text(),
-            "enamldef" | "template" | "def" | "class" | "async"
+            "enamldef"
+                | "template"
+                | "def"
+                | "class"
+                | "async"
+                | "attr"
+                | "event"
+                | "const"
+                | "alias"
+                | "func"
         ) {
             saw_keyword = true;
             continue;
@@ -49,6 +58,65 @@ fn first_direct_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
     })
 }
 
+fn binding_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
+    let mut name = String::new();
+    let mut start = None;
+    let mut end = None;
+    for element in node.children_with_tokens() {
+        match element {
+            NodeOrToken::Token(token)
+                if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Dot) =>
+            {
+                if start.is_none() {
+                    start = Some(token.text_range().start());
+                }
+                end = Some(token.text_range().end());
+                name.push_str(token.text());
+            }
+            NodeOrToken::Node(child) if child.kind() == SyntaxKind::OperatorExpr => break,
+            _ => {}
+        }
+    }
+    let range = start.zip(end).map(|(start, end)| TextRange::new(start, end));
+    let range = range?;
+    if name.is_empty() {
+        None
+    } else {
+        Some((name, range))
+    }
+}
+
+fn child_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
+    let identifiers = node
+        .children_with_tokens()
+        .filter_map(|element| match element {
+            NodeOrToken::Token(token)
+                if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+            {
+                Some((token.text().to_string(), token.text_range()))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    identifiers
+        .get(1)
+        .cloned()
+        .or_else(|| identifiers.first().cloned())
+}
+
+fn direct_storage_keyword(node: &SyntaxNode) -> Option<&str> {
+    for element in node.children_with_tokens() {
+        if let NodeOrToken::Token(token) = element {
+            match token.text() {
+                "attr" => return Some("attr"),
+                "event" => return Some("event"),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
 #[allow(deprecated)]
 fn symbol(
     index: &LineIndex,
@@ -56,6 +124,7 @@ fn symbol(
     kind: SymbolKind,
     node_range: TextRange,
     name_range: Option<TextRange>,
+    children: Option<Vec<DocumentSymbol>>,
 ) -> Option<DocumentSymbol> {
     let range = lsp_range(index, node_range)?;
     let selection_range = name_range
@@ -69,7 +138,7 @@ fn symbol(
         deprecated: None,
         range,
         selection_range,
-        children: None,
+        children,
     })
 }
 
@@ -77,6 +146,129 @@ pub fn top_level_document_symbols(
     snapshot: &DocumentSnapshot,
 ) -> Vec<DocumentSymbol> {
     document_symbols(snapshot)
+}
+
+fn nested_children(
+    index: &LineIndex,
+    node: &SyntaxNode,
+) -> Option<Vec<DocumentSymbol>> {
+    let body = node.children().find(|child| {
+        matches!(
+            child.kind(),
+            SyntaxKind::EnamlDefBody
+                | SyntaxKind::TemplateBody
+                | SyntaxKind::ChildDefBody
+                | SyntaxKind::TemplateInstBody
+                | SyntaxKind::Suite
+        )
+    })?;
+
+    let mut result = Vec::new();
+    for child in body.children() {
+        let (name, kind, name_range, fallback) = match child.kind() {
+            SyntaxKind::StorageExpr => {
+                let kind = if direct_storage_keyword(&child) == Some("event") {
+                    SymbolKind::EVENT
+                } else {
+                    SymbolKind::PROPERTY
+                };
+                let fallback = if kind == SymbolKind::EVENT {
+                    "<event>"
+                } else {
+                    "<attr>"
+                };
+                let name = first_direct_name(&child);
+                (
+                    name.as_ref().map(|(name, _)| name.clone()),
+                    kind,
+                    name.as_ref().map(|(_, range)| *range),
+                    fallback,
+                )
+            }
+            SyntaxKind::ConstExpr => {
+                let name = first_direct_name(&child);
+                (
+                    name.as_ref().map(|(name, _)| name.clone()),
+                    SymbolKind::CONSTANT,
+                    name.as_ref().map(|(_, range)| *range),
+                    "<const>",
+                )
+            }
+            SyntaxKind::AliasExpr => {
+                let name = first_direct_name(&child);
+                (
+                    name.as_ref().map(|(name, _)| name.clone()),
+                    SymbolKind::VARIABLE,
+                    name.as_ref().map(|(_, range)| *range),
+                    "<alias>",
+                )
+            }
+            SyntaxKind::Binding | SyntaxKind::ExBinding => {
+                let name = binding_name(&child);
+                (
+                    name.as_ref().map(|(name, _)| name.clone()),
+                    SymbolKind::PROPERTY,
+                    name.as_ref().map(|(_, range)| *range),
+                    "<binding>",
+                )
+            }
+            SyntaxKind::ChildDef => {
+                let name = child_name(&child);
+                (
+                    name.as_ref().map(|(name, _)| name.clone()),
+                    SymbolKind::CLASS,
+                    name.as_ref().map(|(_, range)| *range),
+                    "<child>",
+                )
+            }
+            SyntaxKind::DeclFunc => {
+                let name = first_direct_name(&child);
+                (
+                    name.as_ref().map(|(name, _)| name.clone()),
+                    SymbolKind::FUNCTION,
+                    name.as_ref().map(|(_, range)| *range),
+                    "<func>",
+                )
+            }
+            SyntaxKind::Template => {
+                let name = first_direct_name(&child);
+                (
+                    name.as_ref().map(|(name, _)| name.clone()),
+                    SymbolKind::FUNCTION,
+                    name.as_ref().map(|(_, range)| *range),
+                    "<template>",
+                )
+            }
+            SyntaxKind::EnamlDef => {
+                let name = first_direct_name(&child);
+                (
+                    name.as_ref().map(|(name, _)| name.clone()),
+                    SymbolKind::CLASS,
+                    name.as_ref().map(|(_, range)| *range),
+                    "<enamldef>",
+                )
+            }
+            _ => continue,
+        };
+        let name = name.unwrap_or_else(|| fallback.to_string());
+        let children = nested_children(index, &child);
+        if let Some(symbol) = symbol(
+            index,
+            name,
+            kind,
+            child.text_range(),
+            name_range,
+            children,
+        ) {
+            result.push(symbol);
+        }
+    }
+
+    if result.is_empty() {
+        None
+    } else {
+        Some(result)
+    }
 }
 
 pub fn document_symbols(snapshot: &DocumentSnapshot) -> Vec<DocumentSymbol> {
@@ -125,6 +317,12 @@ pub fn document_symbols(snapshot: &DocumentSnapshot) -> Vec<DocumentSymbol> {
             kind,
             node.text_range(),
             name_range.as_ref().map(|(_, range)| *range),
+            match node.kind() {
+                SyntaxKind::EnamlDef | SyntaxKind::Template => {
+                    nested_children(&index, &node)
+                }
+                _ => None,
+            },
         ) {
             result.push(symbol);
         }
@@ -201,5 +399,55 @@ template Panel(item):
 
         assert_eq!(symbols.len(), 1);
         assert_eq!(symbols[0].name, "outer");
+    }
+
+    #[test]
+    fn enaml_bodies_create_nested_symbol_hierarchy() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            4,
+            r#"enamldef MainWindow(Window):
+    attr title: str
+    event changed
+    const suffix = "!"
+    alias root: Label
+    func update(self):
+        pass
+    Label: label_id:
+        text << title
+"#,
+        );
+        let symbols = document_symbols(&snapshot);
+
+        assert_eq!(symbols.len(), 1);
+        let children = symbols[0].children.as_ref().unwrap();
+        assert_eq!(children.len(), 6);
+        assert_eq!(children[0].name, "title");
+        assert_eq!(children[0].kind, SymbolKind::PROPERTY);
+        assert_eq!(children[1].name, "changed");
+        assert_eq!(children[1].kind, SymbolKind::EVENT);
+        assert_eq!(children[2].name, "suffix");
+        assert_eq!(children[2].kind, SymbolKind::CONSTANT);
+        assert_eq!(children[3].name, "root");
+        assert_eq!(children[4].name, "update");
+        assert_eq!(children[5].name, "label_id");
+        assert_eq!(children[5].kind, SymbolKind::CLASS);
+        let child_children = children[5].children.as_ref().unwrap();
+        assert_eq!(child_children.len(), 1);
+        assert_eq!(child_children[0].name, "text");
+    }
+
+    #[test]
+    fn anonymous_child_uses_type_name_as_fallback() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            5,
+            "enamldef MainWindow(Window):\n    Label:\n        pass\n",
+        );
+        let symbols = document_symbols(&snapshot);
+
+        let children = symbols[0].children.as_ref().unwrap();
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].name, "Label");
     }
 }
