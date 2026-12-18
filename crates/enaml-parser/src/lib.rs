@@ -638,6 +638,13 @@ impl<'a> Parser<'a> {
                 true
             }
             Some(SyntaxKind::Keyword) => {
+                let is_yield = self
+                    .current()
+                    .and_then(|token| match token.kind {
+                        TokenKind::Keyword(text) => Some(text == "yield"),
+                        _ => None,
+                    })
+                    .unwrap_or(false);
                 let is_await = self
                     .current()
                     .and_then(|token| match token.kind {
@@ -652,7 +659,36 @@ impl<'a> Parser<'a> {
                         _ => None,
                     })
                     .unwrap_or(false);
-                if is_await {
+                if is_yield {
+                    let checkpoint = self.builder.checkpoint();
+                    self.bump();
+                    if self.keyword_text_at_current() == Some("from") {
+                        self.start_node_at(checkpoint, SyntaxKind::YieldFromExpr);
+                        self.bump();
+                        if !self.parse_expression(0) {
+                            self.error(
+                                "expected expression after yield from",
+                                current_span(self.current()),
+                                current_text(self.current()),
+                            );
+                        }
+                    } else {
+                        self.start_node_at(checkpoint, SyntaxKind::YieldExpr);
+                        if !matches!(
+                            self.current_kind(),
+                            Some(SyntaxKind::Newline)
+                                | Some(SyntaxKind::Semicolon)
+                                | Some(SyntaxKind::RParen)
+                                | Some(SyntaxKind::RBracket)
+                                | Some(SyntaxKind::RBrace)
+                                | Some(SyntaxKind::Eof)
+                        ) {
+                            let _ = self.parse_expression(0);
+                        }
+                    }
+                    self.finish_node();
+                    true
+                } else if is_await {
                     let checkpoint = self.builder.checkpoint();
                     self.bump();
                     self.start_node_at(checkpoint, SyntaxKind::UnaryExpr);

@@ -165,6 +165,8 @@ pub enum SyntaxKind {
     GeneratorExpr,
     ForIfClause,
     CompIf,
+    YieldExpr,
+    YieldFromExpr,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -338,6 +340,8 @@ impl rowan::Language for EnamlLanguage {
             1088 => SyntaxKind::GeneratorExpr,
             1089 => SyntaxKind::ForIfClause,
             1090 => SyntaxKind::CompIf,
+            1091 => SyntaxKind::YieldExpr,
+            1092 => SyntaxKind::YieldFromExpr,
             _ => SyntaxKind::Unknown,
         }
     }

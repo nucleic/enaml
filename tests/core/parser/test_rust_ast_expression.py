@@ -72,3 +72,41 @@ def test_rust_expression_ast_matches_existing_enaml_parser(source):
     assert ast.dump(rust_ast, include_attributes=False) == ast.dump(
         existing_ast, include_attributes=False
     )
+
+
+@pytest.mark.parametrize(
+    ("yield_source", "wrapped"),
+    [
+        ("yield a", "def f():\n    yield a\n"),
+        ("yield from a", "def f():\n    yield from a\n"),
+        ("yield", "def f():\n    yield\n"),
+    ],
+)
+def test_rust_yield_ast_matches_ast_parse(yield_source, wrapped):
+    rust_ast = lower_expression_ast(yield_source)
+    expected = ast.parse(wrapped).body[0].body[0].value
+    assert ast.dump(rust_ast.body, include_attributes=False) == ast.dump(
+        expected, include_attributes=False
+    )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def f():\n    yield a\n",
+        "def f():\n    yield from a\n",
+        "def f():\n    yield\n",
+    ],
+)
+def test_rust_yield_ast_matches_existing_enaml_parser(source):
+    module = ast.parse(source)
+    expected = module.body[0].body[0].value
+
+    enaml_module = parse(source)
+    existing_python_module = enaml_module.body[0]
+    existing_function = existing_python_module.ast.body[0]
+    existing_yield = existing_function.body[0].value
+
+    assert ast.dump(existing_yield, include_attributes=False) == ast.dump(
+        expected, include_attributes=False
+    )

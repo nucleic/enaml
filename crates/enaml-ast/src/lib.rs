@@ -147,6 +147,8 @@ impl<'py> AstConversion<'py> {
             SyntaxKind::SetComp => self.lower_set_comp(node),
             SyntaxKind::DictComp => self.lower_dict_comp(node),
             SyntaxKind::GeneratorExpr => self.lower_generator_exp(node),
+            SyntaxKind::YieldExpr => self.lower_yield(node, false),
+            SyntaxKind::YieldFromExpr => self.lower_yield(node, true),
             SyntaxKind::GroupExpr => self.lower_group(node),
             SyntaxKind::TupleExpr => self.lower_tuple(node),
             SyntaxKind::ListExpr => self.lower_list(node),
@@ -510,6 +512,24 @@ impl<'py> AstConversion<'py> {
             &[("target", target), ("value", value)],
             self.semantic_range(node),
         )
+    }
+
+    fn lower_yield(&mut self, node: &SyntaxNode, from: bool) -> PyResult<Bound<'py, PyAny>> {
+        let value = node
+            .children()
+            .find(|child| is_expression_kind(child.kind()))
+            .map(|child| self.lower_expression(&child))
+            .transpose()?;
+
+        let name = if from { "YieldFrom" } else { "Yield" };
+        let value = match value {
+            Some(value) => value,
+            None if from => {
+                return Err(PySyntaxError::new_err("yield from requires an expression"));
+            }
+            None => self.py.None().into_bound(self.py),
+        };
+        self.constructor(name, &[("value", value)], self.semantic_range(node))
     }
 
     fn lower_starred(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
@@ -1103,6 +1123,8 @@ fn is_expression_kind(kind: SyntaxKind) -> bool {
             | SyntaxKind::SetComp
             | SyntaxKind::DictComp
             | SyntaxKind::GeneratorExpr
+            | SyntaxKind::YieldExpr
+            | SyntaxKind::YieldFromExpr
             | SyntaxKind::CallExpr
             | SyntaxKind::AttrExpr
             | SyntaxKind::IndexExpr

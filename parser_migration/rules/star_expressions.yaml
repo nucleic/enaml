@@ -26,12 +26,12 @@ evidence:
     - "Tuple"
   version_gates: []
 migration:
-  status: "needs-review"
+  status: "implemented"
   classification:
     suggested: "pratt-special"
-    confirmed: null
+    confirmed: "pratt-special"
   parser:
-    entry: null
+    entry: "parse_expression"
     strategy: "pratt-special"
     binding_power: null
     associativity: null
@@ -39,19 +39,25 @@ migration:
   syntax:
     nodes:
       - "TUPLE_EXPR"
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "STARRED_EXPR"
+      - "EXPRESSION"
+    follow_tokens:
+      - "EOF"
+      - "R_PAREN"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
     route: "direct-python-ast"
-    reviewed: false
+    reviewed: true
   tests:
-    valid_fixtures: []
-    invalid_fixtures: []
-    round_trip: false
+    valid_fixtures:
+      - "tests/core/parser/valid/python/assignment/starred_expressions.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/starred_group/bare_star_expression.py"
+    round_trip: true
     precedence: false
     version_gate: false
   review:
