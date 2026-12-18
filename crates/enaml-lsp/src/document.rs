@@ -52,18 +52,30 @@ impl DocumentStore {
         self.target_version = target_version;
     }
 
-    pub fn retarget_documents(&mut self, target_version: (u8, u8)) {
+    pub fn retarget_documents(
+        &mut self,
+        target_version: (u8, u8),
+    ) -> Vec<(String, DocumentSnapshot)> {
+        if self.target_version == target_version {
+            return Vec::new();
+        }
         self.target_version = target_version;
         let snapshots = self.documents.values().cloned().collect::<Vec<_>>();
+        let mut retargeted = Vec::new();
         for snapshot in snapshots {
             let uri = snapshot.uri().to_string();
+            if snapshot.target_version() == target_version {
+                continue;
+            }
             let version = snapshot.version();
             let text = snapshot.text().to_string();
-            self.documents.insert(
-                uri.clone(),
-                DocumentSnapshot::new_with_target_version(&uri, version, text, target_version),
-            );
+            let retargeted_snapshot =
+                DocumentSnapshot::new_with_target_version(&uri, version, text, target_version);
+            self.documents
+                .insert(uri.clone(), retargeted_snapshot.clone());
+            retargeted.push((uri, retargeted_snapshot));
         }
+        retargeted
     }
 
     pub fn target_version(&self) -> (u8, u8) {
@@ -237,6 +249,21 @@ mod tests {
                 .is_err()
         );
         assert!(store.get("file:///Closed.enaml").is_none());
+    }
+
+    #[test]
+    fn retargeting_reparses_the_same_document_identity() {
+        let mut store = DocumentStore::new();
+        store.open("file:///Main.enaml", 7, "type Alias = int\n");
+        assert_eq!(
+            store.get("file:///Main.enaml").unwrap().target_version(),
+            (3, 15)
+        );
+
+        let retargeted = store.retarget_documents((3, 12));
+        assert_eq!(retargeted.len(), 1);
+        assert_eq!(retargeted[0].1.target_version(), (3, 12));
+        assert_eq!(store.target_version(), (3, 12));
     }
 
     #[test]

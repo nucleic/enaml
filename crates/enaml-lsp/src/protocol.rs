@@ -427,7 +427,6 @@ impl ProtocolServer {
             }
         }
     }
-
     async fn publish_current_diagnostics(&self, uri: tower_lsp::lsp_types::Url, _version: i32) {
         let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
         if let Some(snapshot) = snapshot {
@@ -578,19 +577,34 @@ impl LanguageServer for ProtocolServer {
                 return;
             }
         };
+        {
+            let current = self.documents.read().await.target_version();
+            if current == target {
+                return;
+            }
+        }
 
-        let snapshots = {
+        let _lifecycle = self.lifecycle.lock().await;
+        let retargeted = {
             let mut documents = self.documents.write().await;
-            documents.retarget_documents(target);
-            documents.snapshots()
+            documents.retarget_documents(target)
         };
+        for (uri, _) in &retargeted {
+            self.increment_document_generation(uri).await;
+        }
+        let affected_uris = retargeted
+            .iter()
+            .map(|(uri, snapshot)| (uri.clone(), snapshot.version()))
+            .collect::<Vec<_>>();
         {
             let mut initialization = self.initialization.write().await;
             initialization.target_version = target;
         }
+        drop(_lifecycle);
+
         let mut classification_changed = false;
         let mut signatures = self.semantic_signatures.write().await;
-        for (uri, snapshot) in snapshots {
+        for (uri, snapshot) in retargeted {
             let signature = semantic_classification_signature(&snapshot);
             let changed = signatures
                 .get(&uri)
@@ -604,6 +618,23 @@ impl LanguageServer for ProtocolServer {
         if classification_changed {
             self.semantic_refresh_pending.store(true, Ordering::SeqCst);
             self.send_semantic_refresh_if_supported().await;
+        }
+        for (uri, version) in affected_uris {
+            if let Ok(uri) = tower_lsp::lsp_types::Url::parse(&uri) {
+                let latest = self.documents.read().await.get(uri.as_str()).cloned();
+                if let Some(snapshot) = latest
+                    && snapshot.target_version() == target
+                {
+                    let diagnostics = diagnostics_for_snapshot(&snapshot);
+                    self.client
+                        .publish_diagnostics(
+                            uri,
+                            diagnostics,
+                            Some(snapshot.version().max(version).max(0) as i32),
+                        )
+                        .await;
+                }
+            }
         }
     }
 
@@ -1160,7 +1191,6 @@ mod tower_lsp_tests {
         let held_future = service.ready().await.unwrap().call(held_a_after_close);
         let held_task = tokio::spawn(held_future);
         barrier.wait_entered().await;
-        barrier.disable();
         barrier.release();
         let response_a = held_task.await.unwrap();
         assert!(matches!(response_a, Ok(Some(response)) if response.error().is_none()));
@@ -1251,7 +1281,10 @@ mod tower_lsp_tests {
         let shutdown = Request::build("shutdown").id(5).finish();
         let _ = service.ready().await.unwrap().call(shutdown).await;
         barrier.release();
-        let response = held_task.await.unwrap();
+        let response = tokio::time::timeout(Duration::from_secs(2), held_task)
+            .await
+            .expect("retargeted held request did not settle")
+            .unwrap();
         assert!(matches!(
             response,
             Ok(Some(response))
@@ -1415,6 +1448,84 @@ mod tower_lsp_tests {
             .expect("refresh response");
         let open_response = open_task.await.expect("open task");
         assert!(matches!(open_response, Ok(None) | Ok(Some(_))));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_target_retarget_invalidates_held_analysis() {
+        let barrier = Arc::new(AnalysisBarrier::new());
+        let barrier_for_server = Arc::clone(&barrier);
+        let (mut service, mut socket) = LspService::new(move |client| {
+            let mut server = ProtocolServer::new(client);
+            server.set_analysis_barrier(Arc::clone(&barrier_for_server));
+            server
+        });
+        let _ = service
+            .ready()
+            .await
+            .unwrap()
+            .call(initialize_request(1))
+            .await;
+        let open = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/Retarget.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": "enamldef Main(Window):\n    pass\n"
+                }
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(open).await;
+        let _ = tokio::time::timeout(Duration::from_secs(1), socket.next())
+            .await
+            .expect("initial retarget diagnostic")
+            .expect("client socket");
+
+        barrier.enable();
+        let held = Request::build("textDocument/semanticTokens/full")
+            .params(json!({"textDocument":{"uri":"file:///tmp/Retarget.enaml"}}))
+            .id(2)
+            .finish();
+        let held_future = service.ready().await.unwrap().call(held);
+        let held_task = tokio::spawn(held_future);
+        barrier.wait_entered().await;
+
+        barrier.disable();
+        let configuration = Request::build("workspace/didChangeConfiguration")
+            .params(json!({"settings":{"targetVersion":[3,12]}}))
+            .finish();
+        let _ = tokio::time::timeout(Duration::from_secs(2), async {
+            service.ready().await.unwrap().call(configuration).await
+        })
+        .await
+        .expect("target retarget configuration did not settle");
+        barrier.disable();
+        barrier.release();
+
+        let response = tokio::time::timeout(Duration::from_secs(2), held_task)
+            .await
+            .expect("retargeted held request did not settle")
+            .unwrap();
+        assert!(matches!(
+            response,
+            Ok(Some(response))
+                if response.error().is_some_and(|error| {
+                    error.code == tower_lsp::jsonrpc::ErrorCode::RequestCancelled
+                })
+        ));
+
+        let diagnostic = tokio::time::timeout(Duration::from_secs(1), socket.next())
+            .await
+            .expect("retarget diagnostic")
+            .expect("client socket");
+        assert_eq!(diagnostic.method(), "textDocument/publishDiagnostics");
+
+        let new_request = Request::build("textDocument/semanticTokens/full")
+            .params(json!({"textDocument":{"uri":"file:///tmp/Retarget.enaml"}}))
+            .id(3)
+            .finish();
+        let response = service.ready().await.unwrap().call(new_request).await;
+        assert!(matches!(response, Ok(Some(response)) if response.error().is_none()));
     }
 
     #[tokio::test(flavor = "current_thread")]
