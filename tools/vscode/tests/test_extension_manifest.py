@@ -82,7 +82,8 @@ def test_extension_host_acceptance_asserts_lsp_features():
         encoding="utf-8"
     )
     assert "getDiagnostics(document.uri)" in test
-    assert "provideDocumentSemanticTokens" in test
+    assert "sendRequest" in test
+    assert 'vscode.commands.getCommands(true)' in test
     assert "WorkspaceEdit" in test
     assert "_getActiveServerPid" in test
     assert "isProcessAlive" in test
@@ -110,6 +111,8 @@ def test_extension_host_configures_before_open_and_has_startup_race():
 def test_extension_serializes_startup_restart_and_dispose():
     extension = (EXTENSION_ROOT / "extension.js").read_text(encoding="utf-8")
     assert "lifecycle.startPromise" in extension
+    assert "_serverProcess" not in extension
+    assert "enaml/processInfo" in extension
     assert "const pendingStart = lifecycle.startPromise" in extension
     assert "markStartFailed" in extension
     assert "markDisposed" in extension

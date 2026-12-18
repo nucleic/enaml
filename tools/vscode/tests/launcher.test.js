@@ -42,6 +42,10 @@ assert.strictEqual(
 );
 
 assert.deepStrictEqual(launcher.buildServerArguments(), []);
+assert.deepStrictEqual(
+    launcher.buildServerArguments({ transport: "stdio" }),
+    []
+);
 
 
 const redacted = launcher.redactExtraEnvironment({

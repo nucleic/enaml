@@ -101,6 +101,13 @@ async function run() {
     assert(extension.isActive, "Enaml extension did not activate");
     const commands = await vscode.commands.getCommands(true);
     assert(commands.includes("enaml-lsp.restart"), "Restart command was not registered");
+    const semanticCommands = commands.filter(command =>
+        /semantic|token/i.test(command)
+    );
+    assert(
+        !commands.includes("vscode.provideDocumentSemanticTokens"),
+        `Unexpected newer semantic-token command in VS Code 1.85: ${JSON.stringify(semanticCommands)}`
+    );
     const extensionModule = extension.exports;
 
     try {
@@ -111,9 +118,11 @@ async function run() {
     } catch (error) {
         throw evidenceError(extensionModule, error);
     }
-    const beforeTokens = await vscode.commands.executeCommand(
-        "vscode.provideDocumentSemanticTokens",
-        document.uri
+    const beforeClient = extensionModule._getActiveLanguageClient();
+    assert(beforeClient, "No active LanguageClient");
+    const beforeTokens = await beforeClient.sendRequest(
+        "textDocument/semanticTokens/full",
+        { textDocument: { uri: document.uri.toString() } }
     );
     assert(beforeTokens, "Semantic tokens were not returned before repair");
     const beforeData = decodeSemanticTokens(Array.from(beforeTokens.data));
@@ -151,9 +160,11 @@ async function run() {
         vscode.languages.getDiagnostics(document.uri).length === 0
     );
 
-    const repairedTokens = await vscode.commands.executeCommand(
-        "vscode.provideDocumentSemanticTokens",
-        document.uri
+    const repairedClient = extensionModule._getActiveLanguageClient();
+    assert(repairedClient, "No active LanguageClient after repair");
+    const repairedTokens = await repairedClient.sendRequest(
+        "textDocument/semanticTokens/full",
+        { textDocument: { uri: document.uri.toString() } }
     );
     assert(repairedTokens, "Semantic tokens were not returned after repair");
     const repairedData = decodeSemanticTokens(Array.from(repairedTokens.data));

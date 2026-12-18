@@ -50,6 +50,11 @@ async function run() {
     assert(extension, "Enaml extension was not discovered");
     await extension.activate();
     const extensionModule = extension.exports;
+    const startupSnapshot = extensionModule._getLifecycleSnapshot();
+    assert(
+        startupSnapshot.state === "starting" && startupSnapshot.startPending,
+        "Startup-race restart was not triggered while start() was pending"
+    );
     assert(extensionModule, "Extension activation did not expose lifecycle evidence");
     const startup = extensionModule._getLifecycleSnapshot();
     assert.strictEqual(startup.state, "starting", "Client did not begin in Starting");

@@ -8,6 +8,7 @@ const {
     State
 } = require("vscode-languageclient/node");
 const { Trace } = require("vscode-jsonrpc");
+const { NotificationType } = require("vscode-languageserver-protocol");
 const {
     resolveServerExecutable,
     redactExtraEnvironment
@@ -146,6 +147,17 @@ async function startServer(context, executable, extraEnvironment, trace) {
         clientOptions
     );
     languageClient = client;
+    const processInfoType = new NotificationType("enaml/processInfo");
+    client.onNotification(processInfoType, params => {
+        if (lifecycle.generation !== generation) {
+            return;
+        }
+        if (typeof params.pid === "number") {
+            lastChildPid = params.pid;
+            activeChildPid = params.pid;
+            recordLifecycleTransition(generation, "processInfo", `pid=${params.pid}`);
+        }
+    });
     recordLifecycleTransition(generation, "starting", executable);
     client.onDidChangeState(event => {
         if (lifecycle.generation !== generation) {
@@ -155,6 +167,8 @@ async function startServer(context, executable, extraEnvironment, trace) {
             lifecycle.markRunning(generation);
             recordLifecycleTransition(generation, "running");
         } else if (event.newState === State.Stopped) {
+            lastChildExitCode = null;
+            activeChildPid = null;
             if (lifecycle.state !== "startFailed" && lifecycle.state !== "disposed") {
                 lifecycle.markStopped(generation);
                 recordLifecycleTransition(generation, "stopped");
@@ -176,25 +190,7 @@ async function startServer(context, executable, extraEnvironment, trace) {
             await client.start();
             await client.setTrace(traceLevel(trace));
             if (lifecycle.generation === generation) {
-                const serverProcess = client._serverProcess;
-                if (serverProcess) {
-                    lastChildPid = serverProcess.pid || null;
-                    activeChildPid = lastChildPid;
-                    serverProcess.stderr.on("data", data => {
-                        logMessage(`stderr: ${data.toString()}`);
-                    });
-                    serverProcess.once("exit", (code, signal) => {
-                        lastChildExitCode = code;
-                        if (activeChildPid === serverProcess.pid) {
-                            activeChildPid = null;
-                        }
-                        recordLifecycleTransition(
-                            generation,
-                            "exited",
-                            signal === null ? `code=${code}` : `signal=${signal}`
-                        );
-                    });
-                }
+                recordLifecycleTransition(generation, "startupSettled");
             }
         } catch (error) {
             if (lifecycle.generation !== generation) {

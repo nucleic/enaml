@@ -3,8 +3,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 use tower_lsp::jsonrpc::Result;
+use tower_lsp::lsp_types::notification::Notification;
 use tower_lsp::lsp_types::{
     ClientCapabilities, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
     DidOpenTextDocumentParams, InitializeParams, InitializeResult, InitializedParams,
@@ -19,6 +21,18 @@ use crate::document::DocumentStore;
 use crate::semantic_tokens::{full_semantic_tokens, semantic_tokens_legend};
 use crate::snapshot::DocumentSnapshot;
 use crate::uri::uri_to_path;
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ProcessInfoParams {
+    pub pid: u32,
+}
+
+pub enum ProcessInfoNotification {}
+
+impl Notification for ProcessInfoNotification {
+    type Params = ProcessInfoParams;
+    const METHOD: &'static str = "enaml/processInfo";
+}
 
 #[derive(Debug, Clone)]
 pub struct InitializationState {
@@ -364,6 +378,10 @@ impl LanguageServer for ProtocolServer {
     }
 
     async fn initialized(&self, _: InitializedParams) {
+        let pid = std::process::id();
+        self.client
+            .send_notification::<ProcessInfoNotification>(ProcessInfoParams { pid })
+            .await;
         self.client
             .log_message(
                 tower_lsp::lsp_types::MessageType::INFO,
@@ -539,6 +557,26 @@ mod tower_lsp_tests {
 
         let duplicate = service.ready().await.unwrap().call(initialize).await;
         assert!(matches!(duplicate, Ok(Some(response)) if response.error().is_some()));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_initialized_sends_process_info() {
+        let (mut service, mut socket) = LspService::new(ProtocolServer::new);
+        let _ = service
+            .ready()
+            .await
+            .unwrap()
+            .call(initialize_request(1))
+            .await;
+        let initialized = Request::build("initialized").params(json!({})).finish();
+        let call_future = service.ready().await.unwrap().call(initialized);
+        let receive_future = socket.next();
+        let (response, notification) = tokio::join!(call_future, receive_future);
+        assert!(matches!(response, Ok(None) | Ok(Some(_))));
+        let notification = notification.expect("client socket");
+        assert_eq!(notification.method(), "enaml/processInfo");
+        let params = notification.params().expect("process info params");
+        assert!(params["pid"].as_u64().is_some());
     }
 
     #[tokio::test(flavor = "current_thread")]

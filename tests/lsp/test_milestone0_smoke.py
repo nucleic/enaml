@@ -298,6 +298,95 @@ def test_milestone0_subprocess_smoke():
     assert (2, 4, 5, 7, 0) in before_tokens
 
 
+def test_milestone0_launch_contract_no_args_and_stdio():
+    for arguments in ([], ["--stdio"]):
+        process = subprocess.Popen(
+            [str(EXE), *arguments],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        send_frame(
+            process.stdin,
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "processId": None,
+                    "rootUri": None,
+                    "workspaceFolders": None,
+                    "capabilities": {},
+                },
+            },
+        )
+        initialize = read_frame(process.stdout)
+        assert initialize["id"] == 1
+        send_frame(
+            process.stdin,
+            {"jsonrpc": "2.0", "method": "initialized", "params": {}},
+        )
+        send_frame(
+            process.stdin,
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {
+                    "textDocument": {
+                        "uri": "file:///tmp/LaunchContract.enaml",
+                        "languageId": "enaml",
+                        "version": 1,
+                        "text": "enamldef Launch(Window):\n    pass\n",
+                    }
+                },
+            },
+        )
+        send_frame(
+            process.stdin,
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "textDocument/semanticTokens/full",
+                "params": {
+                    "textDocument": {"uri": "file:///tmp/LaunchContract.enaml"}
+                },
+            },
+        )
+        while True:
+            frame = read_frame(process.stdout)
+            if frame is None:
+                break
+            if frame.get("id") == 2:
+                assert "result" in frame
+                break
+        send_frame(
+            process.stdin,
+            {"jsonrpc": "2.0", "id": 3, "method": "shutdown"},
+        )
+        shutdown = read_frame(process.stdout)
+        assert shutdown["id"] == 3
+        send_frame(
+            process.stdin,
+            {"jsonrpc": "2.0", "method": "exit", "params": None},
+        )
+        process.stdin.close()
+        assert process.wait(timeout=10) == 0
+        assert process.stderr.read() == b""
+
+
+def test_milestone0_launch_contract_rejects_unsupported_arguments():
+    process = subprocess.run(
+        [str(EXE), "--unexpected"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+        timeout=10,
+    )
+    assert process.returncode != 0
+    assert process.stdout == b""
+    assert b"unsupported arguments" in process.stderr
+
+
 def test_milestone0_exit_before_shutdown_is_nonzero():
     assert EXE.is_file()
     process = subprocess.Popen(

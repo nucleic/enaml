@@ -9,6 +9,7 @@ enaml-lexer = { path = "../enaml-lexer" }
 enaml-parser = { path = "../enaml-parser" }
 enaml-syntax = { path = "../enaml-syntax" }
 serde_json = "1"
+serde = { version = "1", features = ["derive"] }
 rowan = "0.16.1"
 tower-lsp = "0.20.0"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "sync", "time"] }

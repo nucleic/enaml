@@ -44,5 +44,9 @@ mod tests {
         assert!(supported_server_arguments(&[]));
         assert!(supported_server_arguments(&["--stdio".to_string()]));
         assert!(!supported_server_arguments(&["--unexpected".to_string()]));
+        assert!(!supported_server_arguments(&[
+            "--stdio".to_string(),
+            "--unexpected".to_string()
+        ]));
     }
 }
