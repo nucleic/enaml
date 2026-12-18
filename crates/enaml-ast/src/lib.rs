@@ -71,6 +71,237 @@ impl<'py> AstConversion<'py> {
         constructor.call((), Some(&kwargs))
     }
 
+    fn lower_simple_statement(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        match node.kind() {
+            SyntaxKind::PassStmt => self.constructor("Pass", &[], self.semantic_range(node)),
+            SyntaxKind::BreakStmt => self.constructor("Break", &[], self.semantic_range(node)),
+            SyntaxKind::ContinueStmt => {
+                self.constructor("Continue", &[], self.semantic_range(node))
+            }
+            SyntaxKind::ReturnStmt => self.lower_return(node),
+            SyntaxKind::RaiseStmt => self.lower_raise(node),
+            SyntaxKind::AssertStmt => self.lower_assert(node),
+            SyntaxKind::GlobalStmt => self.lower_global(node),
+            SyntaxKind::NonlocalStmt => self.lower_nonlocal(node),
+            SyntaxKind::DelStmt => self.lower_delete(node),
+            SyntaxKind::YieldStmt => self.lower_yield_statement(node),
+            SyntaxKind::AssignStmt => self.lower_assign(node),
+            SyntaxKind::AugAssignStmt => self.lower_aug_assign(node),
+            SyntaxKind::AnnAssignStmt => self.lower_ann_assign(node),
+            SyntaxKind::ImportStmt => self.lower_import_stmt(node),
+            SyntaxKind::ExprStmt => self.lower_expr_stmt(node),
+            other => Err(PySyntaxError::new_err(format!(
+                "unsupported simple statement: {other:?}"
+            ))),
+        }
+    }
+
+    fn lower_return(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let value = node
+            .children()
+            .find(|child| is_expression_kind(child.kind()))
+            .map(|child| self.lower_expression(&child))
+            .transpose()?;
+        let value = match value {
+            Some(value) => value,
+            None => self.py.None().into_bound(self.py),
+        };
+        self.constructor("Return", &[("value", value)], self.semantic_range(node))
+    }
+
+    fn lower_raise(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let expressions: Vec<_> = node
+            .children()
+            .filter(|child| is_expression_kind(child.kind()))
+            .collect();
+        let exc = if let Some(value) = expressions.first() {
+            self.lower_expression(value)?
+        } else {
+            self.py.None().into_bound(self.py)
+        };
+        let cause = if expressions.len() > 1 {
+            Some(self.lower_expression(&expressions[1])?)
+        } else {
+            None
+        };
+        self.constructor(
+            "Raise",
+            &[
+                ("exc", exc),
+                (
+                    "cause",
+                    match cause {
+                        Some(value) => value,
+                        None => self.py.None().into_bound(self.py),
+                    },
+                ),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_assert(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let expressions: Vec<_> = node
+            .children()
+            .filter(|child| is_expression_kind(child.kind()))
+            .collect();
+        let test = expressions
+            .first()
+            .ok_or_else(|| PySyntaxError::new_err("assert requires a test expression"))?;
+        let test = self.lower_expression(test)?;
+        let msg = if let Some(value) = expressions.get(1) {
+            self.lower_expression(value)?
+        } else {
+            self.py.None().into_bound(self.py)
+        };
+        self.constructor(
+            "Assert",
+            &[("test", test), ("msg", msg)],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_global(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let names = node
+            .descendants_with_tokens()
+            .filter_map(|element| match element {
+                NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::Ident) => {
+                    Some(token.text().to_string())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let names = PyList::new(self.py, names)?;
+        self.constructor(
+            "Global",
+            &[("names", names.into_any())],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_nonlocal(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let names = node
+            .descendants_with_tokens()
+            .filter_map(|element| match element {
+                NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::Ident) => {
+                    Some(token.text().to_string())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let names = PyList::new(self.py, names)?;
+        self.constructor(
+            "Nonlocal",
+            &[("names", names.into_any())],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_delete(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let mut targets = Vec::new();
+        for child in node.children() {
+            if is_expression_kind(child.kind()) {
+                targets.push(self.lower_delete_target(&child)?);
+            }
+        }
+        let targets = PyList::new(self.py, targets)?;
+        self.constructor(
+            "Delete",
+            &[("targets", targets.into_any())],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_delete_target(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        match node.kind() {
+            SyntaxKind::NameExpr => {
+                let name = node
+                    .descendants_with_tokens()
+                    .find_map(|element| match element {
+                        NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::Ident) => {
+                            Some(token.text().to_string())
+                        }
+                        _ => None,
+                    })
+                    .ok_or_else(|| PySyntaxError::new_err("missing delete target name"))?;
+                let del_ctx = self.ast.getattr("Del")?.call0()?;
+                self.constructor(
+                    "Name",
+                    &[
+                        ("id", name.into_pyobject(self.py)?.into_any()),
+                        ("ctx", del_ctx),
+                    ],
+                    self.semantic_range(node),
+                )
+            }
+            SyntaxKind::AttrExpr => {
+                let mut children = node.children();
+                let value_node = children
+                    .next()
+                    .ok_or_else(|| PySyntaxError::new_err("missing delete attribute value"))?;
+                let value = self.lower_expression(&value_node)?;
+                let attr = node
+                    .descendants_with_tokens()
+                    .filter_map(|element| match element {
+                        NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::Ident) => {
+                            Some(token.text().to_string())
+                        }
+                        _ => None,
+                    })
+                    .last()
+                    .ok_or_else(|| PySyntaxError::new_err("missing delete attribute name"))?;
+                let del_ctx = self.ast.getattr("Del")?.call0()?;
+                self.constructor(
+                    "Attribute",
+                    &[
+                        ("value", value),
+                        ("attr", attr.into_pyobject(self.py)?.into_any()),
+                        ("ctx", del_ctx),
+                    ],
+                    self.semantic_range(node),
+                )
+            }
+            SyntaxKind::IndexExpr => {
+                let children: Vec<_> = node.children().collect();
+                let value_node = children
+                    .first()
+                    .ok_or_else(|| PySyntaxError::new_err("missing delete subscript value"))?;
+                let value = self.lower_expression(value_node)?;
+                let slice_node = children
+                    .get(1)
+                    .ok_or_else(|| PySyntaxError::new_err("missing delete subscript slice"))?;
+                let slice = self.lower_expression(slice_node)?;
+                let del_ctx = self.ast.getattr("Del")?.call0()?;
+                self.constructor(
+                    "Subscript",
+                    &[("value", value), ("slice", slice), ("ctx", del_ctx)],
+                    self.semantic_range(node),
+                )
+            }
+            other => Err(PySyntaxError::new_err(format!(
+                "unsupported delete target: {other:?}"
+            ))),
+        }
+    }
+
+    fn lower_yield_statement(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let value = node
+            .children()
+            .find(|child| is_expression_kind(child.kind()))
+            .ok_or_else(|| PySyntaxError::new_err("missing yield expression"))?;
+        let value = self.lower_yield(&value, false)?;
+        self.constructor("Expr", &[("value", value)], self.semantic_range(node))
+    }
+
+    fn lower_expr_stmt(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let expression = node
+            .children()
+            .find(|child| is_expression_kind(child.kind()))
+            .ok_or_else(|| PySyntaxError::new_err("missing expression statement"))?;
+        let value = self.lower_expression(&expression)?;
+        self.constructor("Expr", &[("value", value)], self.semantic_range(node))
+    }
+
     fn semantic_range(&self, node: &SyntaxNode) -> SourceRange {
         let mut first: Option<usize> = None;
         let mut last: Option<usize> = None;
@@ -1927,6 +2158,47 @@ pub fn lower_assignment_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>>
     };
 
     let body = PyList::new(py, [lowered])?;
+    let type_ignores = PyList::empty(py);
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("body", body)?;
+    kwargs.set_item("type_ignores", type_ignores)?;
+    let module = conversion.ast.getattr("Module")?;
+    Ok(module.call((), Some(&kwargs))?.unbind())
+}
+
+pub fn lower_simple_statement_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
+    let parsed = parse(source);
+    if parsed.has_errors() {
+        let message = parsed
+            .diagnostics()
+            .first()
+            .map(|diagnostic| diagnostic.message.clone())
+            .unwrap_or_else(|| "invalid simple statement".to_string());
+        return Err(PySyntaxError::new_err(message));
+    }
+
+    let root = parsed.syntax();
+    let mut conversion = AstConversion::new(py, source)?;
+    let mut body = Vec::new();
+    for node in root.descendants() {
+        if matches!(
+            node.kind(),
+            SyntaxKind::ReturnStmt
+                | SyntaxKind::RaiseStmt
+                | SyntaxKind::AssertStmt
+                | SyntaxKind::GlobalStmt
+                | SyntaxKind::NonlocalStmt
+                | SyntaxKind::DelStmt
+                | SyntaxKind::PassStmt
+                | SyntaxKind::BreakStmt
+                | SyntaxKind::ContinueStmt
+                | SyntaxKind::YieldStmt
+        ) {
+            body.push(conversion.lower_simple_statement(&node)?);
+        }
+    }
+
+    let body = PyList::new(py, body)?;
     let type_ignores = PyList::empty(py);
     let kwargs = PyDict::new(py);
     kwargs.set_item("body", body)?;

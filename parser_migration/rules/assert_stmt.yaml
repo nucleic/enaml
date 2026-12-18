@@ -27,12 +27,12 @@ evidence:
     - "Assert"
   version_gates: []
 migration:
-  status: "needs-review"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
-    confirmed: null
+    confirmed: "recursive-descent"
   parser:
-    entry: null
+    entry: "parse_simple_stmt_one"
     strategy: "recursive-descent"
     binding_power: null
     associativity: null
@@ -40,19 +40,25 @@ migration:
   syntax:
     nodes:
       - "ASSERT_STMT"
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "ASSERT"
+    follow_tokens:
+      - "NEWLINE"
+      - "SEMICOLON"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
     route: "direct-python-ast"
-    reviewed: false
+    reviewed: true
   tests:
-    valid_fixtures: []
-    invalid_fixtures: []
-    round_trip: false
+    valid_fixtures:
+      - "tests/core/parser/valid/python/statements/assert_statement.py"
+      - "tests/core/parser/test_rust_ast_simple_statement.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/statements/invalid_keyword_operands/assert_then_raise.py"
+    round_trip: true
     precedence: false
     version_gate: false
   review:
