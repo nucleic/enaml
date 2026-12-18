@@ -450,8 +450,45 @@ impl<'a> Parser<'a> {
         if async_loop {
             self.bump();
         }
-        let _ = self.parse_expression(0);
-        if self.keyword_text() == Some("in") {
+        let checkpoint = self.builder.checkpoint();
+        if self.assignment_target_has_comma() {
+            loop {
+                if matches!(
+                    self.current_kind(),
+                    Some(SyntaxKind::Ident | SyntaxKind::Keyword)
+                ) {
+                    self.start_node(SyntaxKind::NameExpr);
+                    self.bump();
+                    self.finish_node();
+                } else {
+                    break;
+                }
+                if matches!(self.current_kind(), Some(SyntaxKind::Comma)) {
+                    self.bump();
+                    continue;
+                }
+                break;
+            }
+            self.start_node_at(checkpoint, SyntaxKind::TupleExpr);
+            self.finish_node();
+            self.start_node_at(checkpoint, SyntaxKind::Target);
+            self.finish_node();
+        } else if matches!(
+            self.current_kind(),
+            Some(SyntaxKind::Ident | SyntaxKind::Keyword)
+        ) && self.lex.tokens.get(self.index + 1).is_some_and(|token| {
+            matches!(
+                token.kind,
+                TokenKind::Keyword("in") | TokenKind::Identifier("in")
+            )
+        }) {
+            self.start_node(SyntaxKind::NameExpr);
+            self.bump();
+            self.finish_node();
+        } else {
+            let _ = self.parse_expression(0);
+        }
+        if self.word_text() == Some("in") {
             self.bump();
             let _ = self.parse_expression(0);
         }
@@ -535,9 +572,53 @@ impl<'a> Parser<'a> {
             self.bump();
         }
         if matches!(self.current_kind(), Some(SyntaxKind::LParen)) {
-            self.parse_call_arguments();
+            self.bump();
+            loop {
+                if matches!(
+                    self.current_kind(),
+                    Some(SyntaxKind::RParen | SyntaxKind::Newline | SyntaxKind::Eof)
+                ) {
+                    break;
+                }
+                if matches!(self.current_kind(), Some(SyntaxKind::Comma)) {
+                    self.bump();
+                    continue;
+                }
+                self.start_node(SyntaxKind::WithItem);
+                let _ = self.parse_expression(0);
+                if self.word_text() == Some("as") {
+                    self.bump();
+                    let checkpoint = self.builder.checkpoint();
+                    let _ = self.parse_expression(0);
+                    self.start_node_at(checkpoint, SyntaxKind::Target);
+                    self.finish_node();
+                }
+                self.finish_node();
+                if matches!(self.current_kind(), Some(SyntaxKind::Comma)) {
+                    self.bump();
+                    continue;
+                }
+                break;
+            }
+            self.expect(SyntaxKind::RParen, "expected ')' after with items");
         } else {
-            let _ = self.parse_expression(0);
+            loop {
+                self.start_node(SyntaxKind::WithItem);
+                let _ = self.parse_expression(0);
+                if self.word_text() == Some("as") {
+                    self.bump();
+                    let checkpoint = self.builder.checkpoint();
+                    let _ = self.parse_expression(0);
+                    self.start_node_at(checkpoint, SyntaxKind::Target);
+                    self.finish_node();
+                }
+                self.finish_node();
+                if matches!(self.current_kind(), Some(SyntaxKind::Comma)) {
+                    self.bump();
+                    continue;
+                }
+                break;
+            }
         }
         self.expect(SyntaxKind::Colon, "expected ':' after with header");
         self.parse_suite();

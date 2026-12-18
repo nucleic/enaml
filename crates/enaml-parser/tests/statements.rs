@@ -51,6 +51,18 @@ fn compound_statements_have_typed_nodes() {
     assert_node("if a:\n    pass\n", SyntaxKind::IfStmt);
     assert_node("while a:\n    break\n", SyntaxKind::WhileStmt);
     assert_node("for i in items:\n    pass\n", SyntaxKind::ForStmt);
+    for source in [
+        "for i in items:\n    pass\n",
+        "for i, j in items:\n    pass\nelse:\n    pass\n",
+    ] {
+        let parsed = parse(source);
+        assert_eq!(parsed.text(), source, "{}", parsed.dump());
+        assert!(
+            !parsed.has_errors(),
+            "unexpected for-statement diagnostics: {}",
+            parsed.dump()
+        );
+    }
     assert_node(
         "def f(a: int = 1) -> int:\n    return a\n",
         SyntaxKind::FunctionDef,

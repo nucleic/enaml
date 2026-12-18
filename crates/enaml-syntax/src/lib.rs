@@ -179,6 +179,7 @@ pub enum SyntaxKind {
     Target,
     TargetList,
     StarTarget,
+    WithItem,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -366,6 +367,7 @@ impl rowan::Language for EnamlLanguage {
             1101 => SyntaxKind::Target,
             1102 => SyntaxKind::TargetList,
             1103 => SyntaxKind::StarTarget,
+            1104 => SyntaxKind::WithItem,
             _ => SyntaxKind::Unknown,
         }
     }

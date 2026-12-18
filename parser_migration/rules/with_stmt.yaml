@@ -38,13 +38,13 @@ evidence:
     - "3.5"
     - "3.9"
 migration:
-  status: "needs-review"
+  status: "confirmed"
   classification:
-    suggested: "list"
-    confirmed: null
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
   parser:
-    entry: null
-    strategy: "list"
+    entry: "parse_with_stmt"
+    strategy: "recursive-descent"
     binding_power: null
     associativity: null
     expression_context: null
@@ -52,19 +52,25 @@ migration:
     nodes:
       - "ASYNC_WITH_STMT"
       - "WITH_STMT"
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+      - "WITH_ITEM"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "WITH"
+      - "ASYNC"
+    follow_tokens:
+      - "NEWLINE"
+      - "EOF"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
     route: "direct-python-ast"
-    reviewed: false
+    reviewed: true
   tests:
-    valid_fixtures: []
+    valid_fixtures:
+      - "tests/core/parser/valid/python/statements/with_statement.py"
     invalid_fixtures: []
-    round_trip: false
+    round_trip: true
     precedence: false
     version_gate: false
   review:

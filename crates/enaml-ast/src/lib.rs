@@ -96,6 +96,291 @@ impl<'py> AstConversion<'py> {
         }
     }
 
+    fn lower_compound_statement(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        match node.kind() {
+            SyntaxKind::IfStmt => self.lower_if(node),
+            SyntaxKind::WhileStmt => self.lower_while(node),
+            SyntaxKind::ForStmt => self.lower_for(node, false),
+            SyntaxKind::AsyncForStmt => self.lower_for(node, true),
+            SyntaxKind::WithStmt => self.lower_with(node, false),
+            SyntaxKind::AsyncWithStmt => self.lower_with(node, true),
+            SyntaxKind::TryStmt => self.lower_try(node),
+            other => Err(PySyntaxError::new_err(format!(
+                "unsupported compound statement: {other:?}"
+            ))),
+        }
+    }
+
+    fn lower_suite_list(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let mut body = Vec::new();
+        for child in node.children() {
+            match child.kind() {
+                SyntaxKind::SimpleStmtList => {
+                    for statement in child.children() {
+                        body.push(self.lower_simple_statement(&statement)?);
+                    }
+                }
+                SyntaxKind::IfStmt
+                | SyntaxKind::WhileStmt
+                | SyntaxKind::ForStmt
+                | SyntaxKind::AsyncForStmt
+                | SyntaxKind::WithStmt
+                | SyntaxKind::AsyncWithStmt
+                | SyntaxKind::TryStmt => {
+                    body.push(self.lower_compound_statement(&child)?);
+                }
+                _ => {}
+            }
+        }
+        Ok(PyList::new(self.py, body)?.into_any())
+    }
+
+    fn lower_suite(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        if node.kind() == SyntaxKind::Suite {
+            self.lower_suite_list(node)
+        } else {
+            let suite = node
+                .children()
+                .find(|child| child.kind() == SyntaxKind::Suite)
+                .ok_or_else(|| PySyntaxError::new_err("missing suite"))?;
+            self.lower_suite_list(&suite)
+        }
+    }
+
+    fn lower_if(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let test_node = node
+            .children()
+            .find(|child| is_expression_kind(child.kind()))
+            .ok_or_else(|| PySyntaxError::new_err("if requires a test expression"))?;
+        let test = self.lower_expression(&test_node)?;
+        let body = self.lower_suite(node)?;
+
+        let mut orelse = PyList::empty(self.py);
+        let elif_clauses: Vec<_> = node
+            .children()
+            .filter(|child| child.kind() == SyntaxKind::ElifClause)
+            .collect();
+        let else_clause = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::ElseClause);
+        let chain_end = else_clause
+            .as_ref()
+            .map(|clause| self.semantic_range(clause))
+            .or_else(|| {
+                elif_clauses
+                    .last()
+                    .map(|clause| self.semantic_range(clause))
+            })
+            .unwrap_or_else(|| self.semantic_range(node));
+        for clause in node.children().collect::<Vec<_>>().into_iter().rev() {
+            match clause.kind() {
+                SyntaxKind::ElseClause => {
+                    orelse = self.lower_suite(&clause)?.cast::<PyList>()?.clone();
+                }
+                SyntaxKind::ElifClause => {
+                    let elif_test = clause
+                        .children()
+                        .find(|child| is_expression_kind(child.kind()))
+                        .ok_or_else(|| PySyntaxError::new_err("elif requires a test expression"))?;
+                    let elif_test = self.lower_expression(&elif_test)?;
+                    let elif_body = self.lower_suite(&clause)?;
+                    let elif_node = self.constructor(
+                        "If",
+                        &[
+                            ("test", elif_test),
+                            ("body", elif_body),
+                            ("orelse", orelse.into_any()),
+                        ],
+                        SourceRange {
+                            start: self.semantic_range(&clause).start,
+                            end: chain_end.end,
+                        },
+                    )?;
+                    orelse = PyList::new(self.py, [elif_node])?;
+                }
+                _ => {}
+            }
+        }
+
+        self.constructor(
+            "If",
+            &[
+                ("test", test),
+                ("body", body),
+                ("orelse", orelse.into_any()),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_while(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let test_node = node
+            .children()
+            .find(|child| is_expression_kind(child.kind()))
+            .ok_or_else(|| PySyntaxError::new_err("while requires a test expression"))?;
+        let test = self.lower_expression(&test_node)?;
+        let body = self.lower_suite(node)?;
+        let mut orelse = PyList::empty(self.py);
+        for clause in node.children() {
+            if clause.kind() == SyntaxKind::ElseClause {
+                orelse = self.lower_suite(&clause)?.cast::<PyList>()?.clone();
+            }
+        }
+        self.constructor(
+            "While",
+            &[
+                ("test", test),
+                ("body", body),
+                ("orelse", orelse.into_any()),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_for(&mut self, node: &SyntaxNode, async_loop: bool) -> PyResult<Bound<'py, PyAny>> {
+        let expressions: Vec<_> = node
+            .children()
+            .filter(|child| is_expression_kind(child.kind()) || child.kind() == SyntaxKind::Target)
+            .collect();
+        if expressions.len() < 2 {
+            return Err(PySyntaxError::new_err("for requires target and iterable"));
+        }
+        let target = self.lower_target(&expressions[0])?;
+        let iter = self.lower_expression(&expressions[1])?;
+        let body = self.lower_suite(node)?;
+        let mut orelse = PyList::empty(self.py);
+        for clause in node.children() {
+            if clause.kind() == SyntaxKind::ElseClause {
+                orelse = self.lower_suite(&clause)?.cast::<PyList>()?.clone();
+            }
+        }
+        let constructor = if async_loop { "AsyncFor" } else { "For" };
+        self.constructor(
+            constructor,
+            &[
+                ("target", target),
+                ("iter", iter),
+                ("body", body),
+                ("orelse", orelse.into_any()),
+                ("type_comment", self.py.None().into_bound(self.py)),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_with(&mut self, node: &SyntaxNode, async_with: bool) -> PyResult<Bound<'py, PyAny>> {
+        let mut items = Vec::new();
+        for item in node
+            .children()
+            .filter(|child| child.kind() == SyntaxKind::WithItem)
+        {
+            let context_expr = item
+                .children()
+                .find(|child| is_expression_kind(child.kind()))
+                .ok_or_else(|| PySyntaxError::new_err("with item requires a context expression"))?;
+            let context_expr = self.lower_expression(&context_expr)?;
+            let optional_vars = item
+                .children()
+                .find(|child| child.kind() == SyntaxKind::Target)
+                .map(|target| self.lower_target(&target))
+                .transpose()?
+                .unwrap_or_else(|| self.py.None().into_bound(self.py));
+            let withitem = self.constructor(
+                "withitem",
+                &[
+                    ("context_expr", context_expr),
+                    ("optional_vars", optional_vars),
+                ],
+                self.semantic_range(&item),
+            )?;
+            items.push(withitem);
+        }
+        if items.is_empty() {
+            return Err(PySyntaxError::new_err("with requires at least one item"));
+        }
+        let items = PyList::new(self.py, items)?;
+        let body = self.lower_suite(node)?;
+        let constructor = if async_with { "AsyncWith" } else { "With" };
+        self.constructor(
+            constructor,
+            &[
+                ("items", items.into_any()),
+                ("body", body),
+                ("type_comment", self.py.None().into_bound(self.py)),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_try(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let body = self.lower_suite(node)?;
+        let mut handlers = Vec::new();
+        for clause in node.children() {
+            if clause.kind() == SyntaxKind::ExceptClause {
+                handlers.push(self.lower_except(&clause)?);
+            }
+        }
+        let handlers = PyList::new(self.py, handlers)?;
+        let mut orelse = PyList::empty(self.py);
+        let mut finalbody = PyList::empty(self.py);
+        for clause in node.children() {
+            match clause.kind() {
+                SyntaxKind::ElseClause => {
+                    orelse = self.lower_suite(&clause)?.cast::<PyList>()?.clone();
+                }
+                SyntaxKind::FinallyClause => {
+                    finalbody = self.lower_suite(&clause)?.cast::<PyList>()?.clone();
+                }
+                _ => {}
+            }
+        }
+        self.constructor(
+            "Try",
+            &[
+                ("body", body),
+                ("handlers", handlers.into_any()),
+                ("orelse", orelse.into_any()),
+                ("finalbody", finalbody.into_any()),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_except(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let type_obj = if let Some(type_node) = node
+            .children()
+            .find(|child| is_expression_kind(child.kind()))
+        {
+            self.lower_expression(&type_node)?
+        } else {
+            self.py.None().into_bound(self.py)
+        };
+
+        let mut seen_as = false;
+        let mut name = None;
+        for element in node.descendants_with_tokens() {
+            if let NodeOrToken::Token(token) = element {
+                if seen_as && matches!(token.kind(), SyntaxKind::Ident) {
+                    name = Some(token.text().to_string());
+                    break;
+                }
+                if matches!(token.kind(), SyntaxKind::Keyword) && token.text() == "as" {
+                    seen_as = true;
+                }
+            }
+        }
+        let name = match name {
+            Some(name) => name.into_pyobject(self.py)?.into_any(),
+            None => self.py.None().into_bound(self.py),
+        };
+        let body = self.lower_suite(node)?;
+        self.constructor(
+            "ExceptHandler",
+            &[("type", type_obj), ("name", name), ("body", body)],
+            self.semantic_range(node),
+        )
+    }
+
     fn lower_return(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
         let value = node
             .children()
@@ -2195,6 +2480,59 @@ pub fn lower_simple_statement_ast(py: Python<'_>, source: &str) -> PyResult<Py<P
                 | SyntaxKind::YieldStmt
         ) {
             body.push(conversion.lower_simple_statement(&node)?);
+        }
+    }
+
+    let body = PyList::new(py, body)?;
+    let type_ignores = PyList::empty(py);
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("body", body)?;
+    kwargs.set_item("type_ignores", type_ignores)?;
+    let module = conversion.ast.getattr("Module")?;
+    Ok(module.call((), Some(&kwargs))?.unbind())
+}
+
+pub fn lower_compound_statement_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
+    let parsed = parse(source);
+    if parsed.has_errors() {
+        let message = parsed
+            .diagnostics()
+            .first()
+            .map(|diagnostic| diagnostic.message.clone())
+            .unwrap_or_else(|| "invalid compound statement".to_string());
+        return Err(PySyntaxError::new_err(message));
+    }
+
+    let root = parsed.syntax();
+    let mut conversion = AstConversion::new(py, source)?;
+    let mut body = Vec::new();
+    for node in root.descendants() {
+        if matches!(
+            node.kind(),
+            SyntaxKind::IfStmt
+                | SyntaxKind::WhileStmt
+                | SyntaxKind::ForStmt
+                | SyntaxKind::AsyncForStmt
+                | SyntaxKind::WithStmt
+                | SyntaxKind::AsyncWithStmt
+                | SyntaxKind::TryStmt
+        ) {
+            let nested = node.parent().is_some_and(|parent| {
+                matches!(
+                    parent.kind(),
+                    SyntaxKind::Suite
+                        | SyntaxKind::IfStmt
+                        | SyntaxKind::WhileStmt
+                        | SyntaxKind::ForStmt
+                        | SyntaxKind::AsyncForStmt
+                        | SyntaxKind::WithStmt
+                        | SyntaxKind::AsyncWithStmt
+                        | SyntaxKind::TryStmt
+                )
+            });
+            if !nested {
+                body.push(conversion.lower_compound_statement(&node)?);
+            }
         }
     }
 
