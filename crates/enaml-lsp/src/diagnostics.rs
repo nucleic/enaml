@@ -1,16 +1,11 @@
 use enaml_parser::ParserDiagnosticKind;
 use tower_lsp::lsp_types::{
-    Diagnostic, DiagnosticSeverity, NumberOrString, Position as LspPosition, Range as LspRange,
+    Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, Location, NumberOrString,
+    Position as LspPosition, Range as LspRange,
 };
 
+use crate::parent_matching::{ParentMatchStatus, match_parent_requirements};
 use crate::{LineIndex, snapshot::DocumentSnapshot};
-use crate::parent_matching::{
-    match_parent_requirements, ParentMatchStatus,
-};
-use lsp_types::{
-    DiagnosticRelatedInformation, Location,
-};
-use std::str::FromStr;
 use crate::{
     NameResolutionKind,
     parent_scope::{infer_parent_scope_contracts, is_ancestor_requirement},
@@ -18,6 +13,7 @@ use crate::{
 };
 use enaml_syntax::SyntaxKind;
 use rowan::NodeOrToken;
+use std::str::FromStr;
 
 pub fn diagnostics_for_snapshot(snapshot: &DocumentSnapshot) -> Vec<Diagnostic> {
     let index = LineIndex::new(snapshot.text());
@@ -58,22 +54,23 @@ pub fn diagnostics_for_snapshot(snapshot: &DocumentSnapshot) -> Vec<Diagnostic> 
         .collect()
 }
 
-pub fn instantiation_diagnostics_for_snapshot(
-    snapshot: &DocumentSnapshot,
-) -> Vec<Diagnostic> {
+pub fn instantiation_diagnostics_for_snapshot(snapshot: &DocumentSnapshot) -> Vec<Diagnostic> {
     let index = LineIndex::new(snapshot.text());
-    let uri = match lsp_types::Uri::from_str(snapshot.uri()) {
+    let uri = match tower_lsp::lsp_types::Url::from_str(snapshot.uri()) {
         Ok(uri) => uri,
         Err(_) => return Vec::new(),
     };
 
     match_parent_requirements(snapshot)
         .into_iter()
-        .filter(|item| matches!(
-            item.status,
-            ParentMatchStatus::UnsatisfiedRoot
-                | ParentMatchStatus::UnsatisfiedIntermediate
-        ))
+        .filter(|item| {
+            matches!(
+                item.status,
+                ParentMatchStatus::UnsatisfiedRoot
+                    | ParentMatchStatus::UnsatisfiedIntermediate
+                    | ParentMatchStatus::Ambiguous
+            )
+        })
         .filter_map(|item| {
             let range = index
                 .range_from_offsets(
@@ -95,44 +92,40 @@ pub fn instantiation_diagnostics_for_snapshot(
                         location: Location {
                             uri: uri.clone(),
                             range: LspRange {
-                                start: LspPosition::new(
-                                    range.start.line,
-                                    range.start.character,
-                                ),
-                                end: LspPosition::new(
-                                    range.end.line,
-                                    range.end.character,
-                                ),
+                                start: LspPosition::new(range.start.line, range.start.character),
+                                end: LspPosition::new(range.end.line, range.end.character),
                             },
                         },
-                        message: format!(
-                            "`{}` is required from an ancestor scope",
-                            item.name
-                        ),
+                        message: format!("`{}` is required from an ancestor scope", item.name),
                     })
                 })
                 .collect::<Vec<_>>();
 
             Some(Diagnostic::new(
                 LspRange {
-                    start: LspPosition::new(
-                        range.start.line,
-                        range.start.character,
-                    ),
-                    end: LspPosition::new(
-                        range.end.line,
-                        range.end.character,
-                    ),
+                    start: LspPosition::new(range.start.line, range.start.character),
+                    end: LspPosition::new(range.end.line, range.end.character),
                 },
                 Some(DiagnosticSeverity::ERROR),
                 Some(NumberOrString::String(
-                    "MissingParentRequirement".to_string(),
+                    if item.status == ParentMatchStatus::Ambiguous {
+                        "AmbiguousParentRequirement".to_string()
+                    } else {
+                        "MissingParentRequirement".to_string()
+                    },
                 )),
                 Some("enaml".to_string()),
-                format!(
-                    "Required parent name `{}` is not provided by this instantiation",
-                    item.name
-                ),
+                if item.status == ParentMatchStatus::Ambiguous {
+                    format!(
+                        "Required parent name `{}` is ambiguous across concrete roots",
+                        item.name
+                    )
+                } else {
+                    format!(
+                        "Required parent name `{}` is not provided by this instantiation",
+                        item.name
+                    )
+                },
                 if related_information.is_empty() {
                     None
                 } else {
@@ -183,8 +176,7 @@ pub fn dynamic_diagnostics_for_snapshot(
             if !in_enaml_scope
                 || !matches!(
                     resolution.kind,
-                    NameResolutionKind::UnknownDynamic
-                        | NameResolutionKind::Unresolved
+                    NameResolutionKind::UnknownDynamic | NameResolutionKind::Unresolved
                 )
             {
                 continue;
@@ -203,24 +195,13 @@ pub fn dynamic_diagnostics_for_snapshot(
             };
             diagnostics.push(Diagnostic::new(
                 LspRange {
-                    start: LspPosition::new(
-                        range.start.line,
-                        range.start.character,
-                    ),
-                    end: LspPosition::new(
-                        range.end.line,
-                        range.end.character,
-                    ),
+                    start: LspPosition::new(range.start.line, range.start.character),
+                    end: LspPosition::new(range.end.line, range.end.character),
                 },
                 Some(DiagnosticSeverity::HINT),
-                Some(NumberOrString::String(
-                    "DynamicName".to_string(),
-                )),
+                Some(NumberOrString::String("DynamicName".to_string())),
                 Some("enaml".to_string()),
-                format!(
-                    "Name `{}` cannot be proven statically",
-                    token.text()
-                ),
+                format!("Name `{}` cannot be proven statically", token.text()),
                 None,
                 None,
             ));
@@ -233,8 +214,8 @@ pub fn dynamic_diagnostics_for_snapshot(
 #[cfg(test)]
 mod tests {
     use super::{
-        diagnostics_for_snapshot, instantiation_diagnostics_for_snapshot,
-        dynamic_diagnostics_for_snapshot,
+        diagnostics_for_snapshot, dynamic_diagnostics_for_snapshot,
+        instantiation_diagnostics_for_snapshot,
     };
     use crate::snapshot::DocumentSnapshot;
     use tower_lsp::lsp_types::DiagnosticSeverity;
@@ -296,24 +277,22 @@ enamldef MainView(Window):
     ChildView:
         pass
 "#;
-        let snapshot = DocumentSnapshot::new(
-            "file:///tmp/Main.enaml",
-            6,
-            source,
-        );
+        let snapshot = DocumentSnapshot::new("file:///tmp/Main.enaml", 6, source);
         let diagnostics = instantiation_diagnostics_for_snapshot(&snapshot);
 
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(
             diagnostics[0].code,
-            Some(lsp_types::NumberOrString::String(
+            Some(tower_lsp::lsp_types::NumberOrString::String(
                 "MissingParentRequirement".to_string()
             ))
         );
-        assert!(diagnostics[0]
-            .related_information
-            .as_ref()
-            .is_some_and(|related| !related.is_empty()));
+        assert!(
+            diagnostics[0]
+                .related_information
+                .as_ref()
+                .is_some_and(|related| !related.is_empty())
+        );
         assert_eq!(diagnostics[0].range.start.line, 4);
     }
 
@@ -327,11 +306,7 @@ enamldef MainView(Window):
     ChildView:
         pass
 "#;
-        let snapshot = DocumentSnapshot::new(
-            "file:///tmp/Main.enaml",
-            7,
-            source,
-        );
+        let snapshot = DocumentSnapshot::new("file:///tmp/Main.enaml", 7, source);
         let diagnostics = instantiation_diagnostics_for_snapshot(&snapshot);
 
         assert!(diagnostics.is_empty());
@@ -342,22 +317,15 @@ enamldef MainView(Window):
         let source = r#"enamldef MainView(Window):
     text << model.title
 "#;
-        let snapshot = DocumentSnapshot::new(
-            "file:///tmp/Main.enaml",
-            8,
-            source,
-        );
+        let snapshot = DocumentSnapshot::new("file:///tmp/Main.enaml", 8, source);
 
         assert!(dynamic_diagnostics_for_snapshot(&snapshot, false).is_empty());
         let strict = dynamic_diagnostics_for_snapshot(&snapshot, true);
         assert_eq!(strict.len(), 1);
-        assert_eq!(
-            strict[0].severity,
-            Some(DiagnosticSeverity::HINT)
-        );
+        assert_eq!(strict[0].severity, Some(DiagnosticSeverity::HINT));
         assert_eq!(
             strict[0].code,
-            Some(lsp_types::NumberOrString::String(
+            Some(tower_lsp::lsp_types::NumberOrString::String(
                 "DynamicName".to_string()
             ))
         );

@@ -96,7 +96,7 @@ async function disposeCurrentClient(generation) {
     recordLifecycleTransition(generation, "disposed");
 }
 
-async function startServer(context, executable, extraEnvironment, trace) {
+async function startServer(context, executable, extraEnvironment, trace, diagnosticsMode) {
     if (!executable) {
         logMessage("Enaml LSP executable was not found.");
         lifecycle.markStopped(lifecycle.generation);
@@ -135,6 +135,9 @@ async function startServer(context, executable, extraEnvironment, trace) {
         }
     };
     const clientOptions = {
+        initializationOptions: {
+            diagnosticsMode
+        },
         documentSelector: [
             { scheme: "file", language: "enaml" },
             { scheme: "untitled", language: "enaml" }
@@ -310,7 +313,8 @@ async function restartServer(context, executable, extraEnvironment, trace) {
             context,
             latest.executable,
             latest.extraEnvironment,
-            latest.trace
+            latest.trace,
+            latest.diagnosticsMode
         );
     });
     try {
@@ -325,6 +329,7 @@ function readServerSettings(context) {
     const settingPath = configuration.get("path", "");
     const trace = configuration.get("trace", "messages");
     const extraEnvironment = configuration.get("extraEnvironment", {});
+    const diagnosticsMode = configuration.get("diagnosticsMode", "normal");
     const executableName = process.platform === "win32"
         ? "enaml-lsp.exe"
         : "enaml-lsp";
@@ -335,14 +340,14 @@ function readServerSettings(context) {
         env: process.env,
         platform: process.platform
     });
-    return { executable, extraEnvironment, trace };
+    return { executable, extraEnvironment, trace, diagnosticsMode };
 }
 
 function activate(context) {
     outputChannel = vscode.window.createOutputChannel("Enaml Language Server");
     context.subscriptions.push(outputChannel);
 
-    const { executable, extraEnvironment, trace } = readServerSettings(context);
+    const { executable, extraEnvironment, trace, diagnosticsMode } = readServerSettings(context);
 
     context.subscriptions.push(
         vscode.commands.registerCommand("enaml-lsp.restart", async () => {
@@ -351,7 +356,8 @@ function activate(context) {
                 context,
                 settings.executable,
                 settings.extraEnvironment,
-                settings.trace
+                settings.trace,
+                settings.diagnosticsMode
             );
         })
     );
@@ -367,7 +373,8 @@ function activate(context) {
                     context,
                     settings.executable,
                     settings.extraEnvironment,
-                    settings.trace
+                    settings.trace,
+                    settings.diagnosticsMode
                 );
             }
         })
@@ -385,7 +392,7 @@ function activate(context) {
         }
     });
 
-    startServer(context, executable, extraEnvironment, trace);
+    startServer(context, executable, extraEnvironment, trace, diagnosticsMode);
     return module.exports;
 }
 

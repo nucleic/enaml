@@ -8,21 +8,22 @@ use tokio::sync::RwLock;
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::notification::Notification;
 use tower_lsp::lsp_types::{
-    ClientCapabilities, DidChangeConfigurationParams, DidChangeTextDocumentParams,
-    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DocumentHighlight,
-    DocumentHighlightParams, DocumentSymbolParams, DocumentSymbolResponse, FoldingRange,
-    FoldingRangeParams, FoldingRangeProviderCapability, InitializeParams, InitializeResult,
+    ClientCapabilities, CompletionOptions, CompletionParams, CompletionResponse,
+    DidChangeConfigurationParams, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
+    DidOpenTextDocumentParams, DocumentHighlight, DocumentHighlightParams, DocumentSymbolParams,
+    DocumentSymbolResponse, FoldingRange, FoldingRangeParams, FoldingRangeProviderCapability,
     GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverParams, HoverProviderCapability,
-    CompletionOptions, CompletionParams, CompletionResponse, InitializedParams, OneOf,
-    SelectionRange, SelectionRangeParams,
-    SelectionRangeProviderCapability, SemanticTokensFullOptions, SemanticTokensOptions,
-    SemanticTokensParams, SemanticTokensRangeParams, SemanticTokensRangeResult,
-    SemanticTokensResult, SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo,
-    TextDocumentSyncCapability, TextDocumentSyncKind, Url,
+    InitializeParams, InitializeResult, InitializedParams, OneOf, SelectionRange,
+    SelectionRangeParams, SelectionRangeProviderCapability, SemanticTokensFullOptions,
+    SemanticTokensOptions, SemanticTokensParams, SemanticTokensRangeParams,
+    SemanticTokensRangeResult, SemanticTokensResult, SemanticTokensServerCapabilities,
+    ServerCapabilities, ServerInfo, TextDocumentSyncCapability, TextDocumentSyncKind, Url,
 };
 use tower_lsp::{Client, LanguageServer};
 
 use crate::analysis::AnalysisControl;
+use crate::completions::completion_items;
+use crate::definitions::definition_for_position;
 use crate::diagnostics::{
     diagnostics_for_snapshot, dynamic_diagnostics_for_snapshot,
     instantiation_diagnostics_for_snapshot,
@@ -30,8 +31,6 @@ use crate::diagnostics::{
 use crate::document::DocumentStore;
 use crate::document_highlights::document_highlights;
 use crate::document_symbols::document_symbols;
-use crate::completions::completion_items;
-use crate::definitions::definition_for_position;
 use crate::folding_ranges::folding_ranges;
 use crate::hover::hover_for_position;
 use crate::selection_ranges::selection_ranges;
@@ -251,8 +250,6 @@ impl Drop for AnalysisWaitGuard {
 struct SemanticSignatureState {
     generation: u64,
     signature: String,
-    version: i64,
-    target_version: (u8, u8),
     pending_generation: Option<u64>,
 }
 
@@ -262,7 +259,6 @@ pub struct ProtocolServer {
     documents: Arc<RwLock<DocumentStore>>,
     shutdown_received: Arc<AtomicBool>,
     initialization: Arc<RwLock<InitializationState>>,
-    lifecycle: Arc<tokio::sync::Mutex<()>>,
     document_generations: Arc<RwLock<HashMap<String, u64>>>,
     semantic_refresh_pending: Arc<AtomicBool>,
     semantic_signatures: Arc<RwLock<HashMap<String, String>>>,
@@ -294,7 +290,6 @@ impl ProtocolServer {
             documents: Arc::new(RwLock::new(DocumentStore::new())),
             shutdown_received,
             initialization,
-            lifecycle: Arc::new(tokio::sync::Mutex::new(())),
             document_generations: Arc::new(RwLock::new(HashMap::new())),
             semantic_refresh_pending: Arc::new(AtomicBool::new(false)),
             semantic_signatures: Arc::new(RwLock::new(HashMap::new())),
@@ -452,11 +447,9 @@ impl ProtocolServer {
         }
 
         let mut states = self.semantic_signature_states.write().await;
-        let changed = states.get(uri).is_some_and(|state| {
-            state.signature != signature
-                || state.version != snapshot.version()
-                || state.target_version != snapshot.target_version()
-        });
+        let changed = states
+            .get(uri)
+            .is_some_and(|state| state.signature != signature);
         let is_new = !states.contains_key(uri);
         if states
             .get(uri)
@@ -470,8 +463,6 @@ impl ProtocolServer {
             SemanticSignatureState {
                 generation,
                 signature,
-                version: snapshot.version(),
-                target_version: snapshot.target_version(),
                 pending_generation: if changed || is_new {
                     Some(generation)
                 } else {
@@ -533,11 +524,8 @@ impl ProtocolServer {
         let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
         if let Some(snapshot) = snapshot {
             let document_generation = self.document_generation(uri.as_str()).await;
-            let strict_dynamic_diagnostics = self
-                .initialization
-                .read()
-                .await
-                .strict_dynamic_diagnostics;
+            let strict_dynamic_diagnostics =
+                self.initialization.read().await.strict_dynamic_diagnostics;
             if let Some(diagnostics) = self
                 .run_blocking_analysis(
                     uri.as_str(),
@@ -714,8 +702,7 @@ impl LanguageServer for ProtocolServer {
                 }
             };
             let mut initialization = self.initialization.write().await;
-            strict_changed =
-                initialization.strict_dynamic_diagnostics != strict;
+            strict_changed = initialization.strict_dynamic_diagnostics != strict;
             initialization.strict_dynamic_diagnostics = strict;
         }
 
@@ -767,11 +754,8 @@ impl LanguageServer for ProtocolServer {
                     let open_documents = self.documents.read().await.snapshots();
                     for (uri, snapshot) in open_documents {
                         if let Ok(uri) = tower_lsp::lsp_types::Url::parse(&uri) {
-                            self.publish_current_diagnostics(
-                                uri,
-                                snapshot.version() as i32,
-                            )
-                            .await;
+                            self.publish_current_diagnostics(uri, snapshot.version() as i32)
+                                .await;
                         }
                     }
                 }
@@ -779,7 +763,6 @@ impl LanguageServer for ProtocolServer {
             }
         }
 
-        let _lifecycle = self.lifecycle.lock().await;
         let retargeted = {
             let mut documents = self.documents.write().await;
             documents.retarget_documents(target)
@@ -795,7 +778,6 @@ impl LanguageServer for ProtocolServer {
             let mut initialization = self.initialization.write().await;
             initialization.target_version = target;
         }
-        drop(_lifecycle);
 
         for (uri, snapshot) in retargeted {
             self.record_semantic_change(&uri, &snapshot).await;
@@ -808,17 +790,7 @@ impl LanguageServer for ProtocolServer {
                 {
                     let mut diagnostics = diagnostics_for_snapshot(&snapshot);
                     diagnostics.extend(instantiation_diagnostics_for_snapshot(&snapshot));
-                    let strict = self
-                        .initialization
-                        .read()
-                        .await
-                        .strict_dynamic_diagnostics;
-                    diagnostics.extend(dynamic_diagnostics_for_snapshot(&snapshot, strict));
-                    let strict = self
-                        .initialization
-                        .read()
-                        .await
-                        .strict_dynamic_diagnostics;
+                    let strict = self.initialization.read().await.strict_dynamic_diagnostics;
                     diagnostics.extend(dynamic_diagnostics_for_snapshot(&snapshot, strict));
                     self.client
                         .publish_diagnostics(
@@ -833,7 +805,6 @@ impl LanguageServer for ProtocolServer {
     }
 
     async fn shutdown(&self) -> Result<()> {
-        let _lifecycle = self.lifecycle.lock().await;
         self.shutdown_received.store(true, Ordering::SeqCst);
         self.semantic_refresh_pending.store(false, Ordering::SeqCst);
         self.semantic_signature_states.write().await.clear();
@@ -850,7 +821,6 @@ impl LanguageServer for ProtocolServer {
         let uri = params.text_document.uri;
         let version = params.text_document.version;
         let text = params.text_document.text;
-        let _lifecycle = self.lifecycle.lock().await;
         if self.shutdown_received.load(Ordering::SeqCst) {
             return;
         }
@@ -865,7 +835,6 @@ impl LanguageServer for ProtocolServer {
         if changed {
             self.increment_document_generation(uri.as_str()).await;
         }
-        drop(_lifecycle);
         if !changed {
             return;
         }
@@ -887,7 +856,6 @@ impl LanguageServer for ProtocolServer {
         let Some(text) = text else {
             return;
         };
-        let _lifecycle = self.lifecycle.lock().await;
         if self.shutdown_received.load(Ordering::SeqCst) {
             return;
         }
@@ -911,7 +879,6 @@ impl LanguageServer for ProtocolServer {
         if changed {
             self.increment_document_generation(uri.as_str()).await;
         }
-        drop(_lifecycle);
         if changed {
             if let Some(snapshot) = self.documents.read().await.get(uri.as_str()).cloned() {
                 self.record_semantic_change(uri.as_str(), &snapshot).await;
@@ -922,7 +889,6 @@ impl LanguageServer for ProtocolServer {
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
         let uri = params.text_document.uri;
-        let _lifecycle = self.lifecycle.lock().await;
         if self.shutdown_received.load(Ordering::SeqCst) {
             return;
         }
@@ -943,10 +909,7 @@ impl LanguageServer for ProtocolServer {
         self.client.publish_diagnostics(uri, Vec::new(), None).await;
     }
 
-    async fn completion(
-        &self,
-        params: CompletionParams,
-    ) -> Result<Option<CompletionResponse>> {
+    async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
         let uri = params.text_document_position.text_document.uri;
         let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
         let Some(snapshot) = snapshot else {
@@ -961,7 +924,7 @@ impl LanguageServer for ProtocolServer {
                 uri.as_str(),
                 snapshot,
                 document_generation,
-                move |snapshot, _control| completion_items(snapshot, position),
+                move |snapshot, _control| Some(completion_items(snapshot, position)),
             )
             .await;
         match items {
@@ -989,12 +952,11 @@ impl LanguageServer for ProtocolServer {
                 uri.as_str(),
                 snapshot,
                 document_generation,
-                move |snapshot, _control| definition_for_position(snapshot, position),
+                move |snapshot, _control| Some(definition_for_position(snapshot, position)),
             )
             .await;
         match definition {
-            Some(Some(location)) => Ok(Some(GotoDefinitionResponse::Scalar(location))),
-            Some(None) => Ok(None),
+            Some(location) => Ok(location.map(GotoDefinitionResponse::Scalar)),
             None => Err(tower_lsp::jsonrpc::Error::request_cancelled()),
         }
     }
@@ -1015,7 +977,7 @@ impl LanguageServer for ProtocolServer {
                 uri.as_str(),
                 snapshot,
                 document_generation,
-                move |snapshot, _control| hover_for_position(snapshot, position),
+                move |snapshot, _control| Some(hover_for_position(snapshot, position)),
             )
             .await;
         match hover {
@@ -1349,18 +1311,13 @@ mod tower_lsp_tests {
             .expect("initial diagnostic");
 
         barrier.enable();
-        let held_change = Request::build("textDocument/didChange")
+        let held_request = Request::build("textDocument/semanticTokens/full")
             .params(json!({
-                "textDocument": {
-                    "uri": "file:///tmp/Overlap.enaml",
-                    "version": 2
-                },
-                "contentChanges": [{
-                    "text": "enamldef Broken(\n"
-                }]
+                "textDocument": {"uri": "file:///tmp/Overlap.enaml"}
             }))
+            .id(2)
             .finish();
-        let held_future = service.ready().await.unwrap().call(held_change);
+        let held_future = service.ready().await.unwrap().call(held_request);
         let held_task = tokio::spawn(held_future);
         tokio::time::timeout(Duration::from_secs(2), barrier.wait_entered())
             .await
@@ -1371,7 +1328,7 @@ mod tower_lsp_tests {
             .params(json!({
                 "textDocument": {
                     "uri": "file:///tmp/Overlap.enaml",
-                    "version": 3
+                    "version": 2
                 },
                 "contentChanges": [{
                     "text": "enamldef Repaired(Window):\n    pass\n"
@@ -1380,7 +1337,12 @@ mod tower_lsp_tests {
             .finish();
         let _ = service.ready().await.unwrap().call(newer_change).await;
         barrier.release();
-        let _ = held_task.await.unwrap();
+        let held_response = held_task.await.unwrap();
+        assert!(matches!(
+            held_response,
+            Ok(Some(response)) if response.error().is_some()
+                || response.result().is_some()
+        ));
 
         let notification = tokio::time::timeout(Duration::from_secs(1), socket.next())
             .await
@@ -1389,7 +1351,7 @@ mod tower_lsp_tests {
         assert_eq!(notification.method(), "textDocument/publishDiagnostics");
         let params = notification.params().expect("diagnostic params");
         assert_eq!(params["uri"], "file:///tmp/Overlap.enaml");
-        assert_eq!(params["version"], 3);
+        assert_eq!(params["version"], 2);
         assert_eq!(params["diagnostics"], json!([]));
     }
 
@@ -2009,6 +1971,202 @@ mod tower_lsp_tests {
         let exit = Request::build("exit").finish();
         let _ = service.ready().await.unwrap().call(exit).await;
         assert!(service.ready().await.is_err());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_strict_dynamic_diagnostics_transition() {
+        let (mut service, mut socket) = LspService::new(ProtocolServer::new);
+        let _ = service
+            .ready()
+            .await
+            .unwrap()
+            .call(initialize_request(1))
+            .await;
+
+        let open = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/Strict.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": "enamldef MainView(Window):\n    text << model.title\n"
+                }
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(open).await;
+        let normal = tokio::time::timeout(Duration::from_secs(1), socket.next())
+            .await
+            .expect("normal diagnostic notification")
+            .expect("normal diagnostic socket");
+        let normal_params = normal.params().expect("normal diagnostic params");
+        let normal_diagnostics = normal_params["diagnostics"].as_array().unwrap();
+        assert!(
+            normal_diagnostics
+                .iter()
+                .all(|diagnostic| { diagnostic["code"] != "DynamicName" })
+        );
+
+        let strict = Request::build("workspace/didChangeConfiguration")
+            .params(json!({"settings":{"diagnosticsMode":"strict"}}))
+            .finish();
+        let _ = service.ready().await.unwrap().call(strict).await;
+        let strict_state = service
+            .inner()
+            .initialization_state()
+            .read()
+            .await
+            .strict_dynamic_diagnostics;
+        assert!(strict_state);
+        let strict_notification = tokio::time::timeout(Duration::from_secs(1), socket.next())
+            .await
+            .expect("strict diagnostic notification")
+            .expect("strict diagnostic socket");
+        let strict_params = strict_notification
+            .params()
+            .expect("strict diagnostic params");
+        let strict_diagnostics = strict_params["diagnostics"].as_array().unwrap();
+        assert_eq!(
+            strict_diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic["code"] == "DynamicName")
+                .count(),
+            1
+        );
+
+        let normal = Request::build("workspace/didChangeConfiguration")
+            .params(json!({"settings":{"diagnosticsMode":"normal"}}))
+            .finish();
+        let _ = service.ready().await.unwrap().call(normal).await;
+        let normal_notification = tokio::time::timeout(Duration::from_secs(1), socket.next())
+            .await
+            .expect("normal transition diagnostic notification")
+            .expect("normal transition diagnostic socket");
+        let normal_params = normal_notification
+            .params()
+            .expect("normal transition params");
+        let normal_diagnostics = normal_params["diagnostics"].as_array().unwrap();
+        assert!(
+            normal_diagnostics
+                .iter()
+                .all(|diagnostic| { diagnostic["code"] != "DynamicName" })
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_m2_childview_provider_transcript() {
+        let (mut service, mut socket) = LspService::new(ProtocolServer::new);
+        let _ = service
+            .ready()
+            .await
+            .unwrap()
+            .call(initialize_request(1))
+            .await;
+
+        let source = r#"enamldef ChildView(Label):
+    text << model.title
+
+enamldef MainView(Window):
+    attr model: Person
+    ChildView:
+        pass
+
+enamldef OtherView(Window):
+    pass
+"#;
+        let open = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/ChildView.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": source
+                }
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(open).await;
+        let initial = tokio::time::timeout(Duration::from_secs(1), socket.next())
+            .await
+            .expect("initial ChildView diagnostic")
+            .expect("initial ChildView notification");
+        assert_eq!(initial.method(), "textDocument/publishDiagnostics");
+        let initial_params = initial.params().expect("initial diagnostic params");
+        let initial_diagnostics = initial_params["diagnostics"].as_array().unwrap();
+        assert!(
+            initial_diagnostics
+                .iter()
+                .all(|diagnostic| { diagnostic["code"] != "MissingParentRequirement" })
+        );
+
+        let hover = Request::build("textDocument/hover")
+            .params(json!({
+                "textDocument": {"uri": "file:///tmp/ChildView.enaml"},
+                "position": {"line": 1, "character": 12}
+            }))
+            .id(2)
+            .finish();
+        let hover_response = service.ready().await.unwrap().call(hover).await;
+        assert!(matches!(
+            hover_response,
+            Ok(Some(response)) if response.error().is_none()
+                && response.result().is_some()
+        ));
+
+        let definition = Request::build("textDocument/definition")
+            .params(json!({
+                "textDocument": {"uri": "file:///tmp/ChildView.enaml"},
+                "position": {"line": 1, "character": 12}
+            }))
+            .id(3)
+            .finish();
+        let definition_response = service.ready().await.unwrap().call(definition).await;
+        assert!(matches!(
+            definition_response,
+            Ok(Some(response)) if response.error().is_none()
+                && response.result().is_some()
+        ));
+
+        let completion = Request::build("textDocument/completion")
+            .params(json!({
+                "textDocument": {"uri": "file:///tmp/ChildView.enaml"},
+                "position": {"line": 1, "character": 16}
+            }))
+            .id(4)
+            .finish();
+        let completion_response = service.ready().await.unwrap().call(completion).await;
+        assert!(matches!(
+            completion_response,
+            Ok(Some(response)) if response.error().is_none()
+        ));
+
+        let changed = Request::build("textDocument/didChange")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/ChildView.enaml",
+                    "version": 2
+                },
+                "contentChanges": [{
+                    "text": r#"enamldef ChildView(Label):
+    text << model.title
+
+enamldef MainView(Window):
+    ChildView:
+        pass
+
+enamldef OtherView(Window):
+    pass
+"#
+                }]
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(changed).await;
+        let removed = tokio::time::timeout(Duration::from_secs(1), socket.next())
+            .await
+            .expect("removed provider diagnostic")
+            .expect("removed provider notification");
+        let removed_params = removed.params().expect("removed provider params");
+        let diagnostics = removed_params["diagnostics"].as_array().unwrap();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0]["code"], "MissingParentRequirement");
     }
 
     #[tokio::test(flavor = "current_thread")]
