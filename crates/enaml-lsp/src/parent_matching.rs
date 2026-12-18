@@ -2,8 +2,8 @@ use enaml_syntax::SyntaxKind;
 use rowan::{NodeOrToken, TextRange};
 
 use crate::{
-    NameResolutionKind, PythonSymbolKind, parent_scope::infer_parent_scope_contracts,
-    snapshot::DocumentSnapshot,
+    NameResolutionKind, OwnedSyntaxKind, OwnedSyntaxPointer, PythonSymbolKind,
+    parent_scope::infer_parent_scope_contracts, snapshot::DocumentSnapshot, syntax::make_pointer,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,18 +26,13 @@ pub struct ParentRequirementMatch {
     pub child_use: TextRange,
     pub root_instantiation: TextRange,
     pub instantiation_path: Vec<TextRange>,
+    pub requirement_occurrence: TextRange,
     pub candidate_providers: Vec<TextRange>,
     pub dynamic: bool,
     pub root_pointer: OwnedSyntaxPointer,
     pub child_use_pointer: OwnedSyntaxPointer,
     pub provider_pointer: Option<OwnedSyntaxPointer>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OwnedSyntaxPointer {
-    pub uri: String,
-    pub version: i64,
-    pub range: TextRange,
+    pub requirement_pointer: OwnedSyntaxPointer,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +41,9 @@ pub struct ConcreteRequirementOutcome {
     pub root_pointer: OwnedSyntaxPointer,
     pub child_use: TextRange,
     pub child_use_pointer: OwnedSyntaxPointer,
+    pub instantiation_path: Vec<TextRange>,
+    pub requirement_occurrence: TextRange,
+    pub requirement_pointer: OwnedSyntaxPointer,
     pub status: ParentMatchStatus,
     pub provider_range: Option<TextRange>,
     pub provider_owner: Option<TextRange>,
@@ -261,23 +259,26 @@ pub fn match_parent_requirements(snapshot: &DocumentSnapshot) -> Vec<ParentRequi
                     child_use: child_range,
                     root_instantiation: root,
                     instantiation_path: path.clone(),
+                    requirement_occurrence: requirement
+                        .use_ranges
+                        .first()
+                        .copied()
+                        .unwrap_or(child_range),
                     candidate_providers,
                     dynamic,
-                    root_pointer: OwnedSyntaxPointer {
-                        uri: snapshot.uri().to_string(),
-                        version: snapshot.version(),
-                        range: root,
-                    },
-                    child_use_pointer: OwnedSyntaxPointer {
-                        uri: snapshot.uri().to_string(),
-                        version: snapshot.version(),
-                        range: child_range,
-                    },
-                    provider_pointer: provider_range.map(|range| OwnedSyntaxPointer {
-                        uri: snapshot.uri().to_string(),
-                        version: snapshot.version(),
-                        range,
-                    }),
+                    root_pointer: make_pointer(snapshot, OwnedSyntaxKind::EnamlDef, root),
+                    child_use_pointer: make_pointer(snapshot, OwnedSyntaxKind::Child, child_range),
+                    provider_pointer: provider_range
+                        .map(|range| make_pointer(snapshot, OwnedSyntaxKind::Storage, range)),
+                    requirement_pointer: make_pointer(
+                        snapshot,
+                        OwnedSyntaxKind::Unknown,
+                        requirement
+                            .use_ranges
+                            .first()
+                            .copied()
+                            .unwrap_or(child_range),
+                    ),
                 });
             }
             if let Some(child_owner) = snapshot
@@ -315,16 +316,20 @@ pub fn aggregate_parent_requirements(
             aggregate.name == matched.name && aggregate.use_ranges == matched.use_ranges
         });
         if let Some(aggregate) = existing {
-            if !aggregate
-                .outcomes
-                .iter()
-                .any(|outcome| outcome.root_instantiation == matched.root_instantiation)
-            {
+            if !aggregate.outcomes.iter().any(|outcome| {
+                outcome.root_instantiation == matched.root_instantiation
+                    && outcome.child_use == matched.child_use
+                    && outcome.instantiation_path == matched.instantiation_path
+                    && outcome.requirement_occurrence == matched.requirement_occurrence
+            }) {
                 aggregate.outcomes.push(ConcreteRequirementOutcome {
                     root_instantiation: matched.root_instantiation,
                     root_pointer: matched.root_pointer,
                     child_use: matched.child_use,
                     child_use_pointer: matched.child_use_pointer,
+                    instantiation_path: matched.instantiation_path,
+                    requirement_occurrence: matched.requirement_occurrence,
+                    requirement_pointer: matched.requirement_pointer,
                     status: matched.status,
                     provider_range: matched.provider_range,
                     provider_owner: matched.provider_owner,
@@ -343,6 +348,9 @@ pub fn aggregate_parent_requirements(
                     root_pointer: matched.root_pointer,
                     child_use: matched.child_use,
                     child_use_pointer: matched.child_use_pointer,
+                    instantiation_path: matched.instantiation_path,
+                    requirement_occurrence: matched.requirement_occurrence,
+                    requirement_pointer: matched.requirement_pointer,
                     status: matched.status,
                     provider_range: matched.provider_range,
                     provider_owner: matched.provider_owner,
@@ -569,6 +577,41 @@ enamldef MainB(Window):
                 ParentMatchStatus::UnsatisfiedRoot | ParentMatchStatus::UnsatisfiedIntermediate
             )
         }));
+    }
+
+    #[test]
+    fn repeated_child_instances_under_one_root_keep_distinct_outcomes() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/RepeatedChildren.enaml",
+            11,
+            r#"enamldef ChildView(Label):
+    text << model.title
+
+enamldef MainA(Window):
+    attr model: Person
+    ChildView:
+        pass
+    ChildView:
+        pass
+"#,
+        );
+        let aggregate = super::aggregate_parent_requirements(&snapshot);
+        let model = aggregate
+            .iter()
+            .find(|item| item.name == "model")
+            .expect("model aggregate");
+        assert_eq!(model.outcomes.len(), 2);
+        assert_ne!(model.outcomes[0].child_use, model.outcomes[1].child_use);
+        assert_eq!(
+            model.outcomes[0].root_instantiation,
+            model.outcomes[1].root_instantiation
+        );
+        assert!(
+            model
+                .outcomes
+                .iter()
+                .all(|outcome| outcome.status == ParentMatchStatus::SatisfiedParent)
+        );
     }
 
     #[test]

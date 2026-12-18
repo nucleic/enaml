@@ -33,7 +33,7 @@ pub use document_symbols::{document_symbols, top_level_document_symbols};
 pub use folding_ranges::{folding_ranges, folding_ranges_for_snapshot};
 pub use hover::{hover_for_position, hover_for_snapshot};
 pub use parent_matching::{
-    AggregatedRequirementMatch, ConcreteRequirementOutcome, OwnedSyntaxPointer, ParentMatchStatus,
+    AggregatedRequirementMatch, ConcreteRequirementOutcome, ParentMatchStatus,
     ParentRequirementMatch, aggregate_parent_requirements, match_parent_requirements,
 };
 pub use parent_scope::{
@@ -54,7 +54,10 @@ pub use symbol_table::{
     NameResolution, NameResolutionKind, PythonSymbolKind, ScopeKind, ScopeSymbol, SymbolTable,
     SymbolTableSymbol, build_symbol_table_for_parse,
 };
-pub use syntax::{OwnedSyntaxKind, OwnedSyntaxRecord, records as syntax_records, resolve_pointer};
+pub use syntax::{
+    OwnedSyntaxKind, OwnedSyntaxPointer, OwnedSyntaxRecord, make_pointer,
+    records as syntax_records, resolve_pointer,
+};
 pub use uri::{path_to_uri, uri_to_path};
 
 pub fn version() -> &'static str {

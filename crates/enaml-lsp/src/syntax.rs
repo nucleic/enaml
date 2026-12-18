@@ -1,6 +1,10 @@
 use enaml_parser::Parse;
 use enaml_syntax::SyntaxKind;
 use rowan::{NodeOrToken, TextRange};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
+use crate::snapshot::DocumentSnapshot;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum OwnedSyntaxKind {
@@ -19,7 +23,10 @@ pub enum OwnedSyntaxKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnedSyntaxPointer {
+    pub uri: String,
     pub generation: i64,
+    pub source_fingerprint: u64,
+    pub kind: OwnedSyntaxKind,
     pub range: TextRange,
 }
 
@@ -30,6 +37,28 @@ pub struct OwnedSyntaxRecord {
     pub range: TextRange,
     pub name_range: Option<TextRange>,
     pub parent_range: Option<TextRange>,
+}
+
+pub fn source_fingerprint(uri: &str, text: &str, generation: i64) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    uri.hash(&mut hasher);
+    generation.hash(&mut hasher);
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+pub fn make_pointer(
+    snapshot: &DocumentSnapshot,
+    kind: OwnedSyntaxKind,
+    range: TextRange,
+) -> OwnedSyntaxPointer {
+    OwnedSyntaxPointer {
+        uri: snapshot.uri().to_string(),
+        generation: snapshot.version(),
+        source_fingerprint: source_fingerprint(snapshot.uri(), snapshot.text(), snapshot.version()),
+        kind,
+        range,
+    }
 }
 
 fn owned_kind(kind: SyntaxKind) -> OwnedSyntaxKind {
@@ -119,22 +148,25 @@ pub fn records(parse: &Parse) -> Vec<OwnedSyntaxRecord> {
 }
 
 pub fn resolve_pointer(
-    parse: &Parse,
-    generation: i64,
-    pointer: OwnedSyntaxPointer,
-    current_generation: i64,
+    snapshot: &DocumentSnapshot,
+    pointer: &OwnedSyntaxPointer,
 ) -> Option<OwnedSyntaxRecord> {
-    if generation != current_generation {
+    if pointer.uri != snapshot.uri()
+        || pointer.generation != snapshot.version()
+        || pointer.source_fingerprint
+            != source_fingerprint(snapshot.uri(), snapshot.text(), snapshot.version())
+    {
         return None;
     }
-    records(parse)
+    records(snapshot.parse())
         .into_iter()
-        .find(|record| record.range == pointer.range)
+        .find(|record| record.range == pointer.range && record.kind == pointer.kind)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{OwnedSyntaxPointer, records, resolve_pointer};
+    use super::{OwnedSyntaxKind, make_pointer, records, resolve_pointer};
+    use crate::DocumentSnapshot;
     use enaml_parser::parse;
 
     #[test]
@@ -164,31 +196,40 @@ mod tests {
 
     #[test]
     fn stale_pointer_generation_is_rejected() {
-        let parsed = parse("enamldef Main(Window):\n    pass\n");
-        let record = records(&parsed).into_iter().next().unwrap();
-        let pointer = OwnedSyntaxPointer {
-            generation: 1,
-            range: record.range,
-        };
-        assert!(resolve_pointer(&parsed, 1, pointer.clone(), 1).is_some());
-        assert!(resolve_pointer(&parsed, 1, pointer, 2).is_none());
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Stale.enaml",
+            1,
+            "enamldef Main(Window):\n    pass\n",
+        );
+        let record = records(snapshot.parse()).into_iter().next().unwrap();
+        let pointer = make_pointer(&snapshot, OwnedSyntaxKind::EnamlDef, record.range);
+        assert!(resolve_pointer(&snapshot, &pointer).is_some());
+
+        let replacement = DocumentSnapshot::new(
+            "file:///tmp/Stale.enaml",
+            2,
+            "enamldef Main(Window):\n    pass\n",
+        );
+        assert!(resolve_pointer(&replacement, &pointer).is_none());
     }
 
     #[test]
     fn replacement_parse_same_range_cannot_reuse_previous_pointer() {
-        let old = parse("enamldef Main(Window):\n    pass\n");
-        let old_record = records(&old).into_iter().next().unwrap();
-        let pointer = OwnedSyntaxPointer {
-            generation: 7,
-            range: old_record.range,
-        };
-
-        let replacement = parse("enamldef Main(Window):\n    pass\n");
-        assert_eq!(pointer.range, records(&replacement)[0].range);
-        assert!(
-            resolve_pointer(&replacement, 7, pointer, 8).is_none(),
-            "generation 7 must not resolve against generation 8"
+        let old = DocumentSnapshot::new(
+            "file:///tmp/Replacement.enaml",
+            7,
+            "enamldef Main(Window):\n    pass\n",
         );
+        let old_record = records(old.parse()).into_iter().next().unwrap();
+        let pointer = make_pointer(&old, OwnedSyntaxKind::EnamlDef, old_record.range);
+
+        let replacement = DocumentSnapshot::new(
+            "file:///tmp/Replacement.enaml",
+            8,
+            "enamldef Main(Window):\n    pass\n",
+        );
+        assert_eq!(pointer.range, records(replacement.parse())[0].range);
+        assert!(resolve_pointer(&replacement, &pointer).is_none());
     }
 
     #[test]
