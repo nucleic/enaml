@@ -2478,6 +2478,59 @@ enamldef MainB(Window):
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_m2_two_unsatisfied_roots_transcript() {
+        let (mut service, mut socket) = LspService::new(ProtocolServer::new);
+        let _ = service
+            .ready()
+            .await
+            .unwrap()
+            .call(initialize_request(1))
+            .await;
+
+        let source = r#"enamldef ChildView(Label):
+    text << model.title
+
+enamldef MainA(Window):
+    ChildView:
+        pass
+
+enamldef MainB(Window):
+    ChildView:
+        pass
+"#;
+        let open = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/TwoUnsatisfied.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": source
+                }
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(open).await;
+        let notification = tokio::time::timeout(Duration::from_secs(1), socket.next())
+            .await
+            .expect("two-unsatisfied diagnostic notification")
+            .expect("two-unsatisfied client notification");
+        assert_eq!(notification.method(), "textDocument/publishDiagnostics");
+        let diagnostics = notification.params().unwrap()["diagnostics"]
+            .as_array()
+            .expect("diagnostics array");
+
+        let missing = diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic["code"] == "MissingParentRequirement")
+            .collect::<Vec<_>>();
+        assert_eq!(missing.len(), 2);
+        assert!(diagnostics.iter().all(|diagnostic| {
+            diagnostic["code"] != "DynamicName" && diagnostic["code"] != "UndefinedName"
+        }));
+        assert_eq!(missing[0]["range"]["start"]["line"].as_u64(), Some(4));
+        assert_eq!(missing[1]["range"]["start"]["line"].as_u64(), Some(8));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn tower_lsp_did_open_publishes_diagnostics() {
         let (mut service, _) = LspService::new(ProtocolServer::new);
         let initialize = initialize_request(1);
