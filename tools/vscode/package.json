@@ -16,6 +16,16 @@
   ],
   "main": "./extension.js",
   "contributes": {
+    "configuration": {
+      "title": "Enaml",
+      "properties": {
+        "enaml-lsp.path": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the enaml-lsp executable. An empty value uses the bundled executable or PATH."
+        }
+      }
+    },
     "languages": [
       {
         "id": "enaml",
@@ -38,6 +48,7 @@
     ]
   },
   "scripts": {
-    "test": "python -m unittest discover -s tests -p \"test_*.py\""
+    "test": "python -m pytest tests",
+    "test:launcher": "node tests/launcher.test.js"
   }
 }

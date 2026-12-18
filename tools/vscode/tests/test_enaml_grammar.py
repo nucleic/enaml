@@ -1,7 +1,8 @@
 import json
 import re
-import unittest
 from pathlib import Path
+
+import pytest
 
 
 GRAMMAR_PATH = (
@@ -51,19 +52,20 @@ def scopes_for_line(grammar, line):
     return scopes
 
 
-class EnamlGrammarTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.grammar = json.loads(GRAMMAR_PATH.read_text(encoding="utf-8"))
+@pytest.fixture(scope="module")
+def grammar():
+    return json.loads(GRAMMAR_PATH.read_text(encoding="utf-8"))
 
-    def assert_scope(self, source, text, scope):
-        line_scopes = {}
-        for line in source.splitlines():
-            line_scopes.update(scopes_for_line(self.grammar, line))
-        self.assertEqual(line_scopes.get(text), scope)
 
-    def test_valid_representative_file_scopes(self):
-        source = """
+def assert_scope(grammar, source, text, scope):
+    line_scopes = {}
+    for line in source.splitlines():
+        line_scopes.update(scopes_for_line(grammar, line))
+    assert line_scopes.get(text) == scope
+
+
+def test_valid_representative_file_scopes(grammar):
+    source = """
 enamldef MainWindow(Window):
     attr title: str
     event changed
@@ -76,44 +78,46 @@ enamldef MainWindow(Window):
         number = 42
         active << model.ready
 """
-        expectations = [
-            ("enamldef", "storage.type.class.enaml"),
-            ("MainWindow", "entity.name.type.class.enaml"),
-            ("Window", "entity.other.inherited-class.enaml"),
-            ("attr", "storage.type.property.enaml"),
-            ("title", "variable.other.member.declaration.enaml"),
-            ("event", "storage.type.property.enaml"),
-            ("const", "storage.type.property.enaml"),
-            ("alias", "storage.type.property.enaml"),
-            ("func", "storage.type.function.enaml"),
-            ("reset", "entity.name.function.enaml"),
-            ("Label", "entity.name.tag.child.enaml"),
-            (":=", "keyword.operator.binding.enaml"),
-            ("=", "keyword.operator.binding.enaml"),
-            ("<<", "keyword.operator.binding.enaml"),
-        ]
-        for text, scope in expectations:
-            with self.subTest(text=text):
-                self.assert_scope(source, text, scope)
+    expectations = [
+        ("enamldef", "storage.type.class.enaml"),
+        ("MainWindow", "entity.name.type.class.enaml"),
+        ("Window", "entity.other.inherited-class.enaml"),
+        ("attr", "storage.type.property.enaml"),
+        ("title", "variable.other.member.declaration.enaml"),
+        ("event", "storage.type.property.enaml"),
+        ("const", "storage.type.property.enaml"),
+        ("alias", "storage.type.property.enaml"),
+        ("func", "storage.type.function.enaml"),
+        ("reset", "entity.name.function.enaml"),
+        ("Label", "entity.name.tag.child.enaml"),
+        (":=", "keyword.operator.binding.enaml"),
+        ("=", "keyword.operator.binding.enaml"),
+        ("<<", "keyword.operator.binding.enaml"),
+    ]
+    for text, scope in expectations:
+        assert_scope(grammar, source, text, scope)
 
-    def test_template_and_child_id_scopes(self):
-        source = """
+
+def test_template_and_child_id_scopes(grammar):
+    source = """
 template Panel(item, *items):
     item:
     Label: label_id:
         pass
 """
-        self.assert_scope(source, "template", "storage.type.function.enaml")
-        self.assert_scope(source, "Panel", "entity.name.function.enaml")
-        self.assert_scope(source, "Label", "entity.name.tag.child.enaml")
-        self.assert_scope(source, "label_id", "entity.name.tag.child.id.enaml")
+    assert_scope(grammar, source, "template", "storage.type.function.enaml")
+    assert_scope(grammar, source, "Panel", "entity.name.function.enaml")
+    assert_scope(grammar, source, "Label", "entity.name.tag.child.enaml")
+    assert_scope(grammar, source, "label_id", "entity.name.tag.child.id.enaml")
 
-    def test_incomplete_operator_block_scopes(self):
-        source = "    text <<"
-        self.assert_scope(source, "<<", "keyword.operator.binding.enaml")
 
-    def test_python_and_literal_scopes(self):
-        source = """
+def test_incomplete_operator_block_scopes(grammar):
+    source = "    text <<"
+    assert_scope(grammar, source, "<<", "keyword.operator.binding.enaml")
+
+
+def test_python_and_literal_scopes(grammar):
+    source = """
 from atom.api import Atom, Str
 
 def make_value():
@@ -122,10 +126,6 @@ def make_value():
 
 text = "unfinished
 """
-        self.assert_scope(source, "from", "keyword.control.python.enaml")
-        self.assert_scope(source, "return", "keyword.control.python.enaml")
-        self.assert_scope(source, "print", "support.function.builtin.python.enaml")
-
-
-if __name__ == "__main__":
-    unittest.main()
+    assert_scope(grammar, source, "from", "keyword.control.python.enaml")
+    assert_scope(grammar, source, "return", "keyword.control.python.enaml")
+    assert_scope(grammar, source, "print", "support.function.builtin.python.enaml")
