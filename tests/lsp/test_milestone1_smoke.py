@@ -144,6 +144,13 @@ def test_milestone1_executable_document_feature_transcript():
     )
     symbols = read_until_id(process.stdout, 2)["result"]
     flat_symbols = flatten_symbols(symbols)
+    assert len(symbols) == 1
+    assert symbols[0]["name"] == "MainWindow"
+    assert symbols[0]["kind"] == 5
+    assert symbols[0]["range"] == {
+        "start": {"line": 0, "character": 0},
+        "end": {"line": 4, "character": 0},
+    }
     for expected in META["symbols"]:
         actual = next(symbol for symbol in flat_symbols if symbol["name"] == expected["name"])
         assert actual["selectionRange"]["start"] == {
@@ -168,6 +175,7 @@ def test_milestone1_executable_document_feature_transcript():
     assert selection["parent"] is not None
     parent = selection["parent"]
     assert parent["range"]["start"]["line"] in (2, 3)
+    assert "parent" in parent
 
     send_frame(
         process.stdin,
