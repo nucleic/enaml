@@ -4,6 +4,7 @@ pub mod snapshot;
 pub mod transport;
 pub mod document;
 pub mod diagnostics;
+pub mod semantic_tokens;
 
 pub use position::{
     ConversionError, LineIndex, Position, Range,
@@ -11,6 +12,7 @@ pub use position::{
 pub use snapshot::DocumentSnapshot;
 pub use document::{DocumentStore, DocumentStoreError};
 pub use diagnostics::diagnostics_for_snapshot;
+pub use semantic_tokens::{full_semantic_tokens, semantic_tokens_legend};
 pub use protocol::{
     InProcessProtocolServer, ProtocolError, ProtocolRequest, ProtocolResponse,
     ProtocolServer,

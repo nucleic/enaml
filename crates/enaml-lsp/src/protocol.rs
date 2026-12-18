@@ -2,10 +2,13 @@ use lsp_types::{
     DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
     InitializeParams, InitializeResult, InitializedParams, ServerCapabilities, ServerInfo,
     PublishDiagnosticsParams, TextDocumentSyncCapability, TextDocumentSyncKind, Uri,
+    SemanticTokensFullOptions, SemanticTokensOptions, SemanticTokensServerCapabilities,
+    SemanticTokens,
 };
 use crate::document::{DocumentStore, DocumentStoreError};
 use crate::snapshot::DocumentSnapshot;
 use crate::diagnostics::diagnostics_for_snapshot;
+use crate::semantic_tokens::{full_semantic_tokens, semantic_tokens_legend};
 use std::str::FromStr;
 
 pub const INVALID_REQUEST: i32 = -32600;
@@ -100,6 +103,17 @@ impl ProtocolServer {
                         text_document_sync: Some(TextDocumentSyncCapability::Kind(
                             TextDocumentSyncKind::FULL,
                         )),
+                        semantic_tokens_provider: Some(
+                            SemanticTokensServerCapabilities::SemanticTokensOptions(
+                                SemanticTokensOptions {
+                                    work_done_progress_options:
+                                        Default::default(),
+                                    legend: semantic_tokens_legend(),
+                                    range: Some(false),
+                                    full: Some(SemanticTokensFullOptions::Bool(true)),
+                                },
+                            ),
+                        ),
                         ..ServerCapabilities::default()
                     },
                     server_info: Some(ServerInfo {
@@ -216,6 +230,11 @@ impl ProtocolServer {
         Some(PublishDiagnosticsParams::new(parsed_uri, Vec::new(), None))
     }
 
+    pub fn full_semantic_tokens(&self, uri: &str) -> Option<SemanticTokens> {
+        let snapshot = self.documents.get(uri)?;
+        Some(full_semantic_tokens(snapshot))
+    }
+
     pub fn document_count(&self) -> usize {
         self.documents.len()
     }
@@ -298,6 +317,7 @@ mod tests {
                 lsp_types::TextDocumentSyncKind::FULL
             ))
         );
+        assert!(result.capabilities.semantic_tokens_provider.is_some());
 
         server.initialized(InitializedParams {}).unwrap();
         assert_eq!(server.lifecycle, Lifecycle::Initialized);
@@ -412,5 +432,20 @@ mod tests {
             target.diagnostics[0].severity,
             Some(lsp_types::DiagnosticSeverity::WARNING)
         );
+    }
+
+    #[test]
+    fn full_semantic_tokens_require_an_open_document() {
+        let mut server = ProtocolServer::new();
+        assert!(server.full_semantic_tokens("file:///tmp/Main.enaml").is_none());
+
+        server.did_open(did_open(
+            1,
+            "# comment\nenamldef Main(Window):\n    text << \"hello\"\n",
+        ));
+        let tokens = server
+            .full_semantic_tokens("file:///tmp/Main.enaml")
+            .unwrap();
+        assert!(!tokens.data.is_empty());
     }
 }

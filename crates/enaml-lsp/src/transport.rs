@@ -203,6 +203,31 @@ fn handle_message(
             }
             (id.clone(), None)
         }
+        "textDocument/semanticTokens/full" => {
+            let uri = message
+                .get("params")
+                .and_then(|params| params.get("textDocument"))
+                .and_then(|document| document.get("uri"))
+                .and_then(Value::as_str);
+            match uri.and_then(|uri| server.full_semantic_tokens(uri)) {
+                Some(tokens) => (
+                    id.clone(),
+                    Some(json!({
+                        "jsonrpc": "2.0",
+                        "id": id.clone(),
+                        "result": tokens,
+                    })),
+                ),
+                None => (
+                    id.clone(),
+                    Some(error_response(
+                        id.clone(),
+                        -32602,
+                        "document is not open",
+                    )),
+                ),
+            }
+        }
         "exit" => (id.clone(), None),
         _ => (
             id.clone(),
@@ -403,5 +428,31 @@ mod tests {
         let responses = String::from_utf8(output.get_ref().clone()).unwrap();
         assert_eq!(responses.matches("textDocument/publishDiagnostics").count(), 3);
         assert!(log.is_empty());
+    }
+
+    #[test]
+    fn full_semantic_tokens_request_returns_relative_data() {
+        let mut input = Vec::new();
+        input.extend(frame(
+            r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/Main.enaml","languageId":"enaml","version":1,"text":"enamldef Main(Window):\n    text << \"hello\"\n"}}}"#,
+        ));
+        input.extend(frame(
+            r#"{"jsonrpc":"2.0","id":7,"method":"textDocument/semanticTokens/full","params":{"textDocument":{"uri":"file:///tmp/Main.enaml"}}}"#,
+        ));
+        input.extend(frame(r#"{"jsonrpc":"2.0","method":"exit","params":null}"#));
+
+        let mut output = Cursor::new(Vec::new());
+        let mut log = Vec::new();
+
+        let exit_code = serve(Cursor::new(input), &mut output, &mut log);
+
+        assert_eq!(exit_code, 1);
+        assert!(log.is_empty());
+        let responses = String::from_utf8(output.get_ref().clone()).unwrap();
+        assert!(
+            responses.contains("\"id\":7") &&
+            responses.contains("\"result\":{\"data\":"),
+            "{responses}"
+        );
     }
 }
