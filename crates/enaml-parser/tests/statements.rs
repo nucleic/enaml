@@ -105,13 +105,11 @@ fn compound_statements_have_typed_nodes() {
 fn declarative_annotated_fstring_round_trip() {
     let source = "enamldef Main(Window):\n    func result(value: int, label: str = \"x\") -> str:\n        return f\"{label}:{value}\"\n";
     let parsed = parse(source);
-    println!("WITH NEWLINE:\n{}", parsed.dump());
     assert_eq!(parsed.text(), source);
     assert!(!parsed.has_errors(), "{}", parsed.dump());
 
     let source = "enamldef Main(Window):\n    func result(value: int, label: str = \"x\") -> str:\n        return f\"{label}:{value}\"";
     let parsed = parse(source);
-    println!("WITHOUT NEWLINE:\n{}", parsed.dump());
     assert_eq!(parsed.text(), source);
     assert!(!parsed.has_errors(), "{}", parsed.dump());
 }
@@ -229,6 +227,56 @@ fn existing_statement_and_enaml_fixtures_round_trip() {
 fn all_existing_valid_fixture_files_round_trip() {
     assert_fixture_set("tests/core/parser/valid/python", &["py"]);
     assert_fixture_set("tests/core/parser/valid/enaml", &["enaml"]);
+}
+
+#[test]
+fn invalid_operator_adjacency_diagnostics_are_bounded() {
+    for (source, message) in [
+        (
+            "enamldef Main(Window):\n    a : :\n        pass\n",
+            "Did you mean '::'",
+        ),
+        (
+            "enamldef Main(Window):\n    a = > ()\n",
+            "Did you mean '=>'",
+        ),
+    ] {
+        let parsed = parse(source);
+        assert_eq!(parsed.text(), source, "{}", parsed.dump());
+        assert!(parsed.has_errors(), "{}", parsed.dump());
+        assert!(
+            parsed
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains(message)),
+            "{:?}",
+            parsed.diagnostics()
+        );
+    }
+}
+
+#[test]
+fn malformed_sources_are_bounded_and_preserve_text() {
+    for source in [
+        "def f(\n    pass\n",
+        "if ok\n    pass\n",
+        "enamldef Main(Window)\n    pass\n",
+        "enamldef Main(Window):\npass\n",
+        "enamldef Main(Window):\n    a : :\n        pass\n",
+        "enamldef Main(Window):\n    a = > ()\n",
+    ] {
+        let parsed = parse(source);
+        assert_eq!(parsed.text(), source, "{}", parsed.dump());
+        assert!(parsed.has_errors(), "{}", parsed.dump());
+        assert!(
+            parsed
+                .diagnostics()
+                .iter()
+                .all(|diagnostic| diagnostic.span.end.offset >= diagnostic.span.start.offset),
+            "{:?}",
+            parsed.diagnostics()
+        );
+    }
 }
 
 #[test]

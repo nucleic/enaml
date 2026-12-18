@@ -228,7 +228,13 @@ impl<'a> Parser<'a> {
                         | enaml_lexer::TokenKind::Operator("=>")
                 )
             }) {
-                if matches!(next, Some(enaml_lexer::TokenKind::Punctuation(":"))) {
+                if matches!(next, Some(enaml_lexer::TokenKind::Punctuation(":")))
+                    && self.lex.tokens.get(self.index + 2).is_some_and(|token| {
+                        matches!(token.kind, enaml_lexer::TokenKind::Punctuation(":"))
+                    })
+                {
+                    self.parse_binding();
+                } else if matches!(next, Some(enaml_lexer::TokenKind::Punctuation(":"))) {
                     self.parse_child_def();
                 } else if matches!(next, Some(enaml_lexer::TokenKind::Operator("=>"))) {
                     self.parse_decl_func(true);
@@ -399,6 +405,73 @@ impl<'a> Parser<'a> {
 
     fn parse_operator_expr(&mut self) {
         self.start_node(SyntaxKind::OperatorExpr);
+        if matches!(self.current_kind(), Some(SyntaxKind::Colon))
+            && self
+                .lex
+                .tokens
+                .get(self.index + 1)
+                .is_some_and(|token| matches!(token.kind, enaml_lexer::TokenKind::Punctuation(":")))
+        {
+            let diagnostic = super::ParserDiagnostic {
+                kind: super::ParserDiagnosticKind::UnexpectedToken,
+                message: "invalid syntax. Did you mean '::'?".to_string(),
+                span: super::current_span(self.current()),
+                offending: "::".to_string(),
+            };
+            self.diagnostics.push(diagnostic.clone());
+            self.events.push(super::Event::Error { diagnostic });
+            self.bump();
+            self.bump();
+            if matches!(self.current_kind(), Some(SyntaxKind::Newline)) {
+                self.bump();
+                if matches!(self.current_kind(), Some(SyntaxKind::Indent)) {
+                    self.bump();
+                    self.start_node(SyntaxKind::OperatorBlock);
+                    while !matches!(
+                        self.current_kind(),
+                        Some(SyntaxKind::Dedent) | Some(SyntaxKind::Eof)
+                    ) {
+                        if matches!(self.current_kind(), Some(SyntaxKind::Newline)) {
+                            self.bump();
+                            continue;
+                        }
+                        let before = self.index;
+                        self.parse_statement();
+                        if self.index == before {
+                            self.recover_to_sync();
+                        }
+                    }
+                    self.finish_node();
+                    self.expect(SyntaxKind::Dedent, "expected dedent after operator block");
+                }
+            }
+            self.finish_node();
+            return;
+        }
+        if matches!(self.current_kind(), Some(SyntaxKind::Equal))
+            && self
+                .lex
+                .tokens
+                .get(self.index + 1)
+                .is_some_and(|token| matches!(token.kind, enaml_lexer::TokenKind::Operator(">")))
+        {
+            let diagnostic = super::ParserDiagnostic {
+                kind: super::ParserDiagnosticKind::UnexpectedToken,
+                message: "invalid syntax. Did you mean '=>'?".to_string(),
+                span: super::current_span(self.current()),
+                offending: "=>".to_string(),
+            };
+            self.diagnostics.push(diagnostic.clone());
+            self.events.push(super::Event::Error { diagnostic });
+            self.bump();
+            self.bump();
+            let _ = self.parse_expression(0);
+            if matches!(self.current_kind(), Some(SyntaxKind::Newline)) {
+                self.bump();
+            }
+            self.finish_node();
+            return;
+        }
         if matches!(
             self.current_kind(),
             Some(
