@@ -3,7 +3,7 @@ use rowan::{NodeOrToken, TextRange};
 
 use crate::{
     NameResolutionKind, PythonSymbolKind, parent_scope::infer_parent_scope_contracts,
-    snapshot::DocumentSnapshot, symbol_table::build_symbol_table,
+    snapshot::DocumentSnapshot,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,14 +28,28 @@ pub struct ParentRequirementMatch {
     pub instantiation_path: Vec<TextRange>,
     pub candidate_providers: Vec<TextRange>,
     pub dynamic: bool,
+    pub root_pointer: OwnedSyntaxPointer,
+    pub child_use_pointer: OwnedSyntaxPointer,
+    pub provider_pointer: Option<OwnedSyntaxPointer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnedSyntaxPointer {
+    pub uri: String,
+    pub version: i64,
+    pub range: TextRange,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConcreteRequirementOutcome {
     pub root_instantiation: TextRange,
+    pub root_pointer: OwnedSyntaxPointer,
+    pub child_use: TextRange,
+    pub child_use_pointer: OwnedSyntaxPointer,
     pub status: ParentMatchStatus,
     pub provider_range: Option<TextRange>,
     pub provider_owner: Option<TextRange>,
+    pub provider_pointer: Option<OwnedSyntaxPointer>,
     pub candidate_providers: Vec<TextRange>,
     pub dynamic: bool,
 }
@@ -87,7 +101,7 @@ fn attr_providers(
     owner_range: TextRange,
     name: &str,
 ) -> Vec<TextRange> {
-    let table = build_symbol_table(snapshot);
+    let table = snapshot.analysis().symbol_table();
     table
         .symbols
         .iter()
@@ -171,7 +185,7 @@ pub fn match_parent_requirements(snapshot: &DocumentSnapshot) -> Vec<ParentRequi
                 continue;
             };
             for requirement in &contract.requirements {
-                let table = build_symbol_table(snapshot);
+                let table = snapshot.analysis().symbol_table();
                 let mut candidate_providers = Vec::new();
                 let mut nearest_provider = None;
                 for owner_range in path.iter().rev() {
@@ -249,6 +263,21 @@ pub fn match_parent_requirements(snapshot: &DocumentSnapshot) -> Vec<ParentRequi
                     instantiation_path: path.clone(),
                     candidate_providers,
                     dynamic,
+                    root_pointer: OwnedSyntaxPointer {
+                        uri: snapshot.uri().to_string(),
+                        version: snapshot.version(),
+                        range: root,
+                    },
+                    child_use_pointer: OwnedSyntaxPointer {
+                        uri: snapshot.uri().to_string(),
+                        version: snapshot.version(),
+                        range: child_range,
+                    },
+                    provider_pointer: provider_range.map(|range| OwnedSyntaxPointer {
+                        uri: snapshot.uri().to_string(),
+                        version: snapshot.version(),
+                        range,
+                    }),
                 });
             }
             if let Some(child_owner) = snapshot
@@ -293,9 +322,13 @@ pub fn aggregate_parent_requirements(
             {
                 aggregate.outcomes.push(ConcreteRequirementOutcome {
                     root_instantiation: matched.root_instantiation,
+                    root_pointer: matched.root_pointer,
+                    child_use: matched.child_use,
+                    child_use_pointer: matched.child_use_pointer,
                     status: matched.status,
                     provider_range: matched.provider_range,
                     provider_owner: matched.provider_owner,
+                    provider_pointer: matched.provider_pointer,
                     candidate_providers: matched.candidate_providers,
                     dynamic: matched.dynamic,
                 });
@@ -307,9 +340,13 @@ pub fn aggregate_parent_requirements(
                 child_use: matched.child_use,
                 outcomes: vec![ConcreteRequirementOutcome {
                     root_instantiation: matched.root_instantiation,
+                    root_pointer: matched.root_pointer,
+                    child_use: matched.child_use,
+                    child_use_pointer: matched.child_use_pointer,
                     status: matched.status,
                     provider_range: matched.provider_range,
                     provider_owner: matched.provider_owner,
+                    provider_pointer: matched.provider_pointer,
                     candidate_providers: matched.candidate_providers,
                     dynamic: matched.dynamic,
                 }],
@@ -495,6 +532,42 @@ enamldef MainB(Window):
                             | ParentMatchStatus::UnsatisfiedIntermediate
                     )
                 })
+        }));
+    }
+
+    #[test]
+    fn two_unsatisfied_roots_keep_distinct_concrete_outcomes() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/TwoUnsatisfied.enaml",
+            10,
+            r#"enamldef ChildView(Label):
+    text << model.title
+
+enamldef MainA(Window):
+    ChildView:
+        pass
+
+enamldef MainB(Window):
+    ChildView:
+        pass
+"#,
+        );
+        let aggregate = super::aggregate_parent_requirements(&snapshot);
+        let model = aggregate
+            .iter()
+            .find(|item| item.name == "model")
+            .expect("model aggregate");
+        assert_eq!(model.outcomes.len(), 2);
+        assert_ne!(
+            model.outcomes[0].root_instantiation,
+            model.outcomes[1].root_instantiation
+        );
+        assert_ne!(model.outcomes[0].child_use, model.outcomes[1].child_use);
+        assert!(model.outcomes.iter().all(|outcome| {
+            matches!(
+                outcome.status,
+                ParentMatchStatus::UnsatisfiedRoot | ParentMatchStatus::UnsatisfiedIntermediate
+            )
         }));
     }
 

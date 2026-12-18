@@ -9,7 +9,6 @@ use crate::{LineIndex, snapshot::DocumentSnapshot};
 use crate::{
     NameResolutionKind,
     parent_scope::{infer_parent_scope_contracts, is_ancestor_requirement},
-    symbol_table::build_symbol_table,
 };
 use enaml_syntax::SyntaxKind;
 use rowan::NodeOrToken;
@@ -63,81 +62,75 @@ pub fn instantiation_diagnostics_for_snapshot(snapshot: &DocumentSnapshot) -> Ve
 
     let mut diagnostics = Vec::new();
     for aggregate in aggregate_parent_requirements(snapshot) {
-        let statuses = aggregate
-            .outcomes
-            .iter()
-            .map(|outcome| outcome.status)
-            .collect::<Vec<_>>();
-        let ambiguous = statuses.contains(&ParentMatchStatus::Ambiguous);
-        let unsatisfied = statuses.iter().any(|status| {
-            matches!(
-                status,
+        for outcome in &aggregate.outcomes {
+            if !matches!(
+                outcome.status,
                 ParentMatchStatus::UnsatisfiedRoot
                     | ParentMatchStatus::UnsatisfiedIntermediate
                     | ParentMatchStatus::Ambiguous
-            )
-        });
-        if !unsatisfied {
-            continue;
-        }
-        let Ok(range) = index.range_from_offsets(
-            u32::from(aggregate.child_use.start()) as usize,
-            u32::from(aggregate.child_use.end()) as usize,
-        ) else {
-            continue;
-        };
-        let related_information = aggregate
-            .use_ranges
-            .iter()
-            .filter_map(|related| {
-                let range = index
-                    .range_from_offsets(
-                        u32::from(related.start()) as usize,
-                        u32::from(related.end()) as usize,
-                    )
-                    .ok()?;
-                Some(DiagnosticRelatedInformation {
-                    location: Location {
-                        uri: uri.clone(),
-                        range: LspRange {
-                            start: LspPosition::new(range.start.line, range.start.character),
-                            end: LspPosition::new(range.end.line, range.end.character),
+            ) {
+                continue;
+            }
+            let Ok(range) = index.range_from_offsets(
+                u32::from(outcome.child_use.start()) as usize,
+                u32::from(outcome.child_use.end()) as usize,
+            ) else {
+                continue;
+            };
+            let related_information = aggregate
+                .use_ranges
+                .iter()
+                .filter_map(|related| {
+                    let range = index
+                        .range_from_offsets(
+                            u32::from(related.start()) as usize,
+                            u32::from(related.end()) as usize,
+                        )
+                        .ok()?;
+                    Some(DiagnosticRelatedInformation {
+                        location: Location {
+                            uri: uri.clone(),
+                            range: LspRange {
+                                start: LspPosition::new(range.start.line, range.start.character),
+                                end: LspPosition::new(range.end.line, range.end.character),
+                            },
                         },
-                    },
-                    message: format!("`{}` is required from an ancestor scope", aggregate.name),
+                        message: format!("`{}` is required from an ancestor scope", aggregate.name),
+                    })
                 })
-            })
-            .collect::<Vec<_>>();
-        diagnostics.push(Diagnostic::new(
-            LspRange {
-                start: LspPosition::new(range.start.line, range.start.character),
-                end: LspPosition::new(range.end.line, range.end.character),
-            },
-            Some(DiagnosticSeverity::ERROR),
-            Some(NumberOrString::String(if ambiguous {
-                "AmbiguousParentRequirement".to_string()
-            } else {
-                "MissingParentRequirement".to_string()
-            })),
-            Some("enaml".to_string()),
-            if ambiguous {
-                format!(
-                    "Required parent name `{}` is ambiguous across concrete roots",
-                    aggregate.name
-                )
-            } else {
-                format!(
-                    "Required parent name `{}` is not provided by this instantiation",
-                    aggregate.name
-                )
-            },
-            if related_information.is_empty() {
-                None
-            } else {
-                Some(related_information)
-            },
-            None,
-        ));
+                .collect::<Vec<_>>();
+            let ambiguous = outcome.status == ParentMatchStatus::Ambiguous;
+            diagnostics.push(Diagnostic::new(
+                LspRange {
+                    start: LspPosition::new(range.start.line, range.start.character),
+                    end: LspPosition::new(range.end.line, range.end.character),
+                },
+                Some(DiagnosticSeverity::ERROR),
+                Some(NumberOrString::String(if ambiguous {
+                    "AmbiguousParentRequirement".to_string()
+                } else {
+                    "MissingParentRequirement".to_string()
+                })),
+                Some("enaml".to_string()),
+                if ambiguous {
+                    format!(
+                        "Required parent name `{}` is ambiguous across concrete roots",
+                        aggregate.name
+                    )
+                } else {
+                    format!(
+                        "Required parent name `{}` is not provided by this instantiation",
+                        aggregate.name
+                    )
+                },
+                if related_information.is_empty() {
+                    None
+                } else {
+                    Some(related_information)
+                },
+                None,
+            ));
+        }
     }
     diagnostics
 }
@@ -150,7 +143,7 @@ pub fn dynamic_diagnostics_for_snapshot(
         return Vec::new();
     }
 
-    let table = build_symbol_table(snapshot);
+    let table = snapshot.analysis().symbol_table();
     let index = LineIndex::new(snapshot.text());
     let root = snapshot.parse().syntax();
     let mut diagnostics = Vec::new();
@@ -315,6 +308,29 @@ enamldef MainView(Window):
         let diagnostics = instantiation_diagnostics_for_snapshot(&snapshot);
 
         assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn two_unsatisfied_roots_emit_two_concrete_diagnostics() {
+        let source = r#"enamldef ChildView(Label):
+    text << model.title
+
+enamldef MainA(Window):
+    ChildView:
+        pass
+
+enamldef MainB(Window):
+    ChildView:
+        pass
+"#;
+        let snapshot = DocumentSnapshot::new("file:///tmp/TwoUnsatisfied.enaml", 8, source);
+        let diagnostics = instantiation_diagnostics_for_snapshot(&snapshot);
+
+        assert_eq!(diagnostics.len(), 2);
+        assert_eq!(diagnostics[0].range.start.line, 4);
+        assert_eq!(diagnostics[0].range.start.character, 4);
+        assert_eq!(diagnostics[1].range.start.line, 8);
+        assert_eq!(diagnostics[1].range.start.character, 4);
     }
 
     #[test]

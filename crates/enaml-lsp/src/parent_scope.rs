@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use enaml_syntax::SyntaxKind;
 use rowan::{NodeOrToken, TextRange};
 
-use crate::{NameResolutionKind, snapshot::DocumentSnapshot, symbol_table::build_symbol_table};
+use crate::{NameResolutionKind, snapshot::DocumentSnapshot};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParentRequirement {
@@ -81,7 +81,7 @@ fn is_plain_name_outside_attribute(node: &enaml_syntax::SyntaxNode) -> bool {
 }
 
 pub fn infer_parent_scope_contracts(snapshot: &DocumentSnapshot) -> Vec<ParentScopeContract> {
-    let table = build_symbol_table(snapshot);
+    let table = snapshot.analysis().symbol_table();
     let root = snapshot.parse().syntax();
     let mut contracts = Vec::new();
 
