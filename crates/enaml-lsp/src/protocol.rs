@@ -338,7 +338,17 @@ impl ProtocolServer {
             return;
         }
         self.semantic_refresh_pending.store(false, Ordering::SeqCst);
-        let _ = self.client.semantic_tokens_refresh().await;
+        match self.client.semantic_tokens_refresh().await {
+            Ok(()) => {}
+            Err(error) => {
+                self.client
+                    .log_message(
+                        tower_lsp::lsp_types::MessageType::WARNING,
+                        format!("semantic token refresh request failed: {error}"),
+                    )
+                    .await;
+            }
+        }
     }
 
     async fn publish_current_diagnostics(&self, uri: tower_lsp::lsp_types::Url, _version: i32) {
@@ -524,8 +534,22 @@ impl LanguageServer for ProtocolServer {
             let mut initialization = self.initialization.write().await;
             initialization.target_version = target;
         }
+        let mut classification_changed = false;
+        let mut signatures = self.semantic_signatures.write().await;
         for (uri, snapshot) in snapshots {
-            self.record_semantic_change(&uri, &snapshot).await;
+            let signature = semantic_classification_signature(&snapshot);
+            let changed = signatures
+                .get(&uri)
+                .is_some_and(|previous| previous != &signature);
+            if changed {
+                classification_changed = true;
+            }
+            signatures.insert(uri, signature);
+        }
+        drop(signatures);
+        if classification_changed {
+            self.semantic_refresh_pending.store(true, Ordering::SeqCst);
+            self.send_semantic_refresh_if_supported().await;
         }
     }
 
@@ -796,7 +820,7 @@ impl LanguageServer for ProtocolServer {
 
 #[cfg(test)]
 mod tower_lsp_tests {
-    use futures::StreamExt;
+    use futures::{SinkExt, StreamExt};
     use serde_json::json;
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
@@ -1279,6 +1303,93 @@ mod tower_lsp_tests {
             .finish();
         let response = service.ready().await.unwrap().call(new_semantic).await;
         assert!(matches!(response, Ok(Some(response)) if response.error().is_none()));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_did_change_configuration_records_refresh_without_support() {
+        let (mut service, _) = LspService::new(ProtocolServer::new);
+        let _ = service
+            .ready()
+            .await
+            .unwrap()
+            .call(initialize_request(1))
+            .await;
+        let open = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/ConfigRefresh.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": "enamldef Main(Window):\n    attr title: str\n"
+                }
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(open).await;
+        assert!(service.inner().take_semantic_refresh());
+
+        let configuration = Request::build("workspace/didChangeConfiguration")
+            .params(json!({"settings":{"targetVersion":[3,14]}}))
+            .finish();
+        let _ = service.ready().await.unwrap().call(configuration).await;
+        assert!(!service.inner().take_semantic_refresh());
+
+        let invalid = Request::build("workspace/didChangeConfiguration")
+            .params(json!({"settings":{"targetVersion":[2,7]}}))
+            .finish();
+        let _ = service.ready().await.unwrap().call(invalid).await;
+        assert!(!service.inner().take_semantic_refresh());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_semantic_refresh_uses_client_request_and_response() {
+        let (mut service, socket) = LspService::new(ProtocolServer::new);
+        let initialize = Request::build("initialize")
+            .params(json!({
+                "processId": null,
+                "rootUri": null,
+                "capabilities": {
+                    "workspace": {
+                        "semanticTokens": {"refreshSupport": true}
+                    }
+                }
+            }))
+            .id(1)
+            .finish();
+        let _ = service.ready().await.unwrap().call(initialize).await;
+
+        let open = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/RefreshRequest.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": "enamldef Main(Window):\n    attr title: str\n"
+                }
+            }))
+            .finish();
+        let open_task =
+            tokio::spawn(async move { service.ready().await.unwrap().call(open).await });
+
+        let (mut request_stream, mut response_sink) = socket.split();
+        let refresh = loop {
+            let request = tokio::time::timeout(Duration::from_secs(2), request_stream.next())
+                .await
+                .expect("server semantic refresh request")
+                .expect("client socket");
+            if request.method() == "workspace/semanticTokens/refresh" {
+                break request;
+            }
+        };
+        let refresh_id = refresh.id().cloned().expect("refresh request id");
+        response_sink
+            .send(tower_lsp::jsonrpc::Response::from_ok(
+                refresh_id,
+                json!(null),
+            ))
+            .await
+            .expect("refresh response");
+        let open_response = open_task.await.expect("open task");
+        assert!(matches!(open_response, Ok(None) | Ok(Some(_))));
     }
 
     #[tokio::test(flavor = "current_thread")]
