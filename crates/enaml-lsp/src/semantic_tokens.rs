@@ -1,15 +1,14 @@
-use enaml_syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
-use rowan::NodeOrToken;
+use enaml_syntax::SyntaxKind;
 use rowan::TextRange;
-use std::collections::HashSet;
 use tower_lsp::lsp_types::{
     Range as LspRange, SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens,
     SemanticTokensLegend,
 };
 
 use crate::LineIndex;
+use crate::analysis::SnapshotAnalysis;
 use crate::snapshot::DocumentSnapshot;
-use crate::symbols::{SymbolKind, SymbolResolver};
+use crate::symbols::SymbolKind;
 
 pub const ENAML_KEYWORD: SemanticTokenType = SemanticTokenType::new("enamlKeyword");
 pub const PYTHON_KEYWORD: SemanticTokenType = SemanticTokenType::new("pythonKeyword");
@@ -175,142 +174,13 @@ fn is_string(kind: SyntaxKind) -> bool {
     )
 }
 
-fn direct_name_range(parent: &SyntaxNode, excluded: &[&str]) -> Option<rowan::TextRange> {
-    parent
-        .children_with_tokens()
-        .filter_map(|element| match element {
-            NodeOrToken::Token(token)
-                if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
-            {
-                Some(token)
-            }
-            _ => None,
-        })
-        .find(|token| !excluded.contains(&token.text()))
-        .map(|token| token.text_range())
+struct SemanticSubtypeContext<'a> {
+    analysis: &'a SnapshotAnalysis,
 }
 
-fn exact_declaration_range(parent: &SyntaxNode) -> Option<rowan::TextRange> {
-    match parent.kind() {
-        SyntaxKind::EnamlDef => direct_name_range(parent, &["enamldef"]),
-        SyntaxKind::Template => direct_name_range(parent, &["template"]),
-        SyntaxKind::DeclFunc => direct_name_range(parent, &["async", "func"]),
-        SyntaxKind::FunctionDef | SyntaxKind::AsyncFunctionDef | SyntaxKind::ClassDef => {
-            direct_name_range(parent, &["def", "async", "class"])
-        }
-        SyntaxKind::StorageExpr => {
-            let mut names = parent
-                .children_with_tokens()
-                .filter_map(|element| match element {
-                    NodeOrToken::Token(token)
-                        if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
-                    {
-                        Some(token)
-                    }
-                    _ => None,
-                });
-            let first = names.next()?;
-            if matches!(first.text(), "attr" | "event") {
-                names.next().map(|token| token.text_range())
-            } else {
-                Some(first.text_range())
-            }
-        }
-        SyntaxKind::ConstExpr => direct_name_range(parent, &["const"]),
-        SyntaxKind::AliasExpr => direct_name_range(parent, &["alias"]),
-        SyntaxKind::ChildDef => {
-            let names: Vec<_> = parent
-                .children_with_tokens()
-                .filter_map(|element| match element {
-                    NodeOrToken::Token(token)
-                        if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
-                    {
-                        Some(token)
-                    }
-                    _ => None,
-                })
-                .collect();
-            names.get(1).map(|token| token.text_range())
-        }
-        SyntaxKind::TemplateParam
-        | SyntaxKind::Param
-        | SyntaxKind::VarargParam
-        | SyntaxKind::KwargParam => {
-            parent
-                .children_with_tokens()
-                .find_map(|element| match element {
-                    NodeOrToken::Token(token)
-                        if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
-                    {
-                        Some(token.text_range())
-                    }
-                    _ => None,
-                })
-        }
-        _ => None,
-    }
-}
-
-fn declaration_type(parent_kind: SyntaxKind) -> Option<SemanticTokenType> {
-    match parent_kind {
-        SyntaxKind::EnamlDef => Some(SemanticTokenType::CLASS),
-        SyntaxKind::Template
-        | SyntaxKind::DeclFunc
-        | SyntaxKind::FunctionDef
-        | SyntaxKind::AsyncFunctionDef => Some(SemanticTokenType::FUNCTION),
-        SyntaxKind::ClassDef => Some(SemanticTokenType::CLASS),
-        SyntaxKind::StorageExpr | SyntaxKind::ConstExpr | SyntaxKind::AliasExpr => {
-            Some(SemanticTokenType::PROPERTY)
-        }
-        SyntaxKind::ChildDef => Some(SemanticTokenType::VARIABLE),
-        SyntaxKind::TemplateParam
-        | SyntaxKind::Param
-        | SyntaxKind::VarargParam
-        | SyntaxKind::KwargParam => Some(SemanticTokenType::PARAMETER),
-        _ => None,
-    }
-}
-
-struct SemanticSubtypeContext {
-    binding_operators: HashSet<TextRange>,
-    resolver: SymbolResolver,
-}
-
-fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext {
-    let resolver = SymbolResolver::for_snapshot(snapshot);
-    let root = snapshot.parse().syntax();
-    let mut binding_operators = HashSet::new();
-    for element in root.descendants_with_tokens() {
-        let rowan::NodeOrToken::Token(token) = element else {
-            continue;
-        };
-        if matches!(
-            token.kind(),
-            SyntaxKind::Equal
-                | SyntaxKind::Walrus
-                | SyntaxKind::LShift
-                | SyntaxKind::RShift
-                | SyntaxKind::ColonColon
-                | SyntaxKind::FatArrow
-        ) {
-            let valid_parent = token.parent().is_some_and(|parent| {
-                matches!(
-                    parent.kind(),
-                    SyntaxKind::OperatorExpr
-                        | SyntaxKind::Binding
-                        | SyntaxKind::ExBinding
-                        | SyntaxKind::TemplateInstBinding
-                        | SyntaxKind::DeclFunc
-                )
-            });
-            if valid_parent {
-                binding_operators.insert(token.text_range());
-            }
-        }
-    }
+fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext<'_> {
     SemanticSubtypeContext {
-        binding_operators,
-        resolver,
+        analysis: snapshot.analysis(),
     }
 }
 
@@ -318,9 +188,7 @@ fn classification(
     kind: SyntaxKind,
     text: &str,
     range: TextRange,
-    root: &SyntaxNode,
-    parent: Option<&SyntaxNode>,
-    token: &SyntaxToken,
+    scope_range: TextRange,
     context: &SemanticSubtypeContext,
 ) -> Option<(SemanticTokenType, u32)> {
     match kind {
@@ -328,15 +196,15 @@ fn classification(
         SyntaxKind::Number => Some((SemanticTokenType::NUMBER, 0)),
         kind if is_string(kind) => Some((SemanticTokenType::STRING, 0)),
         kind if is_operator(kind) => {
-            if context.binding_operators.contains(&range) {
+            if context.analysis.is_binding_operator(range) {
                 Some((BINDING_OPERATOR, 0))
             } else {
                 Some((SemanticTokenType::OPERATOR, 0))
             }
         }
         SyntaxKind::Keyword | SyntaxKind::Ident => {
-            if let Some(declaration) = context.resolver.declaration_for_range(range) {
-                let kind = match declaration.identity.kind {
+            if let Some(declaration) = context.analysis.resolver().identity_for_range(range) {
+                let kind = match declaration.kind {
                     SymbolKind::EnamlDef => COMPONENT_CLASS,
                     SymbolKind::Template => TEMPLATE_SUBTYPE,
                     SymbolKind::Attribute => ATTRIBUTE_DECLARATION,
@@ -354,7 +222,12 @@ fn classification(
                 };
                 return Some((kind, 1u32 << 0));
             }
-            if let Some(identity) = context.resolver.resolve_range(root, range) {
+            if let Some(identity) =
+                context
+                    .analysis
+                    .resolver()
+                    .resolve_name(range, text, scope_range)
+            {
                 let kind = match identity.kind {
                     SymbolKind::EnamlDef => COMPONENT_CLASS,
                     SymbolKind::Template => TEMPLATE_SUBTYPE,
@@ -373,141 +246,19 @@ fn classification(
                 };
                 return Some((kind, 0));
             }
-            if let Some(parent) = parent
-                && exact_declaration_range(parent).is_some_and(|range| range == token.text_range())
-                && let Some(declaration_kind) = declaration_type(parent.kind())
-            {
-                let declaration_kind = if parent.kind() == SyntaxKind::StorageExpr
-                    && parent
-                        .children_with_tokens()
-                        .find_map(|element| match element {
-                            NodeOrToken::Token(direct)
-                                if matches!(
-                                    direct.kind(),
-                                    SyntaxKind::Ident | SyntaxKind::Keyword
-                                ) =>
-                            {
-                                Some(direct.text() == "event")
-                            }
-                            _ => None,
-                        })
-                        .is_some_and(|is_event| is_event)
-                {
-                    SemanticTokenType::EVENT
-                } else {
-                    declaration_kind
-                };
-                let modifiers = if matches!(
-                    parent.kind(),
-                    SyntaxKind::EnamlDef
-                        | SyntaxKind::Template
-                        | SyntaxKind::DeclFunc
-                        | SyntaxKind::StorageExpr
-                        | SyntaxKind::ConstExpr
-                        | SyntaxKind::AliasExpr
-                        | SyntaxKind::ChildDef
-                        | SyntaxKind::TemplateParam
-                        | SyntaxKind::Param
-                        | SyntaxKind::VarargParam
-                        | SyntaxKind::KwargParam
-                        | SyntaxKind::FunctionDef
-                        | SyntaxKind::AsyncFunctionDef
-                        | SyntaxKind::ClassDef
-                ) {
-                    1u32 << 0
-                } else {
-                    0
-                };
-                return Some((declaration_kind, modifiers));
-            }
             if is_enaml_keyword(text) {
                 return Some((ENAML_KEYWORD, 0));
             }
             if is_python_keyword(text) {
                 return Some((PYTHON_KEYWORD, 0));
             }
-            if let Some(parent) = parent {
-                if exact_declaration_range(parent).is_some_and(|range| range == token.text_range())
-                    && let Some(declaration_kind) = declaration_type(parent.kind())
-                {
-                    let modifiers = if matches!(
-                        parent.kind(),
-                        SyntaxKind::EnamlDef
-                            | SyntaxKind::Template
-                            | SyntaxKind::DeclFunc
-                            | SyntaxKind::StorageExpr
-                            | SyntaxKind::ConstExpr
-                            | SyntaxKind::AliasExpr
-                            | SyntaxKind::ChildDef
-                            | SyntaxKind::TemplateParam
-                            | SyntaxKind::Param
-                            | SyntaxKind::VarargParam
-                            | SyntaxKind::KwargParam
-                            | SyntaxKind::FunctionDef
-                            | SyntaxKind::AsyncFunctionDef
-                            | SyntaxKind::ClassDef
-                    ) {
-                        1u32 << 0
-                    } else {
-                        0
-                    };
-                    Some((declaration_kind, modifiers))
-                } else {
-                    let mut ancestor = Some(parent.clone());
-                    while let Some(node) = ancestor {
-                        if node.kind() == SyntaxKind::EnamlDef {
-                            let is_base = node.children().any(|child| {
-                                child.kind() != SyntaxKind::EnamlDefBody
-                                    && child.text_range().contains_range(token.text_range())
-                            });
-                            let declaration_range = exact_declaration_range(&node);
-                            let header_base = declaration_range.is_some_and(|name_range| {
-                                node.children_with_tokens()
-                                    .find_map(|element| match element {
-                                        NodeOrToken::Token(direct)
-                                            if direct.kind() == SyntaxKind::Colon =>
-                                        {
-                                            Some(direct.text_range())
-                                        }
-                                        _ => None,
-                                    })
-                                    .is_some_and(|colon_range| {
-                                        token.text_range().start() > name_range.end()
-                                            && token.text_range().end() < colon_range.start()
-                                    })
-                            });
-                            if is_base || header_base {
-                                return Some((SemanticTokenType::CLASS, 0));
-                            }
-                        } else if node.kind() == SyntaxKind::ChildDef {
-                            let names: Vec<_> = node
-                                .children_with_tokens()
-                                .filter_map(|element| match element {
-                                    NodeOrToken::Token(child)
-                                        if matches!(
-                                            child.kind(),
-                                            SyntaxKind::Ident | SyntaxKind::Keyword
-                                        ) =>
-                                    {
-                                        Some(child)
-                                    }
-                                    _ => None,
-                                })
-                                .collect();
-                            if names
-                                .first()
-                                .is_some_and(|name| name.text_range() == token.text_range())
-                            {
-                                return Some((SemanticTokenType::CLASS, 0));
-                            }
-                        }
-                        ancestor = node.parent();
-                    }
-                    None
-                }
-            } else {
-                None
+            if context.analysis.is_child_type(range) {
+                return Some((SemanticTokenType::CLASS, 0));
             }
+            if context.analysis.is_enaml_base(range) {
+                return Some((SemanticTokenType::CLASS, 0));
+            }
+            None
         }
         SyntaxKind::TrueKw | SyntaxKind::FalseKw | SyntaxKind::NoneKw => Some((PYTHON_KEYWORD, 0)),
         _ => None,
@@ -526,30 +277,18 @@ struct RawSemanticToken {
 pub fn full_semantic_tokens(snapshot: &DocumentSnapshot) -> SemanticTokens {
     let index = LineIndex::new(snapshot.text());
     let context = subtype_context(snapshot);
-    let root = snapshot.parse().syntax();
     let mut raw = Vec::new();
 
-    for element in root.descendants_with_tokens() {
-        let token = match element {
-            NodeOrToken::Token(token) => token,
-            NodeOrToken::Node(_) => continue,
-        };
-        let kind = token.kind();
-        let text = token.text();
-        let parent = token.parent();
-        let Some((token_kind, modifiers)) = classification(
-            kind,
-            text,
-            token.text_range(),
-            &root,
-            parent.as_ref(),
-            &token,
-            &context,
-        ) else {
+    for token in snapshot.analysis().tokens() {
+        let kind = token.kind;
+        let text = token.text.as_str();
+        let Some((token_kind, modifiers)) =
+            classification(kind, text, token.range, token.scope_range, &context)
+        else {
             continue;
         };
         let type_index = token_type_index(&token_kind);
-        let base = u32::from(token.text_range().start()) as usize;
+        let base = u32::from(token.range.start()) as usize;
 
         let mut segment_start = 0usize;
         let mut offset = 0usize;
@@ -628,37 +367,35 @@ pub fn full_semantic_tokens(snapshot: &DocumentSnapshot) -> SemanticTokens {
 }
 
 pub fn semantic_classification_signature(snapshot: &DocumentSnapshot) -> String {
+    if let Some(cached) = snapshot.classification_signature() {
+        return cached.clone();
+    }
     let context = subtype_context(snapshot);
-    let root = snapshot.parse().syntax();
     let mut signature = String::new();
-    for element in snapshot.parse().syntax().descendants_with_tokens() {
-        let NodeOrToken::Token(token) = element else {
-            continue;
-        };
-        if matches!(token.kind(), SyntaxKind::Whitespace | SyntaxKind::Comment)
-            || is_string(token.kind())
-            || token.kind() == SyntaxKind::Number
+    for token in snapshot.analysis().tokens() {
+        if matches!(token.kind, SyntaxKind::Whitespace | SyntaxKind::Comment)
+            || is_string(token.kind)
+            || token.kind == SyntaxKind::Number
         {
             continue;
         }
         let Some((kind, modifiers)) = classification(
-            token.kind(),
-            token.text(),
-            token.text_range(),
-            &root,
-            token.parent().as_ref(),
-            &token,
+            token.kind,
+            &token.text,
+            token.range,
+            token.scope_range,
             &context,
         ) else {
             continue;
         };
         let parent_kind = token
-            .parent()
-            .map(|parent| format!("{:?}", parent.kind()))
+            .parent_kind
+            .map(|parent| format!("{parent:?}"))
             .unwrap_or_default();
         let identity_key = context
-            .resolver
-            .stable_identity_key(&root, token.text_range())
+            .analysis
+            .resolver()
+            .stable_identity_key(token.range, &token.text, token.scope_range)
             .unwrap_or_else(|| "-".to_string());
         signature.push_str(&format!(
             "{}|{}|{}|{}|{};",
@@ -666,10 +403,10 @@ pub fn semantic_classification_signature(snapshot: &DocumentSnapshot) -> String 
             modifiers,
             parent_kind,
             identity_key,
-            token.text()
+            token.text
         ));
     }
-    signature
+    snapshot.set_classification_signature(signature).clone()
 }
 
 pub fn range_semantic_tokens(snapshot: &DocumentSnapshot, range: LspRange) -> SemanticTokens {
@@ -884,11 +621,21 @@ mod tests {
             "enamldef Main(Window):\n    attr event: str\n",
         );
         let attribute_tokens = decode(&attribute_snapshot);
+        let legend = semantic_tokens_legend();
+        let attribute_declaration_type = legend
+            .token_types
+            .iter()
+            .position(|kind| kind.as_str() == "attributeDeclaration")
+            .unwrap() as u32;
         assert!(
             attribute_tokens
                 .iter()
                 .any(|(line, start, length, kind, modifiers)| {
-                    *line == 1 && *start == 9 && *length == 5 && *kind == 9 && *modifiers == 1
+                    *line == 1
+                        && *start == 9
+                        && *length == 5
+                        && *kind == attribute_declaration_type
+                        && *modifiers == 1
                 })
         );
     }

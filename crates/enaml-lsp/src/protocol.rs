@@ -437,7 +437,7 @@ impl ProtocolServer {
                     uri.as_str(),
                     snapshot.clone(),
                     document_generation,
-                    |snapshot| diagnostics_for_snapshot(snapshot),
+                    diagnostics_for_snapshot,
                 )
                 .await
             {

@@ -1,5 +1,8 @@
 use enaml_lexer::decode_source_bytes;
 use enaml_parser::{Parse, ParserDiagnostic, ParserOptions, parse, parse_with_options};
+use std::sync::{Arc, OnceLock};
+
+use crate::analysis::SnapshotAnalysis;
 
 #[derive(Debug, Clone)]
 pub struct DocumentSnapshot {
@@ -8,6 +11,8 @@ pub struct DocumentSnapshot {
     text: String,
     parse: Parse,
     target_version: (u8, u8),
+    analysis: Arc<SnapshotAnalysis>,
+    classification_signature: OnceLock<String>,
 }
 
 impl DocumentSnapshot {
@@ -28,12 +33,15 @@ impl DocumentSnapshot {
         } else {
             parse_with_options(&text, ParserOptions { target_version })
         };
+        let analysis = Arc::new(SnapshotAnalysis::build(&parse));
         Self {
             uri: uri.into(),
             version,
             text,
             parse,
             target_version,
+            analysis,
+            classification_signature: OnceLock::new(),
         }
     }
 
@@ -60,6 +68,22 @@ impl DocumentSnapshot {
 
     pub fn parse(&self) -> &Parse {
         &self.parse
+    }
+
+    pub fn analysis(&self) -> &SnapshotAnalysis {
+        &self.analysis
+    }
+
+    pub fn classification_signature(&self) -> Option<&String> {
+        self.classification_signature.get()
+    }
+
+    pub fn set_classification_signature(&self, signature: String) -> &String {
+        self.classification_signature
+            .get_or_init(|| signature.clone());
+        self.classification_signature
+            .get()
+            .expect("classification signature initialized")
     }
 
     pub fn diagnostics(&self) -> &[ParserDiagnostic] {
@@ -113,6 +137,22 @@ mod tests {
             "# -*- coding: latin-1 -*-\ntext = \"café\"\n"
         );
         assert_eq!(snapshot.parse().text(), snapshot.text());
+    }
+
+    #[test]
+    fn snapshot_analysis_is_cached_and_iterates_once() {
+        let source = (0..1000)
+            .map(|index| format!("enamldef View{index}(Window):\n    pass\n"))
+            .collect::<String>();
+        let snapshot = DocumentSnapshot::new("file:///tmp/Large.enaml", 1, source);
+        let cloned = snapshot.clone();
+
+        assert!(std::ptr::eq(snapshot.analysis(), cloned.analysis()));
+        assert_eq!(snapshot.analysis().declaration_count(), 1000);
+        assert_eq!(
+            snapshot.analysis().token_iteration_count(),
+            snapshot.analysis().tokens().len()
+        );
     }
 
     #[test]

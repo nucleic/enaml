@@ -1,5 +1,6 @@
 use enaml_syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
 use rowan::{NodeOrToken, TextRange};
+use std::collections::HashMap;
 
 use crate::{
     queries::{DeclarationKind, query_rowan},
@@ -40,6 +41,10 @@ pub struct SymbolDeclaration {
 #[derive(Debug, Clone)]
 pub struct SymbolResolver {
     declarations: Vec<SymbolDeclaration>,
+    declarations_by_range: HashMap<TextRange, SymbolIdentity>,
+    declarations_by_scope_name: HashMap<(TextRange, String), Vec<SymbolIdentity>>,
+    stable_identity_keys: HashMap<TextRange, String>,
+    scope_parents: HashMap<TextRange, TextRange>,
 }
 
 fn is_lexical_scope(kind: SyntaxKind) -> bool {
@@ -121,8 +126,12 @@ fn target_names(node: &SyntaxNode) -> Vec<(String, TextRange)> {
 
 impl SymbolResolver {
     pub fn for_snapshot(snapshot: &DocumentSnapshot) -> Self {
-        let root = snapshot.parse().syntax();
-        let queries = query_rowan(snapshot.parse());
+        Self::for_parse(snapshot.parse())
+    }
+
+    pub fn for_parse(parse: &enaml_parser::Parse) -> Self {
+        let root = parse.syntax();
+        let queries = query_rowan(parse);
         let mut declarations = Vec::new();
 
         for declaration in queries.declarations {
@@ -321,7 +330,62 @@ impl SymbolResolver {
                 && left.name_range == right.name_range
                 && left.identity.kind == right.identity.kind
         });
-        Self { declarations }
+
+        let mut declarations_by_range = HashMap::new();
+        let mut declarations_by_scope_name: HashMap<(TextRange, String), Vec<SymbolIdentity>> =
+            HashMap::new();
+        for declaration in &declarations {
+            declarations_by_range.insert(declaration.name_range, declaration.identity.clone());
+            declarations_by_scope_name
+                .entry((declaration.identity.scope_range, declaration.name.clone()))
+                .or_default()
+                .push(declaration.identity.clone());
+        }
+
+        let mut stable_identity_keys = HashMap::new();
+        for declaration in &declarations {
+            let peers = declarations_by_scope_name
+                .get(&(declaration.identity.scope_range, declaration.name.clone()))
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let ordinal = peers
+                .iter()
+                .position(|identity| {
+                    identity.declaration_range == declaration.identity.declaration_range
+                })
+                .unwrap_or(0);
+            stable_identity_keys.insert(
+                declaration.name_range,
+                format!("{:?}|{}", declaration.identity.kind, ordinal),
+            );
+        }
+
+        let mut scope_parents = HashMap::new();
+        for scope in root
+            .descendants()
+            .filter(|node| is_lexical_scope(node.kind()))
+        {
+            let parent = scope
+                .parent()
+                .and_then(|mut node| {
+                    while !is_lexical_scope(node.kind()) {
+                        node = node.parent()?;
+                    }
+                    Some(node.text_range())
+                })
+                .filter(|parent_range| *parent_range != scope.text_range());
+            if let Some(parent_range) = parent {
+                scope_parents.insert(scope.text_range(), parent_range);
+            }
+        }
+
+        Self {
+            declarations,
+            declarations_by_range,
+            declarations_by_scope_name,
+            stable_identity_keys,
+            scope_parents,
+        }
     }
 
     pub fn declarations(&self) -> &[SymbolDeclaration] {
@@ -340,11 +404,37 @@ impl SymbolResolver {
             .find(|declaration| declaration.name == name)
     }
 
-    pub fn resolve_range(&self, root: &SyntaxNode, range: TextRange) -> Option<SymbolIdentity> {
-        if let Some(declaration) = self.declaration_for_range(range) {
-            return Some(declaration.identity.clone());
-        }
+    pub fn identity_for_range(&self, range: TextRange) -> Option<&SymbolIdentity> {
+        self.declarations_by_range.get(&range)
+    }
 
+    pub fn resolve_name(
+        &self,
+        range: TextRange,
+        name: &str,
+        scope_range: TextRange,
+    ) -> Option<SymbolIdentity> {
+        if let Some(identity) = self.identity_for_range(range) {
+            return Some(identity.clone());
+        }
+        let mut scope = Some(scope_range);
+        while let Some(current_scope) = scope {
+            if let Some(identity) = self
+                .declarations_by_scope_name
+                .get(&(current_scope, name.to_string()))
+                .and_then(|candidates| candidates.first())
+            {
+                return Some(identity.clone());
+            }
+            scope = self.scope_parents.get(&current_scope).copied();
+        }
+        None
+    }
+
+    pub fn resolve_range(&self, root: &SyntaxNode, range: TextRange) -> Option<SymbolIdentity> {
+        if let Some(identity) = self.identity_for_range(range) {
+            return Some(identity.clone());
+        }
         let name = root
             .descendants_with_tokens()
             .filter_map(|element| match element {
@@ -354,69 +444,27 @@ impl SymbolResolver {
                 _ => None,
             })
             .next()?;
-
-        let occurrence_scope = smallest_scope(root, range);
-        let mut candidates = self
-            .declarations
-            .iter()
-            .filter(|declaration| declaration.name == name)
-            .filter(|declaration| {
-                u32::from(declaration.name_range.end()) <= u32::from(range.start())
-            })
-            .filter(|declaration| {
-                occurrence_scope
-                    .is_some_and(|scope| declaration.identity.scope_range.contains_range(scope))
-                    || declaration.identity.scope_range.contains_range(range)
-            })
-            .collect::<Vec<_>>();
-
-        candidates.sort_by_key(|declaration| {
-            let scope_size = u32::from(declaration.identity.scope_range.end())
-                - u32::from(declaration.identity.scope_range.start());
-            let kind_priority = match declaration.identity.kind {
-                SymbolKind::PythonParameter | SymbolKind::TemplateParameter => 0,
-                SymbolKind::Child => 1,
-                SymbolKind::Attribute
-                | SymbolKind::Event
-                | SymbolKind::Const
-                | SymbolKind::Alias => 2,
-                SymbolKind::PythonLocal => 3,
-                _ => 4,
-            };
-            (
-                scope_size,
-                kind_priority,
-                u32::MAX - u32::from(declaration.name_range.start()),
-            )
-        });
-
-        candidates
-            .first()
-            .map(|declaration| declaration.identity.clone())
+        let scope = smallest_scope(root, range)?;
+        self.resolve_name(range, &name, scope)
     }
 
     pub fn resolve_token(&self, root: &SyntaxNode, token: &SyntaxToken) -> Option<SymbolIdentity> {
         self.resolve_range(root, token.text_range())
     }
 
-    pub fn stable_identity_key(&self, root: &SyntaxNode, range: TextRange) -> Option<String> {
-        let identity = self.resolve_range(root, range)?;
-        let mut peers = self
-            .declarations
-            .iter()
-            .filter(|declaration| {
-                declaration.identity.kind == identity.kind
-                    && declaration.identity.scope_range == identity.scope_range
-            })
-            .collect::<Vec<_>>();
-        peers.sort_by_key(|declaration| u32::from(declaration.name_range.start()));
-        let ordinal = peers
-            .iter()
-            .position(|declaration| {
-                declaration.identity.declaration_range == identity.declaration_range
-            })
-            .unwrap_or(0);
-        Some(format!("{:?}|{}", identity.kind, ordinal))
+    pub fn stable_identity_key(
+        &self,
+        range: TextRange,
+        name: &str,
+        scope_range: TextRange,
+    ) -> Option<String> {
+        if let Some(key) = self.stable_identity_keys.get(&range) {
+            return Some(key.clone());
+        }
+        let identity = self.resolve_name(range, name, scope_range)?;
+        self.stable_identity_keys
+            .get(&identity.declaration_range)
+            .cloned()
     }
 
     pub fn identity_is_in_scope(&self, identity: &SymbolIdentity, range: TextRange) -> bool {

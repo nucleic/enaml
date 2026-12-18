@@ -1,10 +1,10 @@
 use enaml_syntax::SyntaxKind;
-use rowan::{NodeOrToken, TextRange};
+use rowan::TextRange;
 use tower_lsp::lsp_types::{
     DocumentHighlight, DocumentHighlightKind, Position as LspPosition, Range as LspRange,
 };
 
-use crate::{LineIndex, snapshot::DocumentSnapshot, symbols::SymbolResolver};
+use crate::{LineIndex, snapshot::DocumentSnapshot};
 
 fn lsp_range(index: &LineIndex, range: TextRange) -> Option<LspRange> {
     let start = u32::from(range.start()) as usize;
@@ -52,28 +52,28 @@ pub fn document_highlights_for_position(
         return Vec::new();
     }
 
-    let resolver = SymbolResolver::for_snapshot(snapshot);
-    let identity = match resolver.resolve_range(&root, cursor_range) {
+    let resolver = snapshot.analysis().resolver();
+    let cursor_scope = snapshot
+        .analysis()
+        .scope_for_range(cursor_range)
+        .unwrap_or_else(|| root.text_range());
+    let identity = match resolver.resolve_name(cursor_range, &name, cursor_scope) {
         Some(identity) => identity,
         None => return Vec::new(),
     };
 
     let mut highlights = Vec::new();
-    for element in root.descendants_with_tokens() {
-        let token = match element {
-            NodeOrToken::Token(token) => token,
-            NodeOrToken::Node(_) => continue,
-        };
-        if !matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
+    for token in snapshot.analysis().tokens() {
+        if !matches!(token.kind, SyntaxKind::Ident | SyntaxKind::Keyword) {
             continue;
         }
-        if token.text() != name {
+        if token.text != name {
             continue;
         }
-        let range = token.text_range();
+        let range = token.range;
         if resolver
-            .declaration_for_range(range)
-            .is_some_and(|declaration| declaration.identity == identity)
+            .identity_for_range(range)
+            .is_some_and(|declaration| *declaration == identity)
         {
             if let Some(lsp_range) = lsp_range(&index, range) {
                 highlights.push(DocumentHighlight {
@@ -84,7 +84,14 @@ pub fn document_highlights_for_position(
             continue;
         }
         if resolver
-            .resolve_range(&root, range)
+            .resolve_name(
+                range,
+                &token.text,
+                snapshot
+                    .analysis()
+                    .scope_for_range(range)
+                    .unwrap_or_else(|| root.text_range()),
+            )
             .is_some_and(|resolved| resolved == identity)
             && let Some(lsp_range) = lsp_range(&index, range)
         {

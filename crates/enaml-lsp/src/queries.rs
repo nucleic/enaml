@@ -201,7 +201,26 @@ pub fn query_rowan(parse: &Parse) -> RowanQueries {
                 }
             }
             SyntaxKind::StorageExpr => {
-                let name = direct_name(&node);
+                let name = direct_name(&node).or_else(|| {
+                    let identifiers = node
+                        .children_with_tokens()
+                        .filter_map(|element| match element {
+                            NodeOrToken::Token(token)
+                                if matches!(
+                                    token.kind(),
+                                    SyntaxKind::Ident | SyntaxKind::Keyword
+                                ) =>
+                            {
+                                Some((token.text().to_string(), token.text_range()))
+                            }
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    identifiers
+                        .get(1)
+                        .cloned()
+                        .or_else(|| identifiers.first().cloned())
+                });
                 declarations.push(DeclarationQuery {
                     kind: match direct_keyword(&node).as_deref() {
                         Some("event") => DeclarationKind::Event,

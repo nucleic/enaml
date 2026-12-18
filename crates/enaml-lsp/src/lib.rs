@@ -1,3 +1,4 @@
+pub mod analysis;
 pub mod position;
 pub mod protocol;
 pub mod snapshot;
