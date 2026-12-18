@@ -39,6 +39,49 @@ pub struct FeatureUse {
     pub span: Span,
 }
 
+fn contains_comprehension_for(tokens: &[Token<'_>], start: usize) -> bool {
+    let mut square_depth = 0usize;
+    let mut brace_depth = 0usize;
+    let mut round_depth = 0usize;
+    for token in &tokens[start..] {
+        match token.kind {
+            TokenKind::Punctuation("[") => square_depth += 1,
+            TokenKind::Punctuation("]") => {
+                if square_depth == 0 {
+                    return false;
+                }
+                square_depth -= 1;
+                if square_depth == 0 {
+                    return false;
+                }
+            }
+            TokenKind::Punctuation("{") => brace_depth += 1,
+            TokenKind::Punctuation("}") => {
+                if brace_depth == 0 {
+                    return false;
+                }
+                brace_depth -= 1;
+                if brace_depth == 0 {
+                    return false;
+                }
+            }
+            TokenKind::Punctuation("(") => round_depth += 1,
+            TokenKind::Punctuation(")") => {
+                if round_depth == 0 {
+                    return false;
+                }
+                round_depth -= 1;
+                if round_depth == 0 {
+                    return false;
+                }
+            }
+            TokenKind::Keyword("for") | TokenKind::Identifier("for") => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParserDiagnostic {
     pub kind: ParserDiagnosticKind,
@@ -263,7 +306,21 @@ impl<'a> Parser<'a> {
     fn collect_feature_uses(&mut self) -> Vec<FeatureUse> {
         let mut uses = Vec::new();
 
-        for token in &self.lex.tokens {
+        let mut square_depth = 0usize;
+        let mut brace_depth = 0usize;
+        let mut round_depth = 0usize;
+
+        for (index, token) in self.lex.tokens.iter().enumerate() {
+            match token.kind {
+                TokenKind::Punctuation("[") => square_depth += 1,
+                TokenKind::Punctuation("]") if square_depth > 0 => square_depth -= 1,
+                TokenKind::Punctuation("{") => brace_depth += 1,
+                TokenKind::Punctuation("}") if brace_depth > 0 => brace_depth -= 1,
+                TokenKind::Punctuation("(") => round_depth += 1,
+                TokenKind::Punctuation(")") if round_depth > 0 => round_depth -= 1,
+                _ => {}
+            }
+
             let (kind, minimum_version) = match token.kind {
                 TokenKind::Identifier("lazy") => (FeatureKind::LazyImports, (3, 15)),
                 TokenKind::Identifier("match" | "case") => (FeatureKind::PatternMatching, (3, 10)),
@@ -271,8 +328,15 @@ impl<'a> Parser<'a> {
                 TokenKind::TStringStart(_) => (FeatureKind::TString, (3, 14)),
                 TokenKind::Operator(":=") => (FeatureKind::AssignmentExpressions, (3, 8)),
                 TokenKind::Operator("except") => (FeatureKind::ExceptionGroups, (3, 11)),
-                TokenKind::Operator("*") => (FeatureKind::StarredComprehensionUnpacking, (3, 15)),
-                TokenKind::Operator("**") => {
+                TokenKind::Operator("*")
+                    if (square_depth > 0 || brace_depth > 0 || round_depth > 0)
+                        && contains_comprehension_for(&self.lex.tokens, index) =>
+                {
+                    (FeatureKind::StarredComprehensionUnpacking, (3, 15))
+                }
+                TokenKind::Operator("**")
+                    if brace_depth > 0 && contains_comprehension_for(&self.lex.tokens, index) =>
+                {
                     (FeatureKind::DoubleStarredDictionaryComprehension, (3, 15))
                 }
                 _ => continue,

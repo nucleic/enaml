@@ -37,6 +37,28 @@ fn type_alias_parser_diagnostics() {
 }
 
 #[test]
+fn ordinary_starred_displays_do_not_trigger_comprehension_features() {
+    for source in ["a = [*k]\n", "d = {**k}\n", "c = (*k)\n"] {
+        let parsed = parse_with_options(
+            source,
+            ParserOptions {
+                target_version: (3, 14),
+            },
+        );
+        assert_eq!(parsed.text(), source);
+        assert!(
+            !parsed.feature_uses().iter().any(|feature| matches!(
+                feature.kind,
+                FeatureKind::StarredComprehensionUnpacking
+                    | FeatureKind::DoubleStarredDictionaryComprehension
+            )),
+            "{source}: {:?}",
+            parsed.feature_uses()
+        );
+    }
+}
+
+#[test]
 fn simple_statements_round_trip() {
     for source in [
         "x = 1\n",
@@ -342,6 +364,55 @@ fn target_feature_tracking_is_separate_from_syntax_shape() {
             .iter()
             .any(|diagnostic| diagnostic.kind == enaml_parser::ParserDiagnosticKind::TargetVersion)
     );
+}
+
+#[test]
+fn target_features_track_lazy_import_and_comprehension_unpacking() {
+    let sources = [
+        ("lazy import package\n", FeatureKind::LazyImports),
+        (
+            "a = [*k for k in g]\n",
+            FeatureKind::StarredComprehensionUnpacking,
+        ),
+        (
+            "d = {**k for k in g}\n",
+            FeatureKind::DoubleStarredDictionaryComprehension,
+        ),
+    ];
+
+    for (source, feature_kind) in sources {
+        let current = parse_with_options(
+            source,
+            ParserOptions {
+                target_version: (3, 15),
+            },
+        );
+        let old = parse_with_options(
+            source,
+            ParserOptions {
+                target_version: (3, 14),
+            },
+        );
+
+        assert_eq!(current.text(), source);
+        assert_eq!(old.text(), source);
+        assert!(
+            current
+                .feature_uses()
+                .iter()
+                .any(|feature| feature.kind == feature_kind),
+            "{source}: {:?}",
+            current.feature_uses()
+        );
+        assert!(
+            old.diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.kind
+                    == enaml_parser::ParserDiagnosticKind::TargetVersion),
+            "{source}: {:?}",
+            old.diagnostics()
+        );
+    }
 }
 
 #[test]
