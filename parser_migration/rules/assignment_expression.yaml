@@ -58,7 +58,7 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/python/assignment/walrus_expression.py"
-      - "tests/core/parser/test_rust_ast_expression.py"
+      - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/expressions/named_expression/named_expression_after_assignment_operator.py"
     round_trip: true

@@ -32,52 +32,16 @@ use subscription_observer::{SubscriptionCallableRef, SubscriptionObserver};
 use weakmethod::WeakMethod;
 use winutil::WinEnum;
 
-/// Lower a complete source expression through the Rust Rowan parser.
+/// Parse source and lower the complete Enaml/Python module through Rust.
 #[pyfunction]
-fn lower_expression_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
-    enaml_ast::lower_expression_ast(py, source)
-}
-
-#[pyfunction]
-fn lower_assignment_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
-    enaml_ast::lower_assignment_ast(py, source)
-}
-
-#[pyfunction]
-fn lower_simple_statement_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
-    enaml_ast::lower_simple_statement_ast(py, source)
-}
-
-#[pyfunction]
-fn lower_compound_statement_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
-    enaml_ast::lower_compound_statement_ast(py, source)
-}
-
-#[pyfunction]
-fn lower_enaml_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
-    enaml_ast::lower_enaml_ast(py, source)
-}
-
-#[pyfunction]
-fn lower_python_module_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
-    enaml_ast::lower_python_module_ast(py, source)
-}
-
-#[pyfunction]
-fn lower_module_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
-    enaml_ast::lower_module_ast(py, source)
+fn parse_enaml_source(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
+    enaml_ast::parse_enaml_source(py, source)
 }
 
 /// Python module entry point for enaml Rust extensions
 #[pymodule]
 fn _rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_function(wrap_pyfunction!(lower_expression_ast, m)?)?;
-    m.add_function(wrap_pyfunction!(lower_assignment_ast, m)?)?;
-    m.add_function(wrap_pyfunction!(lower_simple_statement_ast, m)?)?;
-    m.add_function(wrap_pyfunction!(lower_compound_statement_ast, m)?)?;
-    m.add_function(wrap_pyfunction!(lower_enaml_ast, m)?)?;
-    m.add_function(wrap_pyfunction!(lower_python_module_ast, m)?)?;
-    m.add_function(wrap_pyfunction!(lower_module_ast, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_enaml_source, m)?)?;
     // Color class
     m.add_class::<Color>()?;
 

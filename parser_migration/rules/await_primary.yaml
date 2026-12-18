@@ -54,7 +54,7 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/python/async/await_expression.py"
-      - "tests/core/parser/test_rust_ast_expression.py"
+      - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/expressions/general/missing_comma_after_first_expression.py"
     round_trip: true

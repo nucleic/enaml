@@ -52,7 +52,7 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/python/assignment/annotated_assignment.py"
-      - "tests/core/parser/test_rust_ast_assignment_import.py"
+      - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/assignments/targets/ann_assign_target.py"
     round_trip: true

@@ -79,7 +79,7 @@ migration:
       - "tests/core/parser/valid/python/assignment/assignment_targets.py"
       - "tests/core/parser/valid/python/assignment/unpacking_assignment.py"
       - "tests/core/parser/valid/python/assignment/augmented_assignment_targets.py"
-      - "tests/core/parser/test_rust_ast_assignment.py"
+      - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/assignments/targets/yield_expression_target.py"
     round_trip: true

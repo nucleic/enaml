@@ -54,7 +54,7 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/python/statements/global_and_nonlocal.py"
-      - "tests/core/parser/test_rust_ast_simple_statement.py"
+      - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/statements/invalid_keyword_operands/global_numeric_name.py"
     round_trip: true

@@ -53,7 +53,7 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/python/tstrings/simple_replacement.py"
-      - "tests/core/parser/test_rust_ast_expression.py"
+      - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/tstrings/replacement_fields/invalid_conversion_character.py"
     round_trip: true

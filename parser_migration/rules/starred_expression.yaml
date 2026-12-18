@@ -56,7 +56,7 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/test_rust_ast_expression.py"
+      - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/expressions/starred_group/bare_star_expression.py"
     round_trip: true

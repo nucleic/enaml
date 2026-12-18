@@ -57,7 +57,7 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/python/imports/import_statement.py"
-      - "tests/core/parser/test_rust_ast_assignment_import.py"
+      - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/imports/from_import/unexpected_name_after_comma.py"
     round_trip: true

@@ -63,8 +63,8 @@ def parse(
         and os.environ.get("ENAML_RUST_PARSER", "").lower() in {"1", "true", "yes"}
     )
     if use_rust:
-        from enaml._rust import lower_module_ast
-        return lower_module_ast(source)
+        from enaml._rust import parse_enaml_source
+        return parse_enaml_source(source)
 
     return _parse(
         io.StringIO(source), filename, py_version, token_stream_factory, verbose
