@@ -48,7 +48,7 @@ pub fn document_highlights_for_position(
     };
     let cursor_range = cursor_token.text_range();
     let name = cursor_token.text().to_string();
-    if cursor_token.kind() != SyntaxKind::Ident {
+    if !matches!(cursor_token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
         return Vec::new();
     }
 
@@ -276,6 +276,86 @@ mod tests {
                 .iter()
                 .any(|highlight| highlight.range.start.line == 2)
         );
+    }
+
+    #[test]
+    fn forward_python_local_assignment_resolves_back_to_one_identity() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            8,
+            r#"def f():
+    print(x)
+    x = 1
+"#,
+        );
+        let highlights = document_highlights(&snapshot, Position::new(1, 10));
+        assert!(
+            highlights
+                .iter()
+                .any(|highlight| highlight.range.start.line == 1)
+        );
+        assert!(
+            highlights
+                .iter()
+                .any(|highlight| highlight.range.start.line == 2
+                    && highlight.kind == Some(DocumentHighlightKind::WRITE))
+        );
+    }
+
+    #[test]
+    fn duplicate_python_assignments_share_the_first_lexical_identity() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            10,
+            r#"def f():
+    x = 1
+    x = 2
+    return x
+"#,
+        );
+        let highlights = document_highlights(&snapshot, Position::new(1, 4));
+        assert_eq!(
+            highlights
+                .iter()
+                .filter(|highlight| highlight.kind == Some(DocumentHighlightKind::WRITE))
+                .count(),
+            1
+        );
+        assert!(
+            highlights
+                .iter()
+                .any(|highlight| highlight.range.start.line == 3
+                    && highlight.kind == Some(DocumentHighlightKind::READ))
+        );
+    }
+
+    #[test]
+    fn keyword_named_attribute_and_anonymous_child_type_are_distinct() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            9,
+            r#"enamldef Main(Window):
+    attr event: str
+    Label:
+        text << event
+"#,
+        );
+        let use_highlights = document_highlights(&snapshot, Position::new(3, 16));
+        assert!(
+            use_highlights
+                .iter()
+                .any(|highlight| highlight.range.start.line == 1
+                    && highlight.kind == Some(DocumentHighlightKind::WRITE))
+        );
+        assert!(
+            use_highlights
+                .iter()
+                .any(|highlight| highlight.range.start.line == 3
+                    && highlight.kind == Some(DocumentHighlightKind::READ))
+        );
+
+        let label_highlights = document_highlights(&snapshot, Position::new(2, 5));
+        assert!(label_highlights.is_empty());
     }
 
     #[test]

@@ -846,6 +846,62 @@ def python_shift(left, right):
     }
 
     #[test]
+    fn keyword_attribute_and_anonymous_child_have_exact_semantic_roles() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            19,
+            r#"enamldef Main(Window):
+    attr event: str
+    Label:
+        text << event
+"#,
+        );
+        let legend = semantic_tokens_legend();
+        let decoded = decode(&snapshot);
+        let type_index = |name: &str| {
+            legend
+                .token_types
+                .iter()
+                .position(|kind| kind.as_str() == name)
+                .unwrap() as u32
+        };
+
+        assert!(
+            decoded
+                .iter()
+                .any(|(line, start, length, kind, modifiers)| {
+                    *line == 1
+                        && *start == 9
+                        && *length == 5
+                        && *kind == type_index("attributeDeclaration")
+                        && *modifiers == 1
+                })
+        );
+        assert!(
+            decoded
+                .iter()
+                .any(|(line, start, length, kind, modifiers)| {
+                    *line == 2
+                        && *start == 4
+                        && *length == 5
+                        && *kind == type_index("class")
+                        && *modifiers == 0
+                })
+        );
+        assert!(
+            decoded
+                .iter()
+                .any(|(line, start, length, kind, modifiers)| {
+                    *line == 3
+                        && *start == 16
+                        && *length == 5
+                        && *kind == type_index("attributeUse")
+                        && *modifiers == 0
+                })
+        );
+    }
+
+    #[test]
     fn scope_subtypes_do_not_cross_components_or_python_code() {
         let snapshot = DocumentSnapshot::new(
             "file:///tmp/Main.enaml",

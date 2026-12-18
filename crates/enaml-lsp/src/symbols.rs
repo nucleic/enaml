@@ -268,6 +268,13 @@ impl SymbolResolver {
                             })
                             .map(|scope| scope.text_range())
                             .unwrap_or_else(|| root.text_range());
+                        if declarations.iter().any(|existing| {
+                            existing.name == name
+                                && existing.identity.scope_range == scope_range
+                                && existing.identity.kind == SymbolKind::PythonLocal
+                        }) {
+                            continue;
+                        }
                         declarations.push(SymbolDeclaration {
                             name,
                             name_range,
@@ -303,6 +310,13 @@ impl SymbolResolver {
                                 })
                                 .map(|scope| scope.text_range())
                                 .unwrap_or_else(|| root.text_range());
+                            if declarations.iter().any(|existing| {
+                                existing.name == name
+                                    && existing.identity.scope_range == scope_range
+                                    && existing.identity.kind == SymbolKind::PythonLocal
+                            }) {
+                                continue;
+                            }
                             declarations.push(SymbolDeclaration {
                                 name,
                                 name_range,

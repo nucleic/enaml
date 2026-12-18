@@ -265,13 +265,15 @@ pub fn query_rowan(parse: &Parse) -> RowanQueries {
                         });
                 let child_type = identifiers.next();
                 let child_id = identifiers.next();
-                let name = child_id.clone().or_else(|| child_type.clone());
-                declarations.push(DeclarationQuery {
-                    kind: DeclarationKind::Child,
-                    name: name.as_ref().map(|(name, _)| name.clone()),
-                    name_range: name.as_ref().map(|(_, range)| *range),
-                    node_range: node.text_range(),
-                });
+                if let Some(name) = child_id {
+                    declarations.push(DeclarationQuery {
+                        kind: DeclarationKind::Child,
+                        name: Some(name.0),
+                        name_range: Some(name.1),
+                        node_range: node.text_range(),
+                    });
+                }
+                let _ = child_type;
             }
             SyntaxKind::DeclFunc => {
                 let name = direct_name(&node);
