@@ -1294,6 +1294,20 @@ enamldef Main(Window):
     }
 
     #[test]
+    fn forward_function_local_is_visible_before_assignment() {
+        let source = r#"def update():
+    print(title)
+    title = "local"
+"#;
+        let snapshot = DocumentSnapshot::new("file:///tmp/ForwardLocal.enaml", 1, source);
+        let table = build_symbol_table(&snapshot);
+        let resolved = table
+            .resolve("title", source.find("print(title)").unwrap() + 6)
+            .unwrap();
+        assert_eq!(resolved.kind, PythonSymbolKind::Assignment);
+    }
+
+    #[test]
     fn repeated_assignments_resolve_to_first_canonical_identity() {
         let source = "value = 1\nvalue = 2\nprint(value)\n";
         let snapshot = DocumentSnapshot::new("file:///tmp/Canonical.enaml", 1, source);
