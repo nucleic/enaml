@@ -30,6 +30,24 @@ pub struct ParentRequirementMatch {
     pub dynamic: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConcreteRequirementOutcome {
+    pub root_instantiation: TextRange,
+    pub status: ParentMatchStatus,
+    pub provider_range: Option<TextRange>,
+    pub provider_owner: Option<TextRange>,
+    pub candidate_providers: Vec<TextRange>,
+    pub dynamic: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AggregatedRequirementMatch {
+    pub name: String,
+    pub use_ranges: Vec<TextRange>,
+    pub child_use: TextRange,
+    pub outcomes: Vec<ConcreteRequirementOutcome>,
+}
+
 fn child_name(node: &enaml_syntax::SyntaxNode) -> Option<(String, TextRange)> {
     let identifiers = node
         .children_with_tokens()
@@ -258,6 +276,49 @@ pub fn match_parent_requirements(snapshot: &DocumentSnapshot) -> Vec<ParentRequi
     matches
 }
 
+pub fn aggregate_parent_requirements(
+    snapshot: &DocumentSnapshot,
+) -> Vec<AggregatedRequirementMatch> {
+    let raw = match_parent_requirements(snapshot);
+    let mut aggregated: Vec<AggregatedRequirementMatch> = Vec::new();
+    for matched in raw {
+        let existing = aggregated.iter_mut().find(|aggregate| {
+            aggregate.name == matched.name && aggregate.use_ranges == matched.use_ranges
+        });
+        if let Some(aggregate) = existing {
+            if !aggregate
+                .outcomes
+                .iter()
+                .any(|outcome| outcome.root_instantiation == matched.root_instantiation)
+            {
+                aggregate.outcomes.push(ConcreteRequirementOutcome {
+                    root_instantiation: matched.root_instantiation,
+                    status: matched.status,
+                    provider_range: matched.provider_range,
+                    provider_owner: matched.provider_owner,
+                    candidate_providers: matched.candidate_providers,
+                    dynamic: matched.dynamic,
+                });
+            }
+        } else {
+            aggregated.push(AggregatedRequirementMatch {
+                name: matched.name,
+                use_ranges: matched.use_ranges,
+                child_use: matched.child_use,
+                outcomes: vec![ConcreteRequirementOutcome {
+                    root_instantiation: matched.root_instantiation,
+                    status: matched.status,
+                    provider_range: matched.provider_range,
+                    provider_owner: matched.provider_owner,
+                    candidate_providers: matched.candidate_providers,
+                    dynamic: matched.dynamic,
+                }],
+            });
+        }
+    }
+    aggregated
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ParentMatchStatus, match_parent_requirements};
@@ -397,6 +458,44 @@ enamldef MainView(Window):
                 .iter()
                 .any(|item| { item.status == ParentMatchStatus::Shadowed })
         );
+    }
+
+    #[test]
+    fn aggregate_keeps_maina_and_mainb_outcomes_separate() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/MixedRoots.enaml",
+            8,
+            r#"enamldef ChildView(Label):
+    text << model.title
+
+enamldef MainA(Window):
+    attr model: Person
+    ChildView:
+        pass
+
+enamldef MainB(Window):
+    ChildView:
+        pass
+"#,
+        );
+        let aggregate = super::aggregate_parent_requirements(&snapshot);
+        assert!(aggregate.iter().any(|item| {
+            item.name == "model"
+                && item
+                    .outcomes
+                    .iter()
+                    .any(|outcome| outcome.status == ParentMatchStatus::SatisfiedParent)
+        }));
+        assert!(aggregate.iter().any(|item| {
+            item.name == "model"
+                && item.outcomes.iter().any(|outcome| {
+                    matches!(
+                        outcome.status,
+                        ParentMatchStatus::UnsatisfiedRoot
+                            | ParentMatchStatus::UnsatisfiedIntermediate
+                    )
+                })
+        }));
     }
 
     #[test]

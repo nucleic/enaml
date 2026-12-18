@@ -9,7 +9,7 @@ use tower_lsp::lsp_types::{
 use crate::LineIndex;
 use crate::analysis::AnalysisControl;
 use crate::analysis::SnapshotAnalysis;
-use crate::parent_matching::{ParentMatchStatus, match_parent_requirements};
+use crate::parent_matching::{ParentMatchStatus, aggregate_parent_requirements};
 use crate::parent_scope::infer_parent_scope_contracts;
 use crate::snapshot::DocumentSnapshot;
 use crate::symbol_table::{NameResolutionKind, build_symbol_table};
@@ -189,6 +189,32 @@ fn is_string(kind: SyntaxKind) -> bool {
     )
 }
 
+fn explicit_self_member_at(snapshot: &DocumentSnapshot, token_range: TextRange) -> bool {
+    snapshot
+        .parse()
+        .syntax()
+        .descendants()
+        .filter(|node| node.kind() == SyntaxKind::AttrExpr)
+        .any(|node| {
+            if !node.text_range().contains_range(token_range) {
+                return false;
+            }
+            let mut saw_self = false;
+            for element in node.descendants_with_tokens() {
+                match element {
+                    NodeOrToken::Token(token) if token.text() == "self" => {
+                        saw_self = true;
+                    }
+                    NodeOrToken::Token(token) if saw_self && token.text_range() == token_range => {
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+            false
+        })
+}
+
 struct SemanticSubtypeContext<'a> {
     analysis: &'a SnapshotAnalysis,
     implicit_member_ranges: HashMap<TextRange, SemanticTokenType>,
@@ -210,17 +236,32 @@ fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext<'_> {
 
     let mut ancestor_provided_ranges = HashSet::new();
     let mut ambiguous_requirement_ranges = HashSet::new();
-    for matched in match_parent_requirements(snapshot) {
-        if matches!(
-            matched.status,
-            ParentMatchStatus::SatisfiedParent
-                | ParentMatchStatus::SatisfiedIntermediate
-                | ParentMatchStatus::Shadowed
-        ) {
-            ancestor_provided_ranges.extend(matched.use_ranges.iter().copied());
-        }
-        if matched.status == ParentMatchStatus::Ambiguous {
-            ambiguous_requirement_ranges.extend(matched.use_ranges.iter().copied());
+    for aggregate in aggregate_parent_requirements(snapshot) {
+        let statuses = aggregate
+            .outcomes
+            .iter()
+            .map(|outcome| outcome.status)
+            .collect::<Vec<_>>();
+        let has_satisfied = statuses.iter().any(|status| {
+            matches!(
+                status,
+                ParentMatchStatus::SatisfiedParent
+                    | ParentMatchStatus::SatisfiedIntermediate
+                    | ParentMatchStatus::Shadowed
+            )
+        });
+        let has_unsatisfied = statuses.iter().any(|status| {
+            matches!(
+                status,
+                ParentMatchStatus::UnsatisfiedRoot
+                    | ParentMatchStatus::UnsatisfiedIntermediate
+                    | ParentMatchStatus::Ambiguous
+            )
+        });
+        if statuses.contains(&ParentMatchStatus::Ambiguous) || (has_satisfied && has_unsatisfied) {
+            ambiguous_requirement_ranges.extend(aggregate.use_ranges.iter().copied());
+        } else if has_satisfied {
+            ancestor_provided_ranges.extend(aggregate.use_ranges.iter().copied());
         }
     }
 
@@ -250,10 +291,7 @@ fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext<'_> {
                 continue;
             }
             let offset = u32::from(token.text_range().start()) as usize;
-            let explicit_self = snapshot
-                .text()
-                .get(..offset)
-                .is_some_and(|prefix| prefix.ends_with("self."));
+            let explicit_self = explicit_self_member_at(snapshot, token.text_range());
             if explicit_self
                 && let Some(symbol) =
                     table.resolve_explicit_self_member_in_document(snapshot, token.text(), offset)
@@ -1068,7 +1106,7 @@ def python_shift(left, right):
                     *line == 3
                         && *start == 16
                         && *length == 5
-                        && *kind == type_index("event")
+                        && *kind == type_index("attributeUse")
                         && *modifiers == 0
                 })
         );

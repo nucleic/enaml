@@ -2270,8 +2270,9 @@ enamldef MainView(Window):
     ChildView:
         pass
 
-enamldef OtherView(Window):
-    pass
+enamldef MainB(Window):
+    ChildView:
+        pass
 "#;
         let open = Request::build("textDocument/didOpen")
             .params(json!({
@@ -2292,9 +2293,8 @@ enamldef OtherView(Window):
         let initial_params = initial.params().expect("initial diagnostic params");
         let initial_diagnostics = initial_params["diagnostics"].as_array().unwrap();
         assert!(initial_diagnostics.iter().all(|diagnostic| {
-            diagnostic["code"] != "MissingParentRequirement" && diagnostic["code"] != "DynamicName"
+            diagnostic["code"] != "DynamicName" && diagnostic["code"] != "UndefinedName"
         }));
-        assert!(initial_diagnostics.is_empty());
 
         let full_tokens = Request::build("textDocument/semanticTokens/full")
             .params(json!({
@@ -2309,14 +2309,14 @@ enamldef OtherView(Window):
             }
             _ => panic!("semantic tokens returned an error"),
         };
-        let ancestor_provided_index = crate::semantic_tokens_legend()
+        let ambiguous_index = crate::semantic_tokens_legend()
             .token_types
             .iter()
-            .position(|kind| kind.as_str() == "ancestorProvided")
+            .position(|kind| kind.as_str() == "ambiguousRequirement")
             .unwrap() as u64;
         let mut previous_line = 0u64;
         let mut previous_start = 0u64;
-        let mut model_is_ancestor_provided = false;
+        let mut model_is_ambiguous = false;
         if let Some(data) = full_tokens_result["data"].as_array() {
             for (token_index, values) in data.chunks(5).enumerate() {
                 if values.len() != 5 {
@@ -2332,15 +2332,14 @@ enamldef OtherView(Window):
                 } else {
                     previous_start + delta_start
                 };
-                if line == 1 && start == 12 && token_type == ancestor_provided_index && length == 5
-                {
-                    model_is_ancestor_provided = true;
+                if line == 1 && start == 12 && token_type == ambiguous_index && length == 5 {
+                    model_is_ambiguous = true;
                 }
                 previous_line = line;
                 previous_start = start;
             }
         }
-        assert!(model_is_ancestor_provided);
+        assert!(model_is_ambiguous);
 
         let hover = Request::build("textDocument/hover")
             .params(json!({
@@ -2359,8 +2358,7 @@ enamldef OtherView(Window):
         let hover_text = hover_result["contents"]["value"]
             .as_str()
             .unwrap_or_default();
-        assert!(hover_text.contains("MainView.model"));
-        assert!(hover_text.contains("#L5"));
+        assert!(hover_text.contains("ambiguous across concrete root instantiations"));
 
         let definition = Request::build("textDocument/definition")
             .params(json!({
@@ -2370,24 +2368,11 @@ enamldef OtherView(Window):
             .id(3)
             .finish();
         let definition_response = service.ready().await.unwrap().call(definition).await;
-        let definition_result = match definition_response {
-            Ok(Some(response)) if response.error().is_none() => {
-                response.result().cloned().expect("definition result")
-            }
-            _ => panic!("definition returned an error"),
-        };
-        assert_eq!(
-            definition_result["uri"].as_str(),
-            Some("file:///tmp/ChildView.enaml")
-        );
-        assert_eq!(
-            definition_result["range"]["start"]["line"].as_u64(),
-            Some(4)
-        );
-        assert_eq!(
-            definition_result["range"]["start"]["character"].as_u64(),
-            Some(9)
-        );
+        assert!(matches!(
+            definition_response,
+            Ok(Some(response)) if response.error().is_none()
+                && response.result() == Some(&serde_json::Value::Null)
+        ));
 
         let completion = Request::build("textDocument/completion")
             .params(json!({
@@ -2397,10 +2382,17 @@ enamldef OtherView(Window):
             .id(4)
             .finish();
         let completion_response = service.ready().await.unwrap().call(completion).await;
-        assert!(matches!(
-            completion_response,
-            Ok(Some(response)) if response.error().is_none()
-        ));
+        let completion_result = match completion_response {
+            Ok(Some(response)) if response.error().is_none() => {
+                response.result().cloned().expect("completion result")
+            }
+            _ => panic!("completion returned an error"),
+        };
+        assert!(completion_result.as_array().is_some_and(|items| {
+            items.iter().any(|item| {
+                item["label"] == "model" && item["detail"] == "ambiguous parent requirement"
+            })
+        }));
 
         let changed = Request::build("textDocument/didChange")
             .params(json!({
@@ -2416,8 +2408,9 @@ enamldef MainView(Window):
     ChildView:
         pass
 
-enamldef OtherView(Window):
-    pass
+enamldef MainB(Window):
+    ChildView:
+        pass
 "#
                 }]
             }))

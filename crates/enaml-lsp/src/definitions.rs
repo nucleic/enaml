@@ -3,17 +3,38 @@ use rowan::TextRange;
 use tower_lsp::lsp_types::{Location, Position as LspPosition, Range as LspRange, Url};
 
 use crate::{
-    LineIndex, parent_matching::match_parent_requirements, snapshot::DocumentSnapshot,
+    LineIndex,
+    parent_matching::{ParentMatchStatus, aggregate_parent_requirements},
+    snapshot::DocumentSnapshot,
     symbol_table::build_symbol_table,
 };
 use rowan::NodeOrToken;
 use std::str::FromStr;
 
-fn explicit_self_member_at(snapshot: &DocumentSnapshot, offset: usize) -> bool {
-    let Some(prefix) = snapshot.text().get(..offset) else {
-        return false;
-    };
-    prefix.ends_with("self.")
+fn explicit_self_member_at(snapshot: &DocumentSnapshot, token_range: TextRange) -> bool {
+    snapshot
+        .parse()
+        .syntax()
+        .descendants()
+        .filter(|node| node.kind() == SyntaxKind::AttrExpr)
+        .any(|node| {
+            if !node.text_range().contains_range(token_range) {
+                return false;
+            }
+            let mut saw_self = false;
+            for element in node.descendants_with_tokens() {
+                match element {
+                    NodeOrToken::Token(token) if token.text() == "self" => {
+                        saw_self = true;
+                    }
+                    NodeOrToken::Token(token) if saw_self && token.text_range() == token_range => {
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+            false
+        })
 }
 
 fn lsp_range(index: &LineIndex, range: TextRange) -> Option<LspRange> {
@@ -49,6 +70,7 @@ pub fn definition_for_position(
     let root = snapshot.parse().syntax();
 
     let mut name = None;
+    let mut token_range = None;
     for element in root.descendants_with_tokens() {
         let token = match element {
             NodeOrToken::Token(token) => token,
@@ -60,13 +82,15 @@ pub fn definition_for_position(
         let range = token.text_range();
         if u32::from(range.start()) <= offset && offset <= u32::from(range.end()) {
             name = Some(token.text().to_string());
+            token_range = Some(range);
             break;
         }
     }
     let name = name?;
+    let token_range = token_range?;
 
     let table = build_symbol_table(snapshot);
-    let resolved_symbol = if explicit_self_member_at(snapshot, offset as usize) {
+    let resolved_symbol = if explicit_self_member_at(snapshot, token_range) {
         table.resolve_explicit_self_member_in_document(snapshot, &name, offset as usize)
     } else {
         table.resolve(&name, offset as usize)
@@ -77,16 +101,43 @@ pub fn definition_for_position(
     }
 
     let mut providers = Vec::new();
-    for matched in match_parent_requirements(snapshot) {
-        if matched.name == name
-            && matched
+    for aggregate in aggregate_parent_requirements(snapshot) {
+        if aggregate.name == name
+            && aggregate
                 .use_ranges
                 .iter()
                 .any(|range| u32::from(range.start()) <= offset && offset <= u32::from(range.end()))
-            && let Some(provider) = matched.provider_range
-            && !providers.contains(&provider)
         {
-            providers.push(provider);
+            let statuses = aggregate
+                .outcomes
+                .iter()
+                .map(|outcome| outcome.status)
+                .collect::<Vec<_>>();
+            let has_satisfied = statuses.iter().any(|status| {
+                matches!(
+                    status,
+                    ParentMatchStatus::SatisfiedParent
+                        | ParentMatchStatus::SatisfiedIntermediate
+                        | ParentMatchStatus::Shadowed
+                )
+            });
+            let has_unsatisfied = statuses.iter().any(|status| {
+                matches!(
+                    status,
+                    ParentMatchStatus::UnsatisfiedRoot
+                        | ParentMatchStatus::UnsatisfiedIntermediate
+                        | ParentMatchStatus::Ambiguous
+                )
+            });
+            if has_satisfied && !has_unsatisfied {
+                for outcome in aggregate.outcomes {
+                    if let Some(provider) = outcome.provider_range
+                        && !providers.contains(&provider)
+                    {
+                        providers.push(provider);
+                    }
+                }
+            }
         }
     }
 
@@ -116,9 +167,11 @@ mod tests {
         text << self.title
 "#,
         );
-        let location = definition_for_position(&snapshot, Position::new(4, 21)).unwrap();
-        assert_eq!(location.range.start.line, 1);
-        assert_eq!(location.range.start.character, 9);
+        for character in 21..=25 {
+            let location = definition_for_position(&snapshot, Position::new(4, character)).unwrap();
+            assert_eq!(location.range.start.line, 1);
+            assert_eq!(location.range.start.character, 9);
+        }
     }
 
     #[test]

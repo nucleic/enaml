@@ -6,17 +6,36 @@ use tower_lsp::lsp_types::{
 
 use crate::{
     LineIndex, PythonSymbolKind,
-    parent_matching::{ParentMatchStatus, match_parent_requirements},
+    parent_matching::{ParentMatchStatus, aggregate_parent_requirements},
     parent_scope::infer_parent_scope_contracts,
     snapshot::DocumentSnapshot,
     symbol_table::build_symbol_table,
 };
 
-fn explicit_self_member_at(snapshot: &DocumentSnapshot, offset: usize) -> bool {
-    let Some(prefix) = snapshot.text().get(..offset) else {
-        return false;
-    };
-    prefix.ends_with("self.")
+fn explicit_self_member_at(snapshot: &DocumentSnapshot, token_range: TextRange) -> bool {
+    snapshot
+        .parse()
+        .syntax()
+        .descendants()
+        .filter(|node| node.kind() == SyntaxKind::AttrExpr)
+        .any(|node| {
+            if !node.text_range().contains_range(token_range) {
+                return false;
+            }
+            let mut saw_self = false;
+            for element in node.descendants_with_tokens() {
+                match element {
+                    NodeOrToken::Token(token) if token.text() == "self" => {
+                        saw_self = true;
+                    }
+                    NodeOrToken::Token(token) if saw_self && token.text_range() == token_range => {
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+            false
+        })
 }
 
 fn lsp_range(index: &LineIndex, range: TextRange) -> Option<LspRange> {
@@ -92,7 +111,7 @@ pub fn hover_for_position(snapshot: &DocumentSnapshot, position: LspPosition) ->
     let name = name?;
     let range = lsp_range(&index, token_range)?;
     let table = build_symbol_table(snapshot);
-    let resolution = if explicit_self_member_at(snapshot, offset as usize) {
+    let resolution = if explicit_self_member_at(snapshot, token_range) {
         if table
             .resolve_explicit_self_member_in_document(snapshot, &name, offset as usize)
             .is_some()
@@ -140,7 +159,7 @@ Declared as an Enaml attribute or event in the enclosing definition."
         }
     };
 
-    let explicit_self_member = explicit_self_member_at(snapshot, offset as usize);
+    let explicit_self_member = explicit_self_member_at(snapshot, token_range);
     let resolved_symbol = if explicit_self_member {
         table.resolve_explicit_self_member_in_document(snapshot, &name, offset as usize)
     } else {
@@ -197,44 +216,65 @@ No visible provider is guaranteed at this definition site."
         );
     }
 
-    for matched in match_parent_requirements(snapshot) {
-        if matched.name == name
-            && matched
+    for aggregate in aggregate_parent_requirements(snapshot) {
+        if aggregate.name == name
+            && aggregate
                 .use_ranges
                 .iter()
                 .any(|range| u32::from(range.start()) <= offset && offset <= u32::from(range.end()))
         {
-            match matched.status {
-                ParentMatchStatus::SatisfiedParent
-                | ParentMatchStatus::SatisfiedIntermediate
-                | ParentMatchStatus::Shadowed => {
-                    if let (Some(provider), Some(owner)) =
-                        (matched.provider_range, matched.provider_owner)
-                    {
-                        let provider_line = u32::from(provider.start()) as usize;
-                        let provider_position = index.offset_to_position(provider_line).ok();
-                        let owner_name = enaml_owner_name(snapshot, owner)
-                            .unwrap_or_else(|| "Enaml".to_string());
-                        if let Some(position) = provider_position {
-                            text = format!(
-                                "`{name}` is ancestor-provided by [`{owner_name}.{name}`]({}#L{})",
-                                snapshot.uri(),
-                                position.line + 1
-                            );
-                        } else {
-                            text =
-                                format!("`{name}` is ancestor-provided by `{owner_name}.{name}`.",);
-                        }
+            let statuses = aggregate
+                .outcomes
+                .iter()
+                .map(|outcome| outcome.status)
+                .collect::<Vec<_>>();
+            let has_satisfied = statuses.iter().any(|status| {
+                matches!(
+                    status,
+                    ParentMatchStatus::SatisfiedParent
+                        | ParentMatchStatus::SatisfiedIntermediate
+                        | ParentMatchStatus::Shadowed
+                )
+            });
+            let has_unsatisfied = statuses.iter().any(|status| {
+                matches!(
+                    status,
+                    ParentMatchStatus::UnsatisfiedRoot
+                        | ParentMatchStatus::UnsatisfiedIntermediate
+                        | ParentMatchStatus::Ambiguous
+                )
+            });
+            if has_satisfied && has_unsatisfied {
+                text = format!("`{name}` is ambiguous across concrete root instantiations.");
+            } else if has_satisfied {
+                if let Some(outcome) = aggregate.outcomes.iter().find(|outcome| {
+                    matches!(
+                        outcome.status,
+                        ParentMatchStatus::SatisfiedParent
+                            | ParentMatchStatus::SatisfiedIntermediate
+                            | ParentMatchStatus::Shadowed
+                    )
+                }) && let (Some(provider), Some(owner)) =
+                    (outcome.provider_range, outcome.provider_owner)
+                {
+                    let provider_line = u32::from(provider.start()) as usize;
+                    let provider_position = index.offset_to_position(provider_line).ok();
+                    let owner_name =
+                        enaml_owner_name(snapshot, owner).unwrap_or_else(|| "Enaml".to_string());
+                    if let Some(position) = provider_position {
+                        text = format!(
+                            "`{name}` is ancestor-provided by [`{owner_name}.{name}`]({}#L{})",
+                            snapshot.uri(),
+                            position.line + 1
+                        );
+                    } else {
+                        text = format!("`{name}` is ancestor-provided by `{owner_name}.{name}`.");
                     }
                 }
-                ParentMatchStatus::UnsatisfiedRoot | ParentMatchStatus::UnsatisfiedIntermediate => {
-                    text = format!(
-                        "`{name}` is an unsatisfied ancestor requirement with no visible provider."
-                    );
-                }
-                ParentMatchStatus::Ambiguous => {
-                    text = format!("`{name}` is ambiguous across concrete root instantiations.");
-                }
+            } else {
+                text = format!(
+                    "`{name}` is an unsatisfied ancestor requirement with no visible provider."
+                );
             }
             break;
         }
@@ -267,13 +307,15 @@ mod tests {
         text << self.title
 "#,
         );
-        let hover = hover_for_position(&snapshot, Position::new(4, 21)).unwrap();
-        let value = match hover.contents {
-            tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
-            _ => String::new(),
-        };
-        assert!(value.contains("implicit `self` member"));
-        assert!(value.contains("Enaml attribute"));
+        for character in 21..=25 {
+            let hover = hover_for_position(&snapshot, Position::new(4, character)).unwrap();
+            let value = match hover.contents {
+                tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
+                _ => String::new(),
+            };
+            assert!(value.contains("implicit `self` member"));
+            assert!(value.contains("Enaml attribute"));
+        }
     }
 
     #[test]

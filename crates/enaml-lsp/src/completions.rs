@@ -2,7 +2,7 @@ use tower_lsp::lsp_types::{CompletionItem, CompletionItemKind, Position as LspPo
 
 use crate::{
     PythonSymbolKind,
-    parent_matching::{ParentMatchStatus, match_parent_requirements},
+    parent_matching::{ParentMatchStatus, aggregate_parent_requirements},
     parent_scope::infer_parent_scope_contracts,
     snapshot::DocumentSnapshot,
     symbol_table::build_symbol_table,
@@ -74,26 +74,41 @@ pub fn completion_items_for_position(
         if owner_start <= offset && offset <= owner_end {
             for requirement in contract.requirements {
                 let offset_u32 = u32::try_from(offset).unwrap_or(u32::MAX);
-                let detail = match match_parent_requirements(snapshot)
+                let detail = match aggregate_parent_requirements(snapshot)
                     .into_iter()
-                    .find(|matched| {
-                        matched.name == requirement.name
-                            && matched.use_ranges.iter().any(|range| {
+                    .find(|aggregate| {
+                        aggregate.name == requirement.name
+                            && aggregate.use_ranges.iter().any(|range| {
                                 u32::from(range.start()) <= offset_u32
                                     && offset_u32 <= u32::from(range.end())
                             })
                     })
-                    .map(|matched| matched.status)
+                    .map(|aggregate| aggregate.outcomes)
                 {
-                    Some(ParentMatchStatus::SatisfiedParent)
-                    | Some(ParentMatchStatus::SatisfiedIntermediate)
-                    | Some(ParentMatchStatus::Shadowed) => Some("ancestor-provided".to_string()),
-                    Some(ParentMatchStatus::Ambiguous) => {
-                        Some("ambiguous parent requirement".to_string())
-                    }
-                    Some(ParentMatchStatus::UnsatisfiedRoot)
-                    | Some(ParentMatchStatus::UnsatisfiedIntermediate) => {
-                        Some("unsatisfied parent requirement".to_string())
+                    Some(outcomes) => {
+                        let has_satisfied = outcomes.iter().any(|outcome| {
+                            matches!(
+                                outcome.status,
+                                ParentMatchStatus::SatisfiedParent
+                                    | ParentMatchStatus::SatisfiedIntermediate
+                                    | ParentMatchStatus::Shadowed
+                            )
+                        });
+                        let has_unsatisfied = outcomes.iter().any(|outcome| {
+                            matches!(
+                                outcome.status,
+                                ParentMatchStatus::UnsatisfiedRoot
+                                    | ParentMatchStatus::UnsatisfiedIntermediate
+                                    | ParentMatchStatus::Ambiguous
+                            )
+                        });
+                        if has_satisfied && has_unsatisfied {
+                            Some("ambiguous parent requirement".to_string())
+                        } else if has_satisfied {
+                            Some("ancestor-provided".to_string())
+                        } else {
+                            Some("unsatisfied parent requirement".to_string())
+                        }
                     }
                     None => Some("unsatisfied parent requirement".to_string()),
                 };

@@ -4,7 +4,7 @@ use tower_lsp::lsp_types::{
     Position as LspPosition, Range as LspRange,
 };
 
-use crate::parent_matching::{ParentMatchStatus, match_parent_requirements};
+use crate::parent_matching::{ParentMatchStatus, aggregate_parent_requirements};
 use crate::{LineIndex, snapshot::DocumentSnapshot};
 use crate::{
     NameResolutionKind,
@@ -61,80 +61,85 @@ pub fn instantiation_diagnostics_for_snapshot(snapshot: &DocumentSnapshot) -> Ve
         Err(_) => return Vec::new(),
     };
 
-    match_parent_requirements(snapshot)
-        .into_iter()
-        .filter(|item| {
+    let mut diagnostics = Vec::new();
+    for aggregate in aggregate_parent_requirements(snapshot) {
+        let statuses = aggregate
+            .outcomes
+            .iter()
+            .map(|outcome| outcome.status)
+            .collect::<Vec<_>>();
+        let ambiguous = statuses.contains(&ParentMatchStatus::Ambiguous);
+        let unsatisfied = statuses.iter().any(|status| {
             matches!(
-                item.status,
+                status,
                 ParentMatchStatus::UnsatisfiedRoot
                     | ParentMatchStatus::UnsatisfiedIntermediate
                     | ParentMatchStatus::Ambiguous
             )
-        })
-        .filter_map(|item| {
-            let range = index
-                .range_from_offsets(
-                    u32::from(item.child_use.start()) as usize,
-                    u32::from(item.child_use.end()) as usize,
-                )
-                .ok()?;
-            let related_information = item
-                .use_ranges
-                .iter()
-                .filter_map(|related| {
-                    let range = index
-                        .range_from_offsets(
-                            u32::from(related.start()) as usize,
-                            u32::from(related.end()) as usize,
-                        )
-                        .ok()?;
-                    Some(DiagnosticRelatedInformation {
-                        location: Location {
-                            uri: uri.clone(),
-                            range: LspRange {
-                                start: LspPosition::new(range.start.line, range.start.character),
-                                end: LspPosition::new(range.end.line, range.end.character),
-                            },
+        });
+        if !unsatisfied {
+            continue;
+        }
+        let Ok(range) = index.range_from_offsets(
+            u32::from(aggregate.child_use.start()) as usize,
+            u32::from(aggregate.child_use.end()) as usize,
+        ) else {
+            continue;
+        };
+        let related_information = aggregate
+            .use_ranges
+            .iter()
+            .filter_map(|related| {
+                let range = index
+                    .range_from_offsets(
+                        u32::from(related.start()) as usize,
+                        u32::from(related.end()) as usize,
+                    )
+                    .ok()?;
+                Some(DiagnosticRelatedInformation {
+                    location: Location {
+                        uri: uri.clone(),
+                        range: LspRange {
+                            start: LspPosition::new(range.start.line, range.start.character),
+                            end: LspPosition::new(range.end.line, range.end.character),
                         },
-                        message: format!("`{}` is required from an ancestor scope", item.name),
-                    })
-                })
-                .collect::<Vec<_>>();
-
-            Some(Diagnostic::new(
-                LspRange {
-                    start: LspPosition::new(range.start.line, range.start.character),
-                    end: LspPosition::new(range.end.line, range.end.character),
-                },
-                Some(DiagnosticSeverity::ERROR),
-                Some(NumberOrString::String(
-                    if item.status == ParentMatchStatus::Ambiguous {
-                        "AmbiguousParentRequirement".to_string()
-                    } else {
-                        "MissingParentRequirement".to_string()
                     },
-                )),
-                Some("enaml".to_string()),
-                if item.status == ParentMatchStatus::Ambiguous {
-                    format!(
-                        "Required parent name `{}` is ambiguous across concrete roots",
-                        item.name
-                    )
-                } else {
-                    format!(
-                        "Required parent name `{}` is not provided by this instantiation",
-                        item.name
-                    )
-                },
-                if related_information.is_empty() {
-                    None
-                } else {
-                    Some(related_information)
-                },
-                None,
-            ))
-        })
-        .collect()
+                    message: format!("`{}` is required from an ancestor scope", aggregate.name),
+                })
+            })
+            .collect::<Vec<_>>();
+        diagnostics.push(Diagnostic::new(
+            LspRange {
+                start: LspPosition::new(range.start.line, range.start.character),
+                end: LspPosition::new(range.end.line, range.end.character),
+            },
+            Some(DiagnosticSeverity::ERROR),
+            Some(NumberOrString::String(if ambiguous {
+                "AmbiguousParentRequirement".to_string()
+            } else {
+                "MissingParentRequirement".to_string()
+            })),
+            Some("enaml".to_string()),
+            if ambiguous {
+                format!(
+                    "Required parent name `{}` is ambiguous across concrete roots",
+                    aggregate.name
+                )
+            } else {
+                format!(
+                    "Required parent name `{}` is not provided by this instantiation",
+                    aggregate.name
+                )
+            },
+            if related_information.is_empty() {
+                None
+            } else {
+                Some(related_information)
+            },
+            None,
+        ));
+    }
+    diagnostics
 }
 
 pub fn dynamic_diagnostics_for_snapshot(
