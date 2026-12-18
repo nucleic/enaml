@@ -160,13 +160,9 @@ mod tests {
                 index.construction_counters.scope_nodes_visited
                     <= index.scopes.len().saturating_add(line_count)
             );
+            assert!(index.construction_counters.tokens_indexed <= line_count.saturating_mul(30));
             assert!(
-                index.construction_counters.tokens_indexed
-                    <= line_count.saturating_mul(30)
-            );
-            assert!(
-                index.construction_counters.secondary_declaration_lookup
-                    <= index.symbols.len()
+                index.construction_counters.secondary_declaration_lookup <= index.symbols.len()
             );
 
             eprintln!(

@@ -155,12 +155,10 @@ mod tests {
             "external = 1\nitem = 10\ndef f(value=external):\n    pass\nvalues = [item for item in item]\n",
         );
 
-        let default_location =
-            definition_for_position(&snapshot, Position::new(2, 14)).unwrap();
+        let default_location = definition_for_position(&snapshot, Position::new(2, 14)).unwrap();
         assert_eq!(default_location.range.start.line, 0);
 
-        let iterable_location =
-            definition_for_position(&snapshot, Position::new(4, 29)).unwrap();
+        let iterable_location = definition_for_position(&snapshot, Position::new(4, 29)).unwrap();
         assert_eq!(iterable_location.range.start.line, 1);
     }
 

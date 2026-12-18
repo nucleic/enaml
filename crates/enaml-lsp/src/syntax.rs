@@ -41,6 +41,22 @@ pub struct OwnedSyntaxRecord {
 }
 
 pub fn direct_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
+    if matches!(
+        node.kind(),
+        SyntaxKind::StorageExpr | SyntaxKind::ConstExpr | SyntaxKind::AliasExpr
+    ) {
+        let mut saw_keyword = false;
+        for element in node.children_with_tokens() {
+            if let NodeOrToken::Token(token) = &element {
+                if saw_keyword && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
+                    return Some((token.text().to_string(), token.text_range()));
+                }
+                if matches!(token.text(), "attr" | "event" | "const" | "alias") {
+                    saw_keyword = true;
+                }
+            }
+        }
+    }
     let mut saw_keyword = false;
     for element in node.children_with_tokens() {
         if let NodeOrToken::Token(token) = &element
@@ -81,13 +97,20 @@ pub fn direct_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
 
 pub fn direct_parameter_names(node: &SyntaxNode) -> Vec<(String, TextRange)> {
     let mut names = Vec::new();
-    for descendant in node.descendants() {
-        if !matches!(
+    let mut candidates = Vec::new();
+    if matches!(
+        node.kind(),
+        SyntaxKind::Param | SyntaxKind::VarargParam | SyntaxKind::KwargParam
+    ) {
+        candidates.push(node.clone());
+    }
+    candidates.extend(node.descendants().filter(|descendant| {
+        matches!(
             descendant.kind(),
             SyntaxKind::Param | SyntaxKind::VarargParam | SyntaxKind::KwargParam
-        ) {
-            continue;
-        }
+        )
+    }));
+    for descendant in candidates {
         for element in descendant.children_with_tokens() {
             if let NodeOrToken::Token(token) = element
                 && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
@@ -128,6 +151,21 @@ pub fn bound_target_names(node: &SyntaxNode) -> Vec<(String, TextRange)> {
         }) && !result.iter().any(|(_, existing)| *existing == range)
         {
             result.push((name, range));
+        }
+    }
+    if result.is_empty() {
+        for element in node.children_with_tokens() {
+            match element {
+                NodeOrToken::Token(token)
+                    if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+                {
+                    if !result.iter().any(|(_, range)| *range == token.text_range()) {
+                        result.push((token.text().to_string(), token.text_range()));
+                    }
+                }
+                NodeOrToken::Node(child) if child.kind() == SyntaxKind::OperatorExpr => break,
+                _ => {}
+            }
         }
     }
     result
@@ -375,6 +413,19 @@ mod tests {
     use super::{OwnedSyntaxKind, make_pointer, records, resolve_pointer};
     use crate::DocumentSnapshot;
     use enaml_parser::parse;
+    use enaml_syntax::SyntaxKind;
+
+    #[test]
+    fn direct_name_extracts_keyword_named_storage() {
+        let parsed = parse("enamldef Main(Window):\n    attr event: str\n");
+        let storage = parsed
+            .syntax()
+            .descendants()
+            .find(|node| node.kind() == SyntaxKind::StorageExpr)
+            .unwrap();
+        let name = super::direct_name(&storage).unwrap();
+        assert_eq!(name.0, "event");
+    }
 
     #[test]
     fn facade_returns_owned_records_without_live_nodes() {

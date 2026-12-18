@@ -2562,9 +2562,9 @@ enamldef MainB(Window):
         let array = highlights.as_array().expect("highlight array");
         assert_eq!(array.len(), 2);
         assert!(
-            array.iter().any(|highlight| {
-                highlight["range"]["start"]["line"] == 1
-            })
+            array
+                .iter()
+                .any(|highlight| { highlight["range"]["start"]["line"] == 1 })
         );
     }
 

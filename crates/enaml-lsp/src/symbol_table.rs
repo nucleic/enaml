@@ -187,12 +187,11 @@ impl SymbolTable {
                 let relative = absolute.saturating_sub(start);
                 match scope.kind {
                     ScopeKind::PythonFunction | ScopeKind::DeclarativeFunction => {
-                        if let Some(colon) = text.find(':') {
-                            if relative <= colon {
-                                if let Some(parent) = scope.parent {
-                                    return Some(parent);
-                                }
-                            }
+                        if let Some(colon) = text.find(':')
+                            && relative <= colon
+                            && let Some(parent) = scope.parent
+                        {
+                            return Some(parent);
                         }
                     }
                     ScopeKind::Comprehension => {
@@ -212,10 +211,11 @@ impl SymbolTable {
                                         .map(|distance| iterable_start + distance)
                                 })
                                 .unwrap_or(text.len());
-                            if relative >= iterable_start && relative <= iterable_end {
-                                if let Some(parent) = scope.parent {
-                                    return Some(parent);
-                                }
+                            if relative >= iterable_start
+                                && relative <= iterable_end
+                                && let Some(parent) = scope.parent
+                            {
+                                return Some(parent);
                             }
                         }
                     }
