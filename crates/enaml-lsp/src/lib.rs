@@ -38,6 +38,7 @@ pub use symbol_table::{
 };
 pub use parent_scope::{
     ParentRequirement, ParentScopeContract, infer_parent_scope_contracts,
+    is_ancestor_requirement,
 };
 pub use uri::{path_to_uri, uri_to_path};
 

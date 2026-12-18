@@ -171,9 +171,34 @@ pub fn infer_parent_scope_contracts(
     contracts
 }
 
+pub fn is_ancestor_requirement(
+    snapshot: &DocumentSnapshot,
+    name: &str,
+    offset: usize,
+) -> bool {
+    let contracts = infer_parent_scope_contracts(snapshot);
+    let Some(offset) = u32::try_from(offset).ok() else {
+        return false;
+    };
+    for contract in &contracts {
+        for requirement in &contract.requirements {
+            if requirement.name != name {
+                continue;
+            }
+            if requirement.use_ranges.iter().any(|range| {
+                u32::from(range.start()) <= offset
+                    && offset <= u32::from(range.end())
+            }) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
-    use super::infer_parent_scope_contracts;
+    use super::{infer_parent_scope_contracts, is_ancestor_requirement};
     use crate::snapshot::DocumentSnapshot;
 
     #[test]
@@ -225,5 +250,24 @@ mod tests {
 
         assert_eq!(contracts.len(), 1);
         assert!(contracts[0].requirements.is_empty());
+    }
+
+    #[test]
+    fn only_model_requirement_uses_are_conservative_at_definition() {
+        let source = r#"enamldef ChildView(Label):
+    text << model.title
+    tooltip << model.description
+"#;
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            4,
+            source,
+        );
+
+        let model_offset = source.find("model").unwrap();
+        assert!(is_ancestor_requirement(&snapshot, "model", model_offset));
+
+        let title_offset = source.find("title").unwrap();
+        assert!(!is_ancestor_requirement(&snapshot, "title", title_offset));
     }
 }
