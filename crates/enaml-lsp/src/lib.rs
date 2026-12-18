@@ -18,6 +18,7 @@ pub mod parent_scope;
 pub mod metadata;
 pub mod signature_help;
 pub mod document_links;
+pub mod inlay_hints;
 pub mod project_aliases;
 pub mod project_discovery;
 pub mod project_hierarchy;
@@ -69,6 +70,7 @@ pub use project_hierarchy::{HierarchyLocation, type_hierarchy};
 pub use project_imports::{ImportResolution, resolve_project_import_indexed};
 pub use signature_help::signature_help_for_position;
 pub use document_links::document_links;
+pub use inlay_hints::inlay_hints;
 pub use project_index::{
     ExportKind, ExportSymbol, FileExport, PROJECT_INDEX_SCHEMA_VERSION, ProjectCacheError,
     ProjectImport, ProjectIndex, ProjectIndexCache, ProjectOccurrence,

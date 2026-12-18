@@ -148,3 +148,10 @@ def test_dynamic_diagnostics_mode_setting(package):
     setting = properties["enaml-lsp.diagnosticsMode"]
     assert setting["default"] == "normal"
     assert setting["enum"] == ["normal", "strict"]
+
+
+def test_inlay_hints_setting_defaults_off(package):
+    properties = package["contributes"]["configuration"]["properties"]
+    setting = properties["enaml-lsp.inlayHints"]
+    assert setting["type"] == "boolean"
+    assert setting["default"] is False

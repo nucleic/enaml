@@ -54,6 +54,11 @@
           ],
           "default": "normal",
           "description": "Controls optional conservative dynamic-name hints."
+        },
+        "enaml-lsp.inlayHints": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable static type and parent-provider inlay hints."
         }
       }
     },
