@@ -163,6 +163,7 @@ fn configured_target_version(
 pub struct AnalysisBarrier {
     entered: tokio::sync::Semaphore,
     release: tokio::sync::Semaphore,
+    blocking_release: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
     enabled: AtomicBool,
 }
 
@@ -172,6 +173,10 @@ impl AnalysisBarrier {
         Self {
             entered: tokio::sync::Semaphore::new(0),
             release: tokio::sync::Semaphore::new(0),
+            blocking_release: std::sync::Arc::new((
+                std::sync::Mutex::new(false),
+                std::sync::Condvar::new(),
+            )),
             enabled: AtomicBool::new(false),
         }
     }
@@ -191,15 +196,23 @@ impl AnalysisBarrier {
 
     pub fn release(&self) {
         self.release.add_permits(1);
+        let (lock, condvar) = &*self.blocking_release;
+        let mut released = lock.lock().unwrap();
+        *released = true;
+        condvar.notify_all();
     }
 
-    async fn pause(&self) {
+    fn pause_blocking(&self) {
         if !self.enabled.load(Ordering::SeqCst) {
             return;
         }
         self.entered.add_permits(1);
-        let permit = self.release.acquire().await.unwrap();
-        permit.forget();
+        let (lock, condvar) = &*self.blocking_release;
+        let mut released = lock.lock().unwrap();
+        while !*released {
+            released = condvar.wait(released).unwrap();
+        }
+        *released = false;
     }
 }
 
@@ -281,26 +294,90 @@ impl ProtocolServer {
             .unwrap_or(0)
     }
 
-    async fn snapshot_is_current(
-        &self,
-        uri: &str,
-        snapshot: &DocumentSnapshot,
-        generation: u64,
-    ) -> bool {
-        if self.shutdown_received.load(Ordering::SeqCst)
-            || generation != self.document_generation(uri).await
-        {
-            return false;
-        }
-        self.documents.read().await.get(uri).is_some_and(|current| {
-            current.version() == snapshot.version() && current.text() == snapshot.text()
-        })
-    }
-
     async fn increment_document_generation(&self, uri: &str) {
         let mut generations = self.document_generations.write().await;
         let generation = generations.entry(uri.to_string()).or_insert(0);
         *generation = generation.saturating_add(1);
+    }
+
+    async fn run_blocking_analysis<T, F>(
+        &self,
+        uri: &str,
+        snapshot: DocumentSnapshot,
+        generation: u64,
+        analysis: F,
+    ) -> Option<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&DocumentSnapshot) -> T + Send + 'static,
+    {
+        let uri = uri.to_string();
+        let shutdown = Arc::clone(&self.shutdown_received);
+        let documents = Arc::clone(&self.documents);
+        let generations = Arc::clone(&self.document_generations);
+        #[cfg(test)]
+        let barrier = self.analysis_barrier.clone();
+
+        let task = tokio::task::spawn_blocking(move || {
+            #[cfg(test)]
+            if let Some(barrier) = barrier {
+                barrier.pause_blocking();
+            }
+
+            if shutdown.load(Ordering::SeqCst) {
+                return None;
+            }
+            if generations
+                .try_read()
+                .ok()
+                .and_then(|map| map.get(&uri).copied())
+                .unwrap_or(0)
+                != generation
+            {
+                return None;
+            }
+            if documents
+                .try_read()
+                .ok()
+                .and_then(|store| store.get(&uri).cloned())
+                .is_none_or(|current| {
+                    current.version() != snapshot.version()
+                        || current.text() != snapshot.text()
+                        || current.target_version() != snapshot.target_version()
+                })
+            {
+                return None;
+            }
+
+            let result = analysis(&snapshot);
+
+            if shutdown.load(Ordering::SeqCst) {
+                return None;
+            }
+            if generations
+                .try_read()
+                .ok()
+                .and_then(|map| map.get(&uri).copied())
+                .unwrap_or(0)
+                != generation
+            {
+                return None;
+            }
+            if documents
+                .try_read()
+                .ok()
+                .and_then(|store| store.get(&uri).cloned())
+                .is_none_or(|current| {
+                    current.version() != snapshot.version()
+                        || current.text() != snapshot.text()
+                        || current.target_version() != snapshot.target_version()
+                })
+            {
+                return None;
+            }
+            Some(result)
+        });
+        task.await.ok().flatten()
     }
 
     async fn record_semantic_change(&self, uri: &str, snapshot: &DocumentSnapshot) {
@@ -355,42 +432,19 @@ impl ProtocolServer {
         let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
         if let Some(snapshot) = snapshot {
             let document_generation = self.document_generation(uri.as_str()).await;
-            #[cfg(test)]
-            if let Some(barrier) = &self.analysis_barrier {
-                barrier.pause().await;
-            }
-            if self.shutdown_received.load(Ordering::SeqCst)
-                || document_generation != self.document_generation(uri.as_str()).await
+            if let Some(diagnostics) = self
+                .run_blocking_analysis(
+                    uri.as_str(),
+                    snapshot.clone(),
+                    document_generation,
+                    |snapshot| diagnostics_for_snapshot(snapshot),
+                )
+                .await
             {
-                return;
+                self.client
+                    .publish_diagnostics(uri, diagnostics, Some(snapshot.version() as i32))
+                    .await;
             }
-            let diagnostics = diagnostics_for_snapshot(&snapshot);
-            let _lifecycle = self.lifecycle.lock().await;
-            if self.shutdown_received.load(Ordering::SeqCst)
-                || document_generation != self.document_generation(uri.as_str()).await
-            {
-                return;
-            }
-            let documents = self.documents.read().await;
-            let is_current = documents.get(uri.as_str()).is_some_and(|current| {
-                current.version() == snapshot.version()
-                    && current.text() == snapshot.text()
-                    && document_generation
-                        == self
-                            .document_generations
-                            .try_read()
-                            .ok()
-                            .and_then(|generations| generations.get(uri.as_str()).copied())
-                            .unwrap_or(0)
-                    && !self.shutdown_received.load(Ordering::SeqCst)
-            });
-            drop(documents);
-            if !is_current {
-                return;
-            }
-            self.client
-                .publish_diagnostics(uri, diagnostics, Some(snapshot.version() as i32))
-                .await;
         }
     }
 }
@@ -661,19 +715,15 @@ impl LanguageServer for ProtocolServer {
             return Ok(None);
         };
         let document_generation = self.document_generation(uri.as_str()).await;
-        #[cfg(test)]
-        if let Some(barrier) = &self.analysis_barrier {
-            barrier.pause().await;
+        let symbols = self
+            .run_blocking_analysis(uri.as_str(), snapshot, document_generation, |snapshot| {
+                document_symbols(snapshot)
+            })
+            .await;
+        match symbols {
+            Some(symbols) => Ok(Some(DocumentSymbolResponse::Nested(symbols))),
+            None => Err(tower_lsp::jsonrpc::Error::request_cancelled()),
         }
-        if !self
-            .snapshot_is_current(uri.as_str(), &snapshot, document_generation)
-            .await
-        {
-            return Err(tower_lsp::jsonrpc::Error::request_cancelled());
-        }
-        Ok(Some(DocumentSymbolResponse::Nested(document_symbols(
-            &snapshot,
-        ))))
     }
 
     async fn selection_range(
@@ -686,17 +736,19 @@ impl LanguageServer for ProtocolServer {
             return Ok(None);
         };
         let document_generation = self.document_generation(uri.as_str()).await;
-        #[cfg(test)]
-        if let Some(barrier) = &self.analysis_barrier {
-            barrier.pause().await;
+        let positions = params.positions;
+        let ranges = self
+            .run_blocking_analysis(
+                uri.as_str(),
+                snapshot,
+                document_generation,
+                move |snapshot| selection_ranges(snapshot, &positions),
+            )
+            .await;
+        match ranges {
+            Some(ranges) => Ok(Some(ranges)),
+            None => Err(tower_lsp::jsonrpc::Error::request_cancelled()),
         }
-        if !self
-            .snapshot_is_current(uri.as_str(), &snapshot, document_generation)
-            .await
-        {
-            return Err(tower_lsp::jsonrpc::Error::request_cancelled());
-        }
-        Ok(Some(selection_ranges(&snapshot, &params.positions)))
     }
 
     async fn folding_range(&self, params: FoldingRangeParams) -> Result<Option<Vec<FoldingRange>>> {
@@ -706,17 +758,15 @@ impl LanguageServer for ProtocolServer {
             return Ok(None);
         };
         let document_generation = self.document_generation(uri.as_str()).await;
-        #[cfg(test)]
-        if let Some(barrier) = &self.analysis_barrier {
-            barrier.pause().await;
+        let ranges = self
+            .run_blocking_analysis(uri.as_str(), snapshot, document_generation, |snapshot| {
+                folding_ranges(snapshot)
+            })
+            .await;
+        match ranges {
+            Some(ranges) => Ok(Some(ranges)),
+            None => Err(tower_lsp::jsonrpc::Error::request_cancelled()),
         }
-        if !self
-            .snapshot_is_current(uri.as_str(), &snapshot, document_generation)
-            .await
-        {
-            return Err(tower_lsp::jsonrpc::Error::request_cancelled());
-        }
-        Ok(Some(folding_ranges(&snapshot)))
     }
 
     async fn document_highlight(
@@ -730,20 +780,19 @@ impl LanguageServer for ProtocolServer {
             return Ok(None);
         };
         let document_generation = self.document_generation(uri.as_str()).await;
-        #[cfg(test)]
-        if let Some(barrier) = &self.analysis_barrier {
-            barrier.pause().await;
+        let position = position_params.position;
+        let highlights = self
+            .run_blocking_analysis(
+                uri.as_str(),
+                snapshot,
+                document_generation,
+                move |snapshot| document_highlights(snapshot, position),
+            )
+            .await;
+        match highlights {
+            Some(highlights) => Ok(Some(highlights)),
+            None => Err(tower_lsp::jsonrpc::Error::request_cancelled()),
         }
-        if !self
-            .snapshot_is_current(uri.as_str(), &snapshot, document_generation)
-            .await
-        {
-            return Err(tower_lsp::jsonrpc::Error::request_cancelled());
-        }
-        Ok(Some(document_highlights(
-            &snapshot,
-            position_params.position,
-        )))
     }
 
     async fn semantic_tokens_range(
@@ -756,19 +805,19 @@ impl LanguageServer for ProtocolServer {
             return Ok(None);
         };
         let document_generation = self.document_generation(uri.as_str()).await;
-        #[cfg(test)]
-        if let Some(barrier) = &self.analysis_barrier {
-            barrier.pause().await;
+        let range = params.range;
+        let ranged = self
+            .run_blocking_analysis(
+                uri.as_str(),
+                snapshot,
+                document_generation,
+                move |snapshot| range_semantic_tokens(snapshot, range),
+            )
+            .await;
+        match ranged {
+            Some(tokens) => Ok(Some(SemanticTokensRangeResult::Tokens(tokens))),
+            None => Err(tower_lsp::jsonrpc::Error::request_cancelled()),
         }
-        if !self
-            .snapshot_is_current(uri.as_str(), &snapshot, document_generation)
-            .await
-        {
-            return Err(tower_lsp::jsonrpc::Error::request_cancelled());
-        }
-        Ok(Some(SemanticTokensRangeResult::Tokens(
-            range_semantic_tokens(&snapshot, params.range),
-        )))
     }
 
     async fn semantic_tokens_full(
@@ -781,40 +830,15 @@ impl LanguageServer for ProtocolServer {
             return Err(tower_lsp::jsonrpc::Error::request_cancelled());
         };
         let document_generation = self.document_generation(uri.as_str()).await;
-        #[cfg(test)]
-        if let Some(barrier) = &self.analysis_barrier {
-            barrier.pause().await;
+        let tokens = self
+            .run_blocking_analysis(uri.as_str(), snapshot, document_generation, |snapshot| {
+                full_semantic_tokens(snapshot)
+            })
+            .await;
+        match tokens {
+            Some(tokens) => Ok(Some(SemanticTokensResult::Tokens(tokens))),
+            None => Err(tower_lsp::jsonrpc::Error::request_cancelled()),
         }
-        if self.shutdown_received.load(Ordering::SeqCst)
-            || document_generation != self.document_generation(uri.as_str()).await
-        {
-            return Err(tower_lsp::jsonrpc::Error::request_cancelled());
-        }
-        let tokens = full_semantic_tokens(&snapshot);
-        let _lifecycle = self.lifecycle.lock().await;
-        if self.shutdown_received.load(Ordering::SeqCst)
-            || document_generation != self.document_generation(uri.as_str()).await
-        {
-            return Err(tower_lsp::jsonrpc::Error::request_cancelled());
-        }
-        let documents = self.documents.read().await;
-        let is_current = documents.get(uri.as_str()).is_some_and(|current| {
-            current.version() == snapshot.version()
-                && current.text() == snapshot.text()
-                && document_generation
-                    == self
-                        .document_generations
-                        .try_read()
-                        .ok()
-                        .and_then(|generations| generations.get(uri.as_str()).copied())
-                        .unwrap_or(0)
-                && !self.shutdown_received.load(Ordering::SeqCst)
-        });
-        drop(documents);
-        if !is_current {
-            return Err(tower_lsp::jsonrpc::Error::request_cancelled());
-        }
-        Ok(Some(SemanticTokensResult::Tokens(tokens)))
     }
 }
 
@@ -1286,6 +1310,7 @@ mod tower_lsp_tests {
             .params(json!({"id":2}))
             .finish();
         let _ = service.ready().await.unwrap().call(cancel).await;
+        barrier.release();
         let response = semantic_task.await.unwrap();
         assert!(matches!(
             response,
