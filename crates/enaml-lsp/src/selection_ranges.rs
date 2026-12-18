@@ -65,6 +65,16 @@ pub fn selection_ranges(
     positions: &[LspPosition],
 ) -> Vec<SelectionRange> {
     let index = LineIndex::new(snapshot.text());
+    if positions.iter().any(|position| {
+        index
+            .position_to_offset(crate::Position {
+                line: position.line,
+                character: position.character,
+            })
+            .is_err()
+    }) {
+        return Vec::new();
+    }
     selection_ranges_for_positions(&index, snapshot, positions)
 }
 
@@ -205,5 +215,13 @@ mod tests {
         let ranges = selection_ranges(&snapshot, &[Position::new(0, 2), Position::new(1, 0)]);
         assert_eq!(ranges.len(), 2);
         assert!(ranges[0].range.start.character <= 2);
+    }
+
+    #[test]
+    fn out_of_range_positions_return_empty() {
+        let snapshot =
+            DocumentSnapshot::new("file:///tmp/Main.enaml", 4, "enamldef Main(Window):\n");
+        assert!(selection_ranges(&snapshot, &[Position::new(99, 99)]).is_empty());
+        assert!(selection_ranges(&snapshot, &[Position::new(0, 999)]).is_empty());
     }
 }

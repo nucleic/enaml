@@ -12,7 +12,10 @@
     "read": [3, 16, 5]
   },
   "selection_position": [3, 12],
-  "folding_starts": [0, 2],
+  "folding": [
+    [0, 3],
+    [2, 3]
+  ],
   "range": {
     "start": [1, 4],
     "end": [3, 17]

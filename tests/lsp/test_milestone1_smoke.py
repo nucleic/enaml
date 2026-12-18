@@ -50,6 +50,21 @@ def flatten_symbols(symbols):
     return result
 
 
+def decode_semantic_tokens(data):
+    line = 0
+    start = 0
+    decoded = []
+    for index in range(0, len(data), 5):
+        delta_line, delta_start, length, token_type, modifiers = data[index:index + 5]
+        if delta_line != 0:
+            line += delta_line
+            start = delta_start
+        else:
+            start = delta_start if index == 0 else start + delta_start
+        decoded.append((line, start, length, token_type, modifiers))
+    return decoded
+
+
 def test_milestone1_executable_document_feature_transcript():
     cargo = os.environ.get("CARGO", "cargo")
     build = subprocess.run(
@@ -151,6 +166,8 @@ def test_milestone1_executable_document_feature_transcript():
     selection = read_until_id(process.stdout, 3)["result"][0]
     assert selection["range"]["start"]["line"] == 3
     assert selection["parent"] is not None
+    parent = selection["parent"]
+    assert parent["range"]["start"]["line"] in (2, 3)
 
     send_frame(
         process.stdin,
@@ -162,7 +179,11 @@ def test_milestone1_executable_document_feature_transcript():
         },
     )
     folds = read_until_id(process.stdout, 4)["result"]
-    assert set(META["folding_starts"]).issubset({fold["startLine"] for fold in folds})
+    exact_folds = sorted(
+        (fold["startLine"], fold["endLine"])
+        for fold in folds
+    )
+    assert exact_folds == sorted(tuple(pair) for pair in META["folding"])
 
     send_frame(
         process.stdin,
@@ -177,6 +198,7 @@ def test_milestone1_executable_document_feature_transcript():
         },
     )
     highlights = read_until_id(process.stdout, 5)["result"]
+    assert len(highlights) == 2
     write = META["highlight"]["write"]
     read = META["highlight"]["read"]
     assert any(
@@ -204,6 +226,7 @@ def test_milestone1_executable_document_feature_transcript():
     full = read_until_id(process.stdout, 6)["result"]
     assert full["data"]
     assert len(full["data"]) % 5 == 0
+    full_decoded = decode_semantic_tokens(full["data"])
 
     send_frame(
         process.stdin,
@@ -223,9 +246,119 @@ def test_milestone1_executable_document_feature_transcript():
     ranged = read_until_id(process.stdout, 7)["result"]
     assert ranged["data"]
     assert len(ranged["data"]) % 5 == 0
+    ranged_decoded = decode_semantic_tokens(ranged["data"])
+    full_intersection = [
+        token
+        for token in full_decoded
+        if token[0] > 1
+        and token[0] < 3
+        or (
+            token[0] == 1
+            and token[1] + token[2] > 4
+        )
+        or (
+            token[0] == 3
+            and token[1] < 17
+        )
+    ]
+    assert ranged_decoded == full_intersection
 
-    send_frame(process.stdin, {"jsonrpc": "2.0", "id": 8, "method": "shutdown"})
-    assert read_until_id(process.stdout, 8)["id"] == 8
+    send_frame(
+        process.stdin,
+        {
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "textDocument/selectionRange",
+            "params": {
+                "textDocument": {"uri": META["uri"]},
+                "positions": [{"line": 99, "character": 99}],
+            },
+        },
+    )
+    out_of_range = read_until_id(process.stdout, 8)["result"]
+    assert out_of_range == []
+
+    send_frame(
+        process.stdin,
+        {
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": "file:///tmp/MalformedEOF.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": "def outer():\r\n    if True:\r\n        pass\r\n",
+                }
+            },
+        },
+    )
+    send_frame(
+        process.stdin,
+        {
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "textDocument/foldingRange",
+            "params": {"textDocument": {"uri": "file:///tmp/MalformedEOF.enaml"}},
+        },
+    )
+    malformed_folds = read_until_id(process.stdout, 9)["result"]
+    assert [(fold["startLine"], fold["endLine"]) for fold in malformed_folds] == [(0, 2), (1, 2)]
+
+    send_frame(
+        process.stdin,
+        {
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": {"uri": META["uri"], "version": 2},
+                "contentChanges": [{"text": "enamldef MainWindow(Window):\r\n    attr title: str\r\n"}],
+            },
+        },
+    )
+    send_frame(
+        process.stdin,
+        {
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": {"uri": META["uri"], "version": 3},
+                "contentChanges": [{"text": "enamldef MainWindow(Window):\r\n    attr title: str\r\n    text << \"😀title\"\r\n"}],
+            },
+        },
+    )
+    send_frame(
+        process.stdin,
+        {
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "textDocument/semanticTokens/full",
+            "params": {"textDocument": {"uri": META["uri"]}},
+        },
+    )
+    latest = read_until_id(process.stdout, 10)["result"]
+    assert latest["resultId"] == "3"
+    assert latest["data"]
+
+    send_frame(
+        process.stdin,
+        {
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "textDocument/semanticTokens/full",
+            "params": {"textDocument": {"uri": META["uri"]}},
+        },
+    )
+    send_frame(
+        process.stdin,
+        {"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {"id": 12}},
+    )
+    cancelled = read_until_id(process.stdout, 12)
+    if cancelled is not None:
+        assert cancelled.get("error", {}).get("code") == -32800
+
+    send_frame(process.stdin, {"jsonrpc": "2.0", "id": 13, "method": "shutdown"})
+    assert read_until_id(process.stdout, 13)["id"] == 13
     send_frame(process.stdin, {"jsonrpc": "2.0", "method": "exit", "params": None})
     process.stdin.close()
     assert process.wait(timeout=10) == 0
