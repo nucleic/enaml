@@ -13,7 +13,8 @@ use tower_lsp::lsp_types::{
     DocumentHighlightParams, DocumentSymbolParams, DocumentSymbolResponse, FoldingRange,
     FoldingRangeParams, FoldingRangeProviderCapability, InitializeParams, InitializeResult,
     GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverParams, HoverProviderCapability,
-    InitializedParams, OneOf, SelectionRange, SelectionRangeParams,
+    CompletionOptions, CompletionParams, CompletionResponse, InitializedParams, OneOf,
+    SelectionRange, SelectionRangeParams,
     SelectionRangeProviderCapability, SemanticTokensFullOptions, SemanticTokensOptions,
     SemanticTokensParams, SemanticTokensRangeParams, SemanticTokensRangeResult,
     SemanticTokensResult, SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo,
@@ -28,6 +29,7 @@ use crate::diagnostics::{
 use crate::document::DocumentStore;
 use crate::document_highlights::document_highlights;
 use crate::document_symbols::document_symbols;
+use crate::completions::completion_items;
 use crate::definitions::definition_for_position;
 use crate::folding_ranges::folding_ranges;
 use crate::hover::hover_for_position;
@@ -608,6 +610,11 @@ impl LanguageServer for ProtocolServer {
                 text_document_sync: Some(TextDocumentSyncCapability::Kind(
                     TextDocumentSyncKind::FULL,
                 )),
+                completion_provider: Some(CompletionOptions {
+                    resolve_provider: Some(false),
+                    trigger_characters: Some(vec![".".to_string(), ":".to_string()]),
+                    ..CompletionOptions::default()
+                }),
                 document_symbol_provider: Some(OneOf::Left(true)),
                 definition_provider: Some(OneOf::Left(true)),
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
@@ -837,6 +844,33 @@ impl LanguageServer for ProtocolServer {
             self.semantic_refresh_pending.store(false, Ordering::SeqCst);
         }
         self.client.publish_diagnostics(uri, Vec::new(), None).await;
+    }
+
+    async fn completion(
+        &self,
+        params: CompletionParams,
+    ) -> Result<Option<CompletionResponse>> {
+        let uri = params.text_document_position.text_document.uri;
+        let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
+        let Some(snapshot) = snapshot else {
+            return Err(tower_lsp::jsonrpc::Error::invalid_params(
+                "document is not open",
+            ));
+        };
+        let document_generation = self.document_generation(uri.as_str()).await;
+        let position = params.text_document_position.position;
+        let items = self
+            .run_blocking_analysis(
+                uri.as_str(),
+                snapshot,
+                document_generation,
+                move |snapshot, _control| completion_items(snapshot, position),
+            )
+            .await;
+        match items {
+            Some(items) => Ok(Some(CompletionResponse::Array(items))),
+            None => Err(tower_lsp::jsonrpc::Error::request_cancelled()),
+        }
     }
 
     async fn goto_definition(

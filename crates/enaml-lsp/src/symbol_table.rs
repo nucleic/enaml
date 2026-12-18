@@ -86,6 +86,11 @@ pub struct NameResolution {
 }
 
 impl SymbolTable {
+    pub fn scope_at_offset(&self, offset: usize) -> Option<usize> {
+        let offset = u32::try_from(offset).ok()?;
+        self.scope_at(rowan::TextSize::from(offset))
+    }
+
     pub fn resolve(&self, name: &str, offset: usize) -> Option<&SymbolTableSymbol> {
         let offset = u32::try_from(offset).ok()?;
         let mut scope = self.scope_at(rowan::TextSize::from(offset))?;

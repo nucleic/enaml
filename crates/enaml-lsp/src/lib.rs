@@ -7,6 +7,7 @@ pub mod diagnostics;
 pub mod document;
 pub mod document_highlights;
 pub mod document_symbols;
+pub mod completions;
 pub mod definitions;
 pub mod folding_ranges;
 pub mod hover;
@@ -25,6 +26,7 @@ pub use diagnostics::{
 pub use document::{DocumentStore, DocumentStoreError};
 pub use document_highlights::{document_highlights, document_highlights_for_position};
 pub use document_symbols::{document_symbols, top_level_document_symbols};
+pub use completions::{completion_items, completion_items_for_position};
 pub use definitions::{definition_for_position, definition_for_snapshot};
 pub use folding_ranges::{folding_ranges, folding_ranges_for_snapshot};
 pub use hover::{hover_for_position, hover_for_snapshot};
