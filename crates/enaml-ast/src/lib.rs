@@ -105,6 +105,9 @@ impl<'py> AstConversion<'py> {
             SyntaxKind::WithStmt => self.lower_with(node, false),
             SyntaxKind::AsyncWithStmt => self.lower_with(node, true),
             SyntaxKind::TryStmt => self.lower_try(node),
+            SyntaxKind::FunctionDef => self.lower_function(node, false, None),
+            SyntaxKind::AsyncFunctionDef => self.lower_function(node, true, None),
+            SyntaxKind::ClassDef => self.lower_class(node, None),
             other => Err(PySyntaxError::new_err(format!(
                 "unsupported compound statement: {other:?}"
             ))),
@@ -113,8 +116,12 @@ impl<'py> AstConversion<'py> {
 
     fn lower_suite_list(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
         let mut body = Vec::new();
+        let mut pending_decorator: Option<SyntaxNode> = None;
         for child in node.children() {
             match child.kind() {
+                SyntaxKind::DecoratorList => {
+                    pending_decorator = Some(child);
+                }
                 SyntaxKind::SimpleStmtList => {
                     for statement in child.children() {
                         body.push(self.lower_simple_statement(&statement)?);
@@ -128,6 +135,15 @@ impl<'py> AstConversion<'py> {
                 | SyntaxKind::AsyncWithStmt
                 | SyntaxKind::TryStmt => {
                     body.push(self.lower_compound_statement(&child)?);
+                }
+                SyntaxKind::FunctionDef => {
+                    body.push(self.lower_function(&child, false, pending_decorator.take())?);
+                }
+                SyntaxKind::AsyncFunctionDef => {
+                    body.push(self.lower_function(&child, true, pending_decorator.take())?);
+                }
+                SyntaxKind::ClassDef => {
+                    body.push(self.lower_class(&child, pending_decorator.take())?);
                 }
                 _ => {}
             }
@@ -378,6 +394,401 @@ impl<'py> AstConversion<'py> {
             "ExceptHandler",
             &[("type", type_obj), ("name", name), ("body", body)],
             self.semantic_range(node),
+        )
+    }
+
+    fn lower_param_name(&self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let name = node
+            .descendants_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::Ident) => {
+                    Some(token.text().to_string())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| PySyntaxError::new_err("missing parameter name"))?;
+        Ok(name.into_pyobject(self.py)?.into_any())
+    }
+
+    fn lower_arg(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let name = self.lower_param_name(node)?;
+        let annotation_node = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::Annotation);
+        let annotation = if let Some(annotation_node) = annotation_node.as_ref() {
+            annotation_node
+                .children()
+                .find(|child| is_expression_kind(child.kind()))
+                .ok_or_else(|| PySyntaxError::new_err("missing parameter annotation"))
+                .and_then(|child| self.lower_expression(&child))?
+        } else {
+            self.py.None().into_bound(self.py)
+        };
+        let name_token = node
+            .descendants_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token)
+                    if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+                {
+                    Some(token)
+                }
+                _ => None,
+            });
+        let range = if let Some(annotation_node) = annotation_node.as_ref() {
+            if let Some(name_token) = name_token {
+                SourceRange {
+                    start: self.token_range(name_token.text_range()).start,
+                    end: self.semantic_range(annotation_node).end,
+                }
+            } else {
+                self.semantic_range(node)
+            }
+        } else if let Some(name_token) = name_token {
+            self.token_range(name_token.text_range())
+        } else {
+            self.semantic_range(node)
+        };
+        self.constructor(
+            "arg",
+            &[
+                ("arg", name),
+                ("annotation", annotation),
+                ("type_comment", self.py.None().into_bound(self.py)),
+            ],
+            range,
+        )
+    }
+
+    fn lower_param_default(&mut self, node: &SyntaxNode) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let default = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::DefaultValue)
+            .and_then(|default| {
+                default
+                    .children()
+                    .find(|child| is_expression_kind(child.kind()))
+            });
+        match default {
+            Some(default) => Ok(Some(self.lower_expression(&default)?)),
+            None => Ok(None),
+        }
+    }
+
+    fn lower_arguments(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let mut posonlyargs = Vec::new();
+        let mut args = Vec::new();
+        let mut vararg = None;
+        let mut kwonlyargs = Vec::new();
+        let mut kw_defaults = Vec::new();
+        let mut kwarg = None;
+        let mut positional = Vec::new();
+        let mut positional_defaults = Vec::new();
+        let mut saw_star = false;
+        let slash_offset = node
+            .children_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token) if token.kind() == SyntaxKind::Slash => {
+                    Some(token.text_range().start())
+                }
+                _ => None,
+            });
+
+        for element in node.children_with_tokens() {
+            match element {
+                NodeOrToken::Token(token) if token.kind() == SyntaxKind::Star => {
+                    saw_star = true;
+                }
+                NodeOrToken::Node(param) => match param.kind() {
+                    SyntaxKind::Param => {
+                        let arg = self.lower_arg(&param)?;
+                        let default = self.lower_param_default(&param)?;
+                        if saw_star {
+                            kwonlyargs.push(arg);
+                            kw_defaults.push(
+                                default.unwrap_or_else(|| self.py.None().into_bound(self.py)),
+                            );
+                        } else if slash_offset
+                            .is_some_and(|offset| param.text_range().start() < offset)
+                        {
+                            posonlyargs.push(arg);
+                            positional.push(param.clone());
+                            if let Some(default) = default {
+                                positional_defaults.push(Some(default));
+                            } else {
+                                positional_defaults.push(None);
+                            }
+                        } else {
+                            args.push(arg);
+                            positional.push(param.clone());
+                            if let Some(default) = default {
+                                positional_defaults.push(Some(default));
+                            } else {
+                                positional_defaults.push(None);
+                            }
+                        }
+                    }
+                    SyntaxKind::VarargParam => {
+                        vararg = Some(self.lower_arg(&param)?);
+                    }
+                    SyntaxKind::KwargParam => {
+                        kwarg = Some(self.lower_arg(&param)?);
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+
+        let first_default = positional_defaults
+            .iter()
+            .position(Option::is_some)
+            .unwrap_or(positional.len());
+        let defaults = positional_defaults[first_default..]
+            .iter()
+            .map(|default| {
+                default
+                    .clone()
+                    .unwrap_or_else(|| self.py.None().into_bound(self.py))
+            })
+            .collect::<Vec<_>>();
+        let defaults = PyList::new(self.py, defaults)?;
+        let posonlyargs = PyList::new(self.py, posonlyargs)?;
+        let args = PyList::new(self.py, args)?;
+        let kwonlyargs = PyList::new(self.py, kwonlyargs)?;
+        let kw_defaults = PyList::new(self.py, kw_defaults)?;
+
+        self.constructor(
+            "arguments",
+            &[
+                ("posonlyargs", posonlyargs.into_any()),
+                ("args", args.into_any()),
+                (
+                    "vararg",
+                    match vararg {
+                        Some(value) => value,
+                        None => self.py.None().into_bound(self.py),
+                    },
+                ),
+                ("kwonlyargs", kwonlyargs.into_any()),
+                ("kw_defaults", kw_defaults.into_any()),
+                (
+                    "kwarg",
+                    match kwarg {
+                        Some(value) => value,
+                        None => self.py.None().into_bound(self.py),
+                    },
+                ),
+                ("defaults", defaults.into_any()),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_decorators(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let mut decorators = Vec::new();
+        for decorator in node.children() {
+            if decorator.kind() == SyntaxKind::Decorator
+                && let Some(expression) = decorator
+                    .children()
+                    .find(|child| is_expression_kind(child.kind()))
+            {
+                decorators.push(self.lower_expression(&expression)?);
+            }
+        }
+        Ok(PyList::new(self.py, decorators)?.into_any())
+    }
+
+    fn lower_function(
+        &mut self,
+        node: &SyntaxNode,
+        async_function: bool,
+        decorators: Option<SyntaxNode>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let name = node
+            .children_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::Ident) => {
+                    Some(token.text().to_string())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| PySyntaxError::new_err("missing function name"))?;
+        let param_list = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::ParamList)
+            .ok_or_else(|| PySyntaxError::new_err("missing function parameter list"))?;
+        let arguments = self.lower_arguments(&param_list)?;
+        let body = self.lower_suite(node)?;
+        let returns = node
+            .children()
+            .find(|child| is_expression_kind(child.kind()))
+            .map(|child| self.lower_expression(&child))
+            .transpose()?
+            .unwrap_or_else(|| self.py.None().into_bound(self.py));
+        let decorator_list = if let Some(decorators) = decorators {
+            self.lower_decorators(&decorators)?
+        } else {
+            PyList::empty(self.py).into_any()
+        };
+        let constructor = if async_function {
+            "AsyncFunctionDef"
+        } else {
+            "FunctionDef"
+        };
+        let range = self.semantic_range(node);
+        self.constructor(
+            constructor,
+            &[
+                ("name", name.into_pyobject(self.py)?.into_any()),
+                ("args", arguments),
+                ("body", body),
+                ("decorator_list", decorator_list),
+                ("returns", returns),
+                ("type_comment", self.py.None().into_bound(self.py)),
+            ],
+            range,
+        )
+    }
+
+    fn lower_class(
+        &mut self,
+        node: &SyntaxNode,
+        decorators: Option<SyntaxNode>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let name = node
+            .children_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::Ident) => {
+                    Some(token.text().to_string())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| PySyntaxError::new_err("missing class name"))?;
+        let expressions: Vec<_> = node
+            .children()
+            .filter(|child| {
+                is_expression_kind(child.kind()) || child.kind() == SyntaxKind::StarredExpr
+            })
+            .collect();
+
+        let equal = node
+            .children_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token) if token.kind() == SyntaxKind::Equal => Some(token),
+                _ => None,
+            });
+
+        let mut bases = Vec::new();
+        let mut keywords = Vec::new();
+        if let Some(equal) = equal {
+            let equal_start = equal.text_range().start();
+            let mut keyword_name = None;
+            let mut keyword_name_node = None;
+            for expression in &expressions {
+                if expression.text_range().end() <= equal_start {
+                    let text =
+                        expression
+                            .descendants_with_tokens()
+                            .find_map(|element| match element {
+                                NodeOrToken::Token(token)
+                                    if matches!(token.kind(), SyntaxKind::Ident) =>
+                                {
+                                    Some(token.text().to_string())
+                                }
+                                _ => None,
+                            });
+                    keyword_name = text;
+                    keyword_name_node = Some(expression.clone());
+                } else if expression.text_range().start() >= equal.text_range().end() {
+                    keywords.push(self.lower_expression(expression)?);
+                }
+            }
+            if let Some(keyword_name) = keyword_name.as_ref() {
+                let value = keywords.pop();
+                if let Some(value) = value {
+                    let keyword_name = keyword_name.clone().into_pyobject(self.py)?.into_any();
+                    let range = if let (Some(name_node), Some(value_node)) = (
+                        keyword_name_node.as_ref(),
+                        expressions.iter().find(|expression| {
+                            expression.text_range().start() >= equal.text_range().end()
+                        }),
+                    ) {
+                        self.range_cover_nodes(name_node, value_node)
+                    } else {
+                        self.semantic_range(node)
+                    };
+                    let keyword = self.constructor(
+                        "keyword",
+                        &[("arg", keyword_name), ("value", value)],
+                        range,
+                    )?;
+                    keywords.push(keyword);
+                }
+            }
+            for expression in &expressions {
+                if expression.text_range().end() <= equal_start
+                    && expression
+                        .descendants_with_tokens()
+                        .find_map(|element| match element {
+                            NodeOrToken::Token(token)
+                                if matches!(token.kind(), SyntaxKind::Ident) =>
+                            {
+                                Some(token.text().to_string())
+                            }
+                            _ => None,
+                        })
+                        .as_deref()
+                        != keyword_name.as_deref()
+                {
+                    bases.push(self.lower_expression(expression)?);
+                }
+            }
+        } else {
+            for expression in &expressions {
+                bases.push(self.lower_expression(expression)?);
+            }
+        }
+
+        for element in node.children_with_tokens() {
+            if let NodeOrToken::Token(token) = element
+                && token.kind() == SyntaxKind::StarStar
+                && let Some(value_node) = node.children().find(|child| {
+                    is_expression_kind(child.kind())
+                        && child.text_range().start() >= token.text_range().end()
+                })
+            {
+                let value = self.lower_expression(&value_node)?;
+                let keyword = self.constructor(
+                    "keyword",
+                    &[
+                        ("arg", self.py.None().into_bound(self.py)),
+                        ("value", value),
+                    ],
+                    self.semantic_range(&value_node),
+                )?;
+                keywords.push(keyword);
+            }
+        }
+
+        let body = self.lower_suite(node)?;
+        let decorator_list = if let Some(decorators) = decorators {
+            self.lower_decorators(&decorators)?
+        } else {
+            PyList::empty(self.py).into_any()
+        };
+        let bases = PyList::new(self.py, bases)?;
+        let keywords = PyList::new(self.py, keywords)?;
+        let range = self.semantic_range(node);
+        self.constructor(
+            "ClassDef",
+            &[
+                ("name", name.into_pyobject(self.py)?.into_any()),
+                ("bases", bases.into_any()),
+                ("keywords", keywords.into_any()),
+                ("body", body),
+                ("decorator_list", decorator_list),
+            ],
+            range,
         )
     }
 
@@ -2506,7 +2917,12 @@ pub fn lower_compound_statement_ast(py: Python<'_>, source: &str) -> PyResult<Py
     let root = parsed.syntax();
     let mut conversion = AstConversion::new(py, source)?;
     let mut body = Vec::new();
+    let mut pending_decorator: Option<SyntaxNode> = None;
     for node in root.descendants() {
+        if node.kind() == SyntaxKind::DecoratorList {
+            pending_decorator = Some(node);
+            continue;
+        }
         if matches!(
             node.kind(),
             SyntaxKind::IfStmt
@@ -2516,6 +2932,9 @@ pub fn lower_compound_statement_ast(py: Python<'_>, source: &str) -> PyResult<Py
                 | SyntaxKind::WithStmt
                 | SyntaxKind::AsyncWithStmt
                 | SyntaxKind::TryStmt
+                | SyntaxKind::FunctionDef
+                | SyntaxKind::AsyncFunctionDef
+                | SyntaxKind::ClassDef
         ) {
             let nested = node.parent().is_some_and(|parent| {
                 matches!(
@@ -2528,10 +2947,27 @@ pub fn lower_compound_statement_ast(py: Python<'_>, source: &str) -> PyResult<Py
                         | SyntaxKind::WithStmt
                         | SyntaxKind::AsyncWithStmt
                         | SyntaxKind::TryStmt
+                        | SyntaxKind::FunctionDef
+                        | SyntaxKind::AsyncFunctionDef
                 )
             });
             if !nested {
-                body.push(conversion.lower_compound_statement(&node)?);
+                match node.kind() {
+                    SyntaxKind::FunctionDef => body.push(conversion.lower_function(
+                        &node,
+                        false,
+                        pending_decorator.take(),
+                    )?),
+                    SyntaxKind::AsyncFunctionDef => body.push(conversion.lower_function(
+                        &node,
+                        true,
+                        pending_decorator.take(),
+                    )?),
+                    SyntaxKind::ClassDef => {
+                        body.push(conversion.lower_class(&node, pending_decorator.take())?)
+                    }
+                    _ => body.push(conversion.lower_compound_statement(&node)?),
+                }
             }
         }
     }

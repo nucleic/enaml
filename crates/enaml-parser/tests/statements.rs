@@ -77,6 +77,10 @@ fn compound_statements_have_typed_nodes() {
         "match value:\n    case 1:\n        pass\n",
         SyntaxKind::MatchStmt,
     );
+    assert_node(
+        "async def f(a):\n    return a\n",
+        SyntaxKind::AsyncFunctionDef,
+    );
 }
 
 #[test]

@@ -180,6 +180,10 @@ pub enum SyntaxKind {
     TargetList,
     StarTarget,
     WithItem,
+    VarargParam,
+    KwargParam,
+    DefaultValue,
+    Annotation,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -368,6 +372,10 @@ impl rowan::Language for EnamlLanguage {
             1102 => SyntaxKind::TargetList,
             1103 => SyntaxKind::StarTarget,
             1104 => SyntaxKind::WithItem,
+            1105 => SyntaxKind::VarargParam,
+            1106 => SyntaxKind::KwargParam,
+            1107 => SyntaxKind::DefaultValue,
+            1108 => SyntaxKind::Annotation,
             _ => SyntaxKind::Unknown,
         }
     }

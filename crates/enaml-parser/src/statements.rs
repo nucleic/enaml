@@ -56,6 +56,9 @@ impl<'a> Parser<'a> {
     }
 
     pub(super) fn parse_statement(&mut self) {
+        if matches!(self.current_kind(), Some(SyntaxKind::MatMul)) {
+            self.parse_decorators();
+        }
         if let Some(text) = self.word_text() {
             match text {
                 "if" => {
@@ -510,8 +513,12 @@ impl<'a> Parser<'a> {
         } else {
             SyntaxKind::FunctionDef
         });
-        self.bump();
-        if async_function && matches!(self.current_kind(), Some(SyntaxKind::Keyword)) {
+        if async_function {
+            self.bump();
+            if self.keyword_text() == Some("def") {
+                self.bump();
+            }
+        } else {
             self.bump();
         }
         if matches!(
@@ -519,6 +526,16 @@ impl<'a> Parser<'a> {
             Some(SyntaxKind::Ident) | Some(SyntaxKind::Keyword)
         ) {
             self.bump();
+        }
+        if matches!(self.current_kind(), Some(SyntaxKind::LBracket)) {
+            self.bump();
+            while !matches!(
+                self.current_kind(),
+                Some(SyntaxKind::RBracket | SyntaxKind::Newline | SyntaxKind::Eof)
+            ) {
+                self.bump();
+            }
+            self.expect(SyntaxKind::RBracket, "expected ']' after type parameters");
         }
         if matches!(self.current_kind(), Some(SyntaxKind::LParen)) {
             self.start_node(SyntaxKind::ParamList);
@@ -535,16 +552,42 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_async_stmt(&mut self) {
-        self.bump();
-        if self.keyword_text() == Some("def") {
-            self.parse_function_def(true);
-        } else if self.keyword_text() == Some("for") {
-            self.parse_for_stmt(true);
-        } else if self.keyword_text() == Some("with") {
-            self.parse_with_stmt(true);
-        } else {
-            self.parse_simple_stmt();
+        let next_word = self.lex.tokens[self.index + 1..]
+            .iter()
+            .find(|token| matches!(token.kind, TokenKind::Keyword(_) | TokenKind::Identifier(_)))
+            .and_then(|token| match token.kind {
+                TokenKind::Keyword(text) => Some(text),
+                TokenKind::Identifier(text) => Some(text),
+                _ => None,
+            });
+        match next_word {
+            Some("def") => self.parse_function_def(true),
+            Some("for") => self.parse_for_stmt(true),
+            Some("with") => self.parse_with_stmt(true),
+            _ => {
+                self.bump();
+                self.parse_simple_stmt();
+            }
         }
+    }
+
+    fn parse_decorators(&mut self) {
+        self.start_node(SyntaxKind::DecoratorList);
+        let mut guard = 0usize;
+        while matches!(self.current_kind(), Some(SyntaxKind::MatMul)) {
+            guard += 1;
+            if guard > self.lex.tokens.len() + 16 {
+                break;
+            }
+            self.start_node(SyntaxKind::Decorator);
+            self.bump();
+            let _ = self.parse_expression(0);
+            if matches!(self.current_kind(), Some(SyntaxKind::Newline)) {
+                self.bump();
+            }
+            self.finish_node();
+        }
+        self.finish_node();
     }
 
     fn parse_class_def(&mut self) {
@@ -552,6 +595,16 @@ impl<'a> Parser<'a> {
         self.bump();
         if matches!(self.current_kind(), Some(SyntaxKind::Ident)) {
             self.bump();
+        }
+        if matches!(self.current_kind(), Some(SyntaxKind::LBracket)) {
+            self.bump();
+            while !matches!(
+                self.current_kind(),
+                Some(SyntaxKind::RBracket | SyntaxKind::Newline | SyntaxKind::Eof)
+            ) {
+                self.bump();
+            }
+            self.expect(SyntaxKind::RBracket, "expected ']' after type parameters");
         }
         if matches!(self.current_kind(), Some(SyntaxKind::LParen)) {
             self.parse_call_arguments();
@@ -771,21 +824,62 @@ impl<'a> Parser<'a> {
                 self.bump();
                 continue;
             }
-            self.start_node(SyntaxKind::Param);
-            if matches!(
-                self.current_kind(),
-                Some(SyntaxKind::Star | SyntaxKind::StarStar)
-            ) {
+            if matches!(self.current_kind(), Some(SyntaxKind::Slash)) {
                 self.bump();
+                continue;
             }
+            if matches!(self.current_kind(), Some(SyntaxKind::StarStar)) {
+                self.start_node(SyntaxKind::KwargParam);
+                self.bump();
+                if matches!(
+                    self.current_kind(),
+                    Some(SyntaxKind::Ident | SyntaxKind::Keyword)
+                ) {
+                    self.bump();
+                }
+                if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
+                    self.start_node(SyntaxKind::Annotation);
+                    self.bump();
+                    let _ = self.parse_expression(0);
+                    self.finish_node();
+                }
+                self.finish_node();
+                continue;
+            }
+            if matches!(self.current_kind(), Some(SyntaxKind::Star)) {
+                self.bump();
+                if matches!(self.current_kind(), Some(SyntaxKind::Comma)) {
+                    continue;
+                }
+                self.start_node(SyntaxKind::VarargParam);
+                if matches!(
+                    self.current_kind(),
+                    Some(SyntaxKind::Ident | SyntaxKind::Keyword)
+                ) {
+                    self.bump();
+                }
+                if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
+                    self.start_node(SyntaxKind::Annotation);
+                    self.bump();
+                    let _ = self.parse_expression(0);
+                    self.finish_node();
+                }
+                self.finish_node();
+                continue;
+            }
+            self.start_node(SyntaxKind::Param);
             self.bump();
             if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
+                self.start_node(SyntaxKind::Annotation);
                 self.bump();
                 let _ = self.parse_expression(0);
+                self.finish_node();
             }
             if matches!(self.current_kind(), Some(SyntaxKind::Equal)) {
+                self.start_node(SyntaxKind::DefaultValue);
                 self.bump();
                 let _ = self.parse_expression(0);
+                self.finish_node();
             }
             self.finish_node();
         }
