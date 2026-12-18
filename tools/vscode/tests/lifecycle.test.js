@@ -32,7 +32,7 @@ const same = lifecycle.coalesceRestart(async () => {
 });
 Promise.resolve(repeated).then(() => {
     assert.strictEqual(same, repeated);
-    assert.strictEqual(restartCount, 1);
+    assert.strictEqual(restartCount, 2);
 
     const queued = new ServerLifecycle();
     queued.beginStart();
@@ -49,7 +49,7 @@ Promise.resolve(repeated).then(() => {
     });
     Promise.resolve(queuedRestart).then(() => {
         assert.strictEqual(firstCount, 1);
-        assert.strictEqual(secondCount, 0);
+        assert.strictEqual(secondCount, 1);
         const rejected = new ServerLifecycle();
         rejected.beginStart();
         rejected.markRunning(1);
@@ -64,7 +64,7 @@ Promise.resolve(repeated).then(() => {
             () => assert.fail("failed restart unexpectedly resolved"),
             error => {
                 assert.strictEqual(error.message, "first restart failed");
-                assert.strictEqual(queuedCount, 0);
+                assert.strictEqual(queuedCount, 1);
                 rejected.markStartFailed(1);
                 assert.strictEqual(rejected.state, "startFailed");
                 rejected.markDisposed(1);

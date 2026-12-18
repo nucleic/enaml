@@ -101,6 +101,7 @@ def test_extension_host_configures_before_open_and_has_startup_race():
     assert "launchArgs: []" in runner
     assert "startup_race.test.js" in runner
     assert "executeCommand(\"enaml-lsp.restart\")" in startup
+    assert "ENAML_LSP_STARTUP_RACE" in startup
     assert "_getLifecycleTransitions" in startup
 
 

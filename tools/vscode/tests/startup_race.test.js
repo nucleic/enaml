@@ -51,6 +51,12 @@ async function run() {
     await extension.activate();
 
     const firstRestart = vscode.commands.executeCommand("enaml-lsp.restart");
+    await Promise.resolve();
+    await config.update(
+        "extraEnvironment",
+        { ENAML_LSP_STARTUP_RACE: "latest" },
+        vscode.ConfigurationTarget.Global
+    );
     const secondRestart = vscode.commands.executeCommand("enaml-lsp.restart");
     await Promise.all([firstRestart, secondRestart]);
 

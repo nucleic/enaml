@@ -65,9 +65,28 @@ class ServerLifecycle {
 
     coalesceRestart(restart) {
         if (this.restartPromise) {
+            this.pendingRestart = restart;
             return this.restartPromise;
         }
-        this.restartPromise = Promise.resolve(restart()).finally(() => {
+        const execute = async () => {
+            let firstError = null;
+            let current = restart;
+            while (current) {
+                try {
+                    await current();
+                } catch (error) {
+                    if (firstError === null) {
+                        firstError = error;
+                    }
+                }
+                current = this.pendingRestart;
+                this.pendingRestart = null;
+            }
+            if (firstError !== null) {
+                throw firstError;
+            }
+        };
+        this.restartPromise = execute().finally(() => {
             this.restartPromise = null;
             this.pendingRestart = null;
         });

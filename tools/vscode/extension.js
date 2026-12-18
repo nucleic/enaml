@@ -60,25 +60,6 @@ async function stopCurrentClient(generation) {
         lifecycle.markStopped(generation);
         return;
     }
-
-    async function disposeCurrentClient(generation) {
-        if (!languageClient) {
-            lifecycle.markDisposed(generation);
-            lifecycle.markStopped(generation);
-            return;
-        }
-        const client = languageClient;
-        try {
-            client.dispose();
-        } catch (_) {
-        }
-        if (languageClient === client) {
-            languageClient = null;
-        }
-        lifecycle.markDisposed(generation);
-        lifecycle.markStopped(generation);
-        recordLifecycleTransition(generation, "disposed");
-    }
     const client = languageClient;
     lifecycle.beginStop(generation);
     try {
@@ -95,6 +76,29 @@ async function stopCurrentClient(generation) {
             lifecycle.markStopped(generation);
         }
     }
+
+}
+
+async function disposeCurrentClient(generation) {
+    if (!languageClient) {
+        lifecycle.markDisposed(generation);
+        lifecycle.markStopped(generation);
+        return;
+    }
+    const client = languageClient;
+    if (client.state !== State.Stopped) {
+        return;
+    }
+    try {
+        client.dispose();
+    } catch (_) {
+    }
+    if (languageClient === client) {
+        languageClient = null;
+    }
+    lifecycle.markDisposed(generation);
+    lifecycle.markStopped(generation);
+    recordLifecycleTransition(generation, "disposed");
 }
 
 async function startServer(context, executable, extraEnvironment, trace) {
@@ -166,6 +170,18 @@ async function startServer(context, executable, extraEnvironment, trace) {
                 if (languageClient === client) {
                     languageClient = null;
                 }
+            } else if (lifecycle.state === "startFailed") {
+                if (client.state === State.Stopped) {
+                    try {
+                        client.dispose();
+                    } catch (_) {
+                    }
+                }
+                lifecycle.markDisposed(generation);
+                recordLifecycleTransition(generation, "disposed");
+                if (languageClient === client) {
+                    languageClient = null;
+                }
             }
         }
     });
@@ -199,12 +215,16 @@ async function startServer(context, executable, extraEnvironment, trace) {
             }
             lifecycle.markStartFailed(generation);
             recordLifecycleTransition(generation, "startFailed", String(error));
-            try {
-                client.dispose();
-            } catch (_) {
+            if (client.state === State.Stopped) {
+                try {
+                    client.dispose();
+                } catch (_) {
+                }
+                lifecycle.markDisposed(generation);
+                recordLifecycleTransition(generation, "disposed");
+            } else {
+                // Cleanup is completed by the Stopped state callback.
             }
-            lifecycle.markDisposed(generation);
-            recordLifecycleTransition(generation, "disposed");
             if (languageClient === client) {
                 languageClient = null;
             }
@@ -223,6 +243,9 @@ async function restartServer(context, executable, extraEnvironment, trace) {
                 await lifecycle.startPromise;
             } catch (_) {
             }
+        }
+        if (lifecycle.pendingRestart) {
+            return;
         }
         const latest = readServerSettings(context);
         const generation = lifecycle.generation;
