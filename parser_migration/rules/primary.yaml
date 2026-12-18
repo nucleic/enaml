@@ -81,8 +81,16 @@ migration:
       - "tests/core/parser/valid/python/call.py"
       - "tests/core/parser/valid/python/expressions/slices.py"
       - "tests/core/parser/valid/python/assignment/assignment_targets.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "primary"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/expressions/malformed/missing_comma_after_first_expression.py"
+    invalid_evidence:
+      mode: "owner"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/malformed/missing_comma_after_first_expression.py"
     round_trip: true
     precedence: true
     version_gate: false

@@ -57,7 +57,7 @@ evidence:
     - "Pass"
   version_gates: []
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -88,12 +88,14 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/statements/pass_and_semicolon.py"
-      - "tests/core/parser/valid/python/statements/break_and_continue.py"
-      - "tests/core/parser/valid/python/call.py"
+      - "tests/core/parser/valid/python/assignment/walrus_expression.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/starred_group/bare_star_expression.py"
+      - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+    invalid_evidence:
+      mode: "direct"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

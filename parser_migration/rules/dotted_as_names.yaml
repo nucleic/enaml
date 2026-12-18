@@ -25,7 +25,7 @@ evidence:
     - "alias"
   version_gates: []
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "list"
     confirmed: "list"
@@ -66,6 +66,9 @@ migration:
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/version_gates/python_315/lazy_imports/lazy_import_before_python_315.py"
+    invalid_evidence:
+      mode: "unverified"
+      reason: "No exact raised-diagnostic evidence has been verified"
     round_trip: true
     precedence: false
     version_gate: false

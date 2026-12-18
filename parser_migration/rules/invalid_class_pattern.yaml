@@ -71,6 +71,8 @@ migration:
     valid_fixtures: []
     invalid_fixtures:
       - "tests/core/parser/invalid/python/pattern_matching/regressions/positional_pattern_after_keyword_pattern.py"
+    invalid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

@@ -30,7 +30,7 @@ evidence:
     - "Match"
   version_gates: []
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -60,9 +60,14 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/pattern_matching/match_statement.py"
+      - "tests/core/parser/valid/python/assignment/walrus_expression.py"
+      - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/starred_group/bare_star_expression.py"
+      - "tests/core/parser/invalid/python/version_gates/explicit_parser_version/pattern_matching_with_parser_before_python_310.py"
+    invalid_evidence:
+      mode: "direct"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

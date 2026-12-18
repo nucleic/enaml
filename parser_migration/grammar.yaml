@@ -6,4 +6,4 @@ grammar:
   spec_directory: "parser_migration/rules"
 inventory:
   reviewed: 285
-  implemented: 285
+  implemented: 204

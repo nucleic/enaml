@@ -29,7 +29,7 @@ evidence:
     - "BitXor"
   version_gates: []
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "pratt-infix"
     confirmed: "pratt-infix"
@@ -67,10 +67,14 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/expressions/binary_operators.py"
+      - "tests/core/parser/valid/python/assignment/walrus_expression.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/starred_group/bare_star_expression.py"
+      - "tests/core/parser/invalid/python/expressions/starred_group/bare_star_in_annotated_rhs.py"
+    invalid_evidence:
+      mode: "direct"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: true
     version_gate: false

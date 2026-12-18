@@ -33,7 +33,7 @@ evidence:
   version_gates:
     - "3.15"
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "pratt-special"
     confirmed: "pratt-special"
@@ -60,11 +60,14 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/comprehensions/generator_expression.py"
-      - "tests/core/parser/valid/python/comprehensions_unpacking/generator.py"
+      - "tests/core/parser/valid/python/assignment/walrus_expression.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/comprehensions/grammar/generator_raise_iterable.py"
+      - "tests/core/parser/invalid/python/calls/arguments/bare_star_argument.py"
+    invalid_evidence:
+      mode: "direct"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: true
     version_gate: true

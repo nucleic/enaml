@@ -81,6 +81,8 @@ migration:
       - "tests/core/parser/invalid/python/comprehensions/pre_315/generator_star_unpacking.py"
       - "tests/core/parser/invalid/python/comprehensions/grammar/missing_target_parentheses.py"
       - "tests/core/parser/invalid/python/comprehensions/grammar/empty_comprehension_target.py"
+    invalid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: true

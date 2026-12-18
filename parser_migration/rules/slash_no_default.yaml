@@ -59,6 +59,11 @@ migration:
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/parameters/function/positional_only_parameter_after_default.py"
+    invalid_evidence:
+      mode: "owner"
+      owner_rule: "invalid_def_raw"
+      fixtures:
+        - "tests/core/parser/invalid/python/parameters/function/positional_only_parameter_after_default.py"
     round_trip: true
     precedence: false
     version_gate: false

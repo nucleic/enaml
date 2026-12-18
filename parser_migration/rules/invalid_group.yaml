@@ -72,7 +72,12 @@ migration:
   tests:
     valid_fixtures: []
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/general/assignment_expression_in_tuple.py"
+      - "tests/core/parser/invalid/python/expressions/starred_group/starred_tuple_group.py"
+    invalid_evidence:
+      mode: "direct"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_group"
     round_trip: true
     precedence: false
     version_gate: false

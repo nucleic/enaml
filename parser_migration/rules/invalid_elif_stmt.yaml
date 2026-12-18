@@ -71,6 +71,11 @@ migration:
     valid_fixtures: []
     invalid_fixtures:
       - "tests/core/parser/invalid/python/indentation/else_missing_indented_block.py"
+    invalid_evidence:
+      mode: "owner"
+      owner_rule: "invalid_else_stmt"
+      fixtures:
+        - "tests/core/parser/invalid/python/indentation/else_missing_indented_block.py"
     round_trip: true
     precedence: false
     version_gate: false

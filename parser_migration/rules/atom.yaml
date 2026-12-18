@@ -111,6 +111,8 @@ migration:
       - "tests/core/parser/valid/python/call.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/expressions/malformed/missing_comma_after_first_expression.py"
+    invalid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: true
     version_gate: true

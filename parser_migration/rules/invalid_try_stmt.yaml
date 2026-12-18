@@ -63,6 +63,8 @@ migration:
     valid_fixtures: []
     invalid_fixtures:
       - "tests/core/parser/invalid/python/try/statements/try_missing_except_or_finally.py"
+    invalid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

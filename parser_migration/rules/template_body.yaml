@@ -64,8 +64,12 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/enaml/templates/nested_template.enaml"
       - "tests/core/parser/test_valid_files.py"
+    invalid_evidence:
+      mode: "direct"
     invalid_fixtures:
-      - "tests/core/parser/invalid/enaml/templates/template_extra_colon.enaml"
+      - "tests/core/parser/invalid/enaml/blocks/template_missing_indented_block.enaml"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

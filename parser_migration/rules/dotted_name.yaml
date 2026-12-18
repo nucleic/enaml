@@ -24,7 +24,7 @@ evidence:
   ast_references: []
   version_gates: []
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "pratt-postfix"
     confirmed: "pratt-postfix"
@@ -61,10 +61,15 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/pattern_matching/dotted_value_patterns.py"
+      - "tests/core/parser/valid/enaml/events/imports.enaml"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/imports/from_import/raise_as_import_name.py"
+    invalid_evidence:
+      mode: "unverified"
+      reason: "No exact raised-diagnostic evidence has been verified"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: true
     version_gate: false
@@ -72,4 +77,3 @@ migration:
     owner: null
     notes:
       - "Hard Pratt pass: shared Rust binding power and associativity."
-      - "Strict evidence gap: reverted to needs-review for real correction."

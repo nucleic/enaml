@@ -77,7 +77,12 @@ migration:
   tests:
     valid_fixtures: []
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/await_missing_primary.py"
+      - "tests/core/parser/invalid/python/with/sync_with/missing_colon.py"
+    invalid_evidence:
+      mode: "direct"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_with_stmt"
     round_trip: true
     precedence: false
     version_gate: false

@@ -55,6 +55,11 @@ migration:
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/parameters/function/missing_default_value_for_annotated_parameter.py"
+    invalid_evidence:
+      mode: "owner"
+      owner_rule: "invalid_def_raw"
+      fixtures:
+        - "tests/core/parser/invalid/python/parameters/function/missing_default_value_for_annotated_parameter.py"
     round_trip: true
     precedence: true
     version_gate: true

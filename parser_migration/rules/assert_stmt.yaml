@@ -27,7 +27,7 @@ evidence:
     - "Assert"
   version_gates: []
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -56,8 +56,9 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/python/statements/assert_statement.py"
       - "tests/core/parser/test_valid_files.py"
-    invalid_fixtures:
-      - "tests/core/parser/invalid/python/statements/invalid_keyword_operands/assert_then_raise.py"
+    invalid_evidence:
+      mode: "unverified"
+      reason: "No exact raised-diagnostic evidence has been verified"
     round_trip: true
     precedence: false
     version_gate: false

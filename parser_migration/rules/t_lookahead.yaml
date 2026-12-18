@@ -25,7 +25,7 @@ evidence:
   ast_references: []
   version_gates: []
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "not-in-cst"
     confirmed: "not-in-cst"
@@ -69,6 +69,11 @@ migration:
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/expressions/general/assignment_expression_in_tuple.py"
+    invalid_evidence:
+      mode: "unverified"
+      reason: "No exact raised-diagnostic evidence has been verified"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

@@ -74,6 +74,8 @@ migration:
     invalid_fixtures:
       - "tests/core/parser/invalid/python/pattern_matching/match_statement/missing_colon.py"
       - "tests/core/parser/invalid/python/indentation/pattern_matching/match_missing_indented_block.py"
+    invalid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: true

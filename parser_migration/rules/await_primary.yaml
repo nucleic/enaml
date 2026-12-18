@@ -27,7 +27,7 @@ evidence:
   version_gates:
     - "3.5"
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "pratt-prefix"
     confirmed: "pratt-prefix"
@@ -57,10 +57,14 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/async/await_expression.py"
+      - "tests/core/parser/valid/python/assignment/walrus_expression.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/await_missing_primary.py"
+      - "tests/core/parser/invalid/python/expressions/starred_group/bare_star_in_annotated_rhs.py"
+    invalid_evidence:
+      mode: "direct"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: true
     version_gate: true

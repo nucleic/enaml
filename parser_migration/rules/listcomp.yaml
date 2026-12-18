@@ -61,8 +61,13 @@ migration:
       - "tests/core/parser/valid/python/comprehensions/list_comprehension.py"
       - "tests/core/parser/valid/python/comprehensions_unpacking/list.py"
       - "tests/core/parser/test_valid_files.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "listcomp"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/comprehensions/pre_315/list_star_unpacking.py"
+    invalid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: true
     version_gate: true

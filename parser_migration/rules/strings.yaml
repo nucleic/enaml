@@ -66,6 +66,8 @@ migration:
     invalid_fixtures:
       - "tests/core/parser/invalid/python/fstrings/diagnostics/invalid_conversion_character.py"
       - "tests/core/parser/invalid/python/tstrings/replacement_fields/malformed_replacement_expression.py"
+    invalid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: true

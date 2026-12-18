@@ -27,7 +27,7 @@ evidence:
     - "NotIn"
   version_gates: []
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -66,8 +66,9 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/python/assignment/walrus_expression.py"
       - "tests/core/parser/test_valid_files.py"
-    invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/general/assignment_expression_in_tuple.py"
+    invalid_evidence:
+      mode: "unverified"
+      reason: "No exact raised-diagnostic evidence has been verified"
     round_trip: true
     precedence: false
     version_gate: false

@@ -66,6 +66,11 @@ migration:
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/pattern_matching/regressions/positional_pattern_after_keyword_pattern.py"
+    invalid_evidence:
+      mode: "owner"
+      owner_rule: "invalid_case_block"
+      fixtures:
+        - "tests/core/parser/invalid/python/pattern_matching/regressions/positional_pattern_after_keyword_pattern.py"
     round_trip: true
     precedence: false
     version_gate: false

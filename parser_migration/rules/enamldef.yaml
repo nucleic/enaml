@@ -60,9 +60,14 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/enaml/enamldef/docstring_and_child.enaml"
+      - "tests/core/parser/valid/python/assignment/walrus_expression.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_evidence:
+      mode: "direct"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/starred_group/bare_star_expression.py"
+      - "tests/core/parser/invalid/enaml/blocks/enamldef_missing_indented_block.enaml"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

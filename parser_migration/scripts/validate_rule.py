@@ -35,7 +35,16 @@ class RuleTrace:
     attempted: bool = False
     completed: bool = False
     diagnostic: bool = False
+    raised_diagnostic: bool = False
     diagnostic_message: str | None = None
+    diagnostic_rule: str | None = None
+
+
+@dataclass(frozen=True)
+class RustValidation:
+    errors: tuple[str, ...]
+    dump: str
+    diagnostics: tuple[str, ...]
 
 
 class TracingEnamlParser(EnamlParser):
@@ -69,8 +78,26 @@ class TracingEnamlParser(EnamlParser):
             try:
                 result = method(*args, **kwargs)
             except SyntaxError as exc:
-                trace.diagnostic = True
-                trace.diagnostic_message = str(exc)
+                diagnostic_rule = getattr(
+                    exc, "_enaml_trace_diagnostic_rule", None
+                )
+                if diagnostic_rule is None:
+                    traceback = exc.__traceback__
+                    while traceback is not None:
+                        frame_name = traceback.tb_frame.f_code.co_name
+                        if frame_name in EnamlParser.__dict__:
+                            diagnostic_rule = frame_name
+                        traceback = traceback.tb_next
+                    if diagnostic_rule is None:
+                        diagnostic_rule = rule_name
+                    setattr(
+                        exc, "_enaml_trace_diagnostic_rule", diagnostic_rule
+                    )
+                trace.diagnostic_rule = diagnostic_rule
+                if diagnostic_rule == rule_name:
+                    trace.diagnostic = True
+                    trace.raised_diagnostic = True
+                    trace.diagnostic_message = str(exc)
                 raise
             if result is not None:
                 trace.completed = True
@@ -124,17 +151,9 @@ def trace_source(
         py_version=py_version,
     )
     try:
-        result = parser.parse("start")
-    except SyntaxError as exc:
-        trace = parser._rule_trace
-        if trace.attempted:
-            trace.diagnostic = True
-            trace.diagnostic_message = str(exc)
-    else:
-        if result is not None:
-            trace = parser._rule_trace
-            if trace.attempted:
-                trace.completed = True
+        parser.parse("start")
+    except SyntaxError:
+        pass
     trace = parser._rule_trace
     if not trace.attempted and rule_name in {
         "fstring_replacement_field",
@@ -161,8 +180,28 @@ def trace_source(
                 helper_result = getattr(helper_parser, rule_name)()
             except SyntaxError as exc:
                 if helper_trace.attempted:
-                    helper_trace.diagnostic = True
-                    helper_trace.diagnostic_message = str(exc)
+                    diagnostic_rule = getattr(
+                        exc, "_enaml_trace_diagnostic_rule", None
+                    )
+                    if diagnostic_rule is None:
+                        traceback = exc.__traceback__
+                        while traceback is not None:
+                            frame_name = traceback.tb_frame.f_code.co_name
+                            if frame_name in EnamlParser.__dict__:
+                                diagnostic_rule = frame_name
+                            traceback = traceback.tb_next
+                        if diagnostic_rule is None:
+                            diagnostic_rule = rule_name
+                        setattr(
+                            exc,
+                            "_enaml_trace_diagnostic_rule",
+                            diagnostic_rule,
+                        )
+                    helper_trace.diagnostic_rule = diagnostic_rule
+                    if diagnostic_rule == rule_name:
+                        helper_trace.diagnostic = True
+                        helper_trace.raised_diagnostic = True
+                        helper_trace.diagnostic_message = str(exc)
             except AttributeError as exc:
                 helper_trace.diagnostic_message = str(exc)
             except Exception as exc:
@@ -175,9 +214,10 @@ def trace_source(
 
 
 LEGACY_COVERAGE_PATH = Path(
-    r"C:\Users\matthieu.dartiailh\.copilot\session-state"
-    r"\f63d82c2-9a09-4efa-8275-eabeaced8905"
-    r"\files\legacy-coverage.json"
+    REPOSITORY_ROOT
+    / "parser_migration"
+    / "coverage"
+    / "legacy-coverage.json"
 )
 
 
@@ -330,7 +370,7 @@ def invalid_candidates(rule_name: str) -> list[tuple[Path, RuleTrace]]:
             str(path),
             fixture_python_version(path),
         )
-        if trace.diagnostic:
+        if trace.raised_diagnostic:
             candidates.append((path, trace))
     return candidates
 
@@ -349,7 +389,7 @@ def run_generator_check() -> list[str]:
     return [] if result.returncode == 0 else [result.stdout.rstrip()]
 
 
-def rust_rowan_validation(path: Path) -> tuple[list[str], str]:
+def rust_parser_validation(path: Path) -> RustValidation:
     result = subprocess.run(
         [
             "cargo",
@@ -369,14 +409,46 @@ def rust_rowan_validation(path: Path) -> tuple[list[str], str]:
         check=False,
     )
     if result.returncode != 0:
-        return [f"Rust Rowan validation failed: {result.stdout.strip()}"], ""
+        return RustValidation(
+            (f"Rust Rowan validation failed: {result.stdout.strip()}",),
+            "",
+            (),
+        )
     if "TEXT_MATCH false" in result.stdout:
-        return [f"Rust Rowan parse did not round-trip fixture: {path}"], ""
+        return RustValidation(
+            (f"Rust Rowan parse did not round-trip fixture: {path}",),
+            "",
+            (),
+        )
     marker = "DUMP_BEGIN\n"
     if marker not in result.stdout:
-        return [f"Rust Rowan validator returned malformed output: {result.stdout.strip()}"], ""
+        return RustValidation(
+            (
+                "Rust Rowan validator returned malformed output: "
+                f"{result.stdout.strip()}"
+            ),
+            "",
+            (),
+        )
     dump = result.stdout.split(marker, 1)[1].split("DUMP_END", 1)[0]
-    return [], dump
+    diagnostics = tuple(
+        line.removeprefix("DIAGNOSTIC_KIND ")
+        for line in result.stdout.splitlines()
+        if line.startswith("DIAGNOSTIC_KIND ")
+    )
+    match = re.search(r"(?m)^DIAGNOSTICS (\d+)$", result.stdout)
+    if match is None or int(match.group(1)) != len(diagnostics):
+        return RustValidation(
+            ("Rust Rowan validator returned inconsistent diagnostics",),
+            dump,
+            diagnostics,
+        )
+    return RustValidation((), dump, diagnostics)
+
+
+def rust_rowan_validation(path: Path) -> tuple[list[str], str]:
+    validation = rust_parser_validation(path)
+    return list(validation.errors), validation.dump
 
 
 def normalized_rowan_name(name: str) -> str:
@@ -493,8 +565,55 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Validate one PEG rule migration specification."
     )
-    parser.add_argument("rule", help="PEG rule name")
+    parser.add_argument("rule", nargs="?", help="PEG rule name")
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="validate every PEG rule migration specification",
+    )
+    parser.add_argument(
+        "--require-implemented",
+        action="store_true",
+        help="fail unless every rule is marked implemented",
+    )
     args = parser.parse_args()
+
+    if args.all:
+        grammar_text, rules = parse_grammar()
+        command = [
+            sys.executable,
+            "parser_migration/scripts/check_rule_specs.py",
+            "--strict",
+        ]
+        if args.require_implemented:
+            command.append("--require-implemented")
+        result = subprocess.run(
+            command,
+            cwd=REPOSITORY_ROOT,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            check=False,
+        )
+        if result.stdout:
+            print(result.stdout.rstrip())
+        if result.returncode != 0:
+            return result.returncode
+        implemented = sum(
+            load_yaml(RULES_PATH / rule_filename(rule.name))["migration"][
+                "status"
+            ]
+            == "implemented"
+            for rule in rules
+        )
+        print(
+            f"validated structure for {len(rules)} PEG rules; "
+            f"deep evidence for {implemented} implemented rules; "
+            f"{len(rules) - implemented} rules remain confirmed"
+        )
+        return 0
+    if args.rule is None:
+        parser.error("rule is required unless --all is used")
 
     errors = run_generator_check()
     grammar_text, rules = parse_grammar()
@@ -539,7 +658,7 @@ def main() -> int:
                 str(fixture_path),
                 fixture_python_version(fixture_path),
             )
-            if trace.diagnostic:
+            if trace.raised_diagnostic:
                 invalid.append((fixture_path, trace))
     else:
         invalid = invalid_candidates(args.rule)
@@ -566,7 +685,7 @@ def main() -> int:
                 str(fixture_path),
                 fixture_python_version(fixture_path),
             )
-            if trace.diagnostic:
+            if trace.raised_diagnostic:
                 preferred_invalid.append((fixture_path, trace))
     preferred_valid.sort(
         key=lambda item: (
@@ -583,7 +702,15 @@ def main() -> int:
     selected_valid = (
         preferred_valid[0][0]
         if preferred_valid
-        else valid[0][0] if valid else None
+        else (
+            valid[0][0]
+            if valid
+            and migration["tests"].get("valid_evidence", {}).get(
+                "mode", "direct"
+            )
+            == "direct"
+            else None
+        )
     )
     selected_invalid = (
         preferred_invalid[0][0]
@@ -597,22 +724,9 @@ def main() -> int:
               f"{selected_valid.relative_to(REPOSITORY_ROOT).as_posix()}")
         print("  shared execution harness: "
               "tests/core/parser/test_valid_files.py")
-    elif not args.rule.startswith("invalid_") and not (
-        migration["classification"]["confirmed"] == "not-in-cst"
-        and legacy_method_covered(args.rule)
-    ) and not (
-        migration["classification"]["confirmed"].startswith("pratt")
-        and legacy_method_covered(args.rule)
-    ):
-        errors.append(f"{args.rule}: no valid fixture completed the PEG rule")
     if selected_invalid:
         print(f"{args.rule}: smallest invalid fixture: "
               f"{selected_invalid.relative_to(REPOSITORY_ROOT).as_posix()}")
-    elif (
-        args.rule.startswith("invalid_")
-        and migration["classification"].get("confirmed") != "recovery"
-    ):
-        errors.append(f"{args.rule}: no invalid fixture raised through the PEG rule")
 
     if selected_valid:
         errors.extend(validate_selected_fixture(selected_valid, spec))

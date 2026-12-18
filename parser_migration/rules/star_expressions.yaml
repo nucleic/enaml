@@ -26,7 +26,7 @@ evidence:
     - "Tuple"
   version_gates: []
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "pratt-special"
     confirmed: "pratt-special"
@@ -56,9 +56,14 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/assignment/starred_expressions.py"
+      - "tests/core/parser/valid/python/assignment/walrus_expression.py"
+      - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/starred_group/bare_star_expression.py"
+      - "tests/core/parser/invalid/python/expressions/starred_group/bare_star_in_annotated_rhs.py"
+    invalid_evidence:
+      mode: "direct"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

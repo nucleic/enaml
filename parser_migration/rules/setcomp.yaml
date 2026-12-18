@@ -61,8 +61,13 @@ migration:
       - "tests/core/parser/valid/python/comprehensions/set_and_dict_comprehensions.py"
       - "tests/core/parser/valid/python/comprehensions_unpacking/set.py"
       - "tests/core/parser/test_valid_files.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "setcomp"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/comprehensions/pre_315/set_star_unpacking.py"
+    invalid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: true
     version_gate: true

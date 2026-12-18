@@ -38,7 +38,7 @@ evidence:
   version_gates:
     - "3.12"
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -68,9 +68,11 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/enaml/functions/annotated_return.enaml"
-    invalid_fixtures:
-      - "tests/core/parser/invalid/enaml/declarations/alias_missing_target.enaml"
+      - "tests/core/parser/valid/enaml/operators/assignment.enaml"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_evidence:
+      mode: "unverified"
+      reason: "No exact raised-diagnostic evidence has been verified"
     round_trip: true
     precedence: false
     version_gate: true

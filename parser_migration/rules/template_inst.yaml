@@ -63,9 +63,14 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/enaml/template_instantiations/named_instance.enaml"
+      - "tests/core/parser/valid/enaml/operators/assignment.enaml"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_evidence:
+      mode: "direct"
     invalid_fixtures:
-      - "tests/core/parser/invalid/enaml/declarations/alias_missing_target.enaml"
+      - "tests/core/parser/invalid/enaml/blocks/template_instantiation_missing_indented_block.enaml"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

@@ -55,7 +55,12 @@ migration:
   tests:
     valid_fixtures: []
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/imports/from_import/raise_as_import_name.py"
+      - "tests/core/parser/invalid/python/imports/from_import/from_after_import.py"
+    invalid_evidence:
+      mode: "direct"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_import"
     round_trip: true
     precedence: false
     version_gate: false

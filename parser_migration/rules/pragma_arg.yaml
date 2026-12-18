@@ -24,7 +24,7 @@ evidence:
     - "PragmaArg"
   version_gates: []
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -53,10 +53,11 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/enaml/pragmas/module_pragmas_before_enamldef.enaml"
+      - "tests/core/parser/valid/enaml/pragmas/module_pragmas_before_template.enaml"
       - "tests/core/parser/test_valid_files.py"
-    invalid_fixtures:
-      - "tests/core/parser/invalid/enaml/declarations/malformed_pragma_arguments.enaml"
+    invalid_evidence:
+      mode: "unverified"
+      reason: "No exact raised-diagnostic evidence has been verified"
     round_trip: true
     precedence: false
     version_gate: false

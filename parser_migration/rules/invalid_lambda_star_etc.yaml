@@ -63,6 +63,11 @@ migration:
     valid_fixtures: []
     invalid_fixtures:
       - "tests/core/parser/invalid/python/parameters/lambda/var_keyword_default.py"
+    invalid_evidence:
+      mode: "owner"
+      owner_rule: "invalid_assignment"
+      fixtures:
+        - "tests/core/parser/invalid/python/parameters/lambda/var_keyword_default.py"
     round_trip: true
     precedence: false
     version_gate: false

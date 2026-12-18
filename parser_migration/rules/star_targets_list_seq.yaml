@@ -65,6 +65,11 @@ migration:
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/version_gates/python_315/comprehension_unpacking/starred_list_comprehension_before_python_315.py"
+    invalid_evidence:
+      mode: "owner"
+      owner_rule: "invalid_comprehension"
+      fixtures:
+        - "tests/core/parser/invalid/python/version_gates/python_315/comprehension_unpacking/starred_list_comprehension_before_python_315.py"
     round_trip: true
     precedence: false
     version_gate: false

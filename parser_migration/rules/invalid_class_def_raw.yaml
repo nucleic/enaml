@@ -73,7 +73,12 @@ migration:
   tests:
     valid_fixtures: []
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/statements/invalid_keyword_operands/raise_in_decorator.py"
+      - "tests/core/parser/invalid/python/indentation/class_missing_indented_block.py"
+    invalid_evidence:
+      mode: "direct"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_class_def_raw"
     round_trip: true
     precedence: false
     version_gate: false

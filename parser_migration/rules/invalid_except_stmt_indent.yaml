@@ -72,6 +72,11 @@ migration:
     valid_fixtures: []
     invalid_fixtures:
       - "tests/core/parser/invalid/python/try/regressions/unparenthesized_exception_types.py"
+    invalid_evidence:
+      mode: "owner"
+      owner_rule: "invalid_except_stmt"
+      fixtures:
+        - "tests/core/parser/invalid/python/try/regressions/unparenthesized_exception_types.py"
     round_trip: true
     precedence: false
     version_gate: false

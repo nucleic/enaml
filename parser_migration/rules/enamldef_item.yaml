@@ -26,7 +26,7 @@ evidence:
   ast_references: []
   version_gates: []
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -58,12 +58,13 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/enaml/operators/assignment.enaml"
-      - "tests/core/parser/valid/enaml/functions/basic_function.enaml"
-      - "tests/core/parser/valid/enaml/children/alias_child.enaml"
-      - "tests/core/parser/valid/enaml/template_instantiations/named_instance.enaml"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/enaml/declarations/alias_missing_target.enaml"
+      - "tests/core/parser/invalid/enaml/blocks/child_missing_indented_block.enaml"
+    invalid_evidence:
+      mode: "direct"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

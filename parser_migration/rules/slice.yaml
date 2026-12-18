@@ -30,7 +30,7 @@ evidence:
   version_gates:
     - "3.9"
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -72,8 +72,9 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/python/advanced_decorators/subscription_decorator.py"
       - "tests/core/parser/test_valid_files.py"
-    invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/subscripts/too_many_slice_colons.py"
+    invalid_evidence:
+      mode: "unverified"
+      reason: "No exact raised-diagnostic evidence has been verified"
     round_trip: true
     precedence: false
     version_gate: true

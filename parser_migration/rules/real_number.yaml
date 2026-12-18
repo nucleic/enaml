@@ -52,8 +52,13 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/python/pattern_matching/signed_and_complex_literals.py"
       - "tests/core/parser/test_valid_files.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "real_number"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/pattern_matching/regressions/complex_literal_real_number_required.py"
+    invalid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

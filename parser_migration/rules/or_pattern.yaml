@@ -68,6 +68,11 @@ migration:
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/expressions/version_sensitive/underscore_as_pattern_target.py"
+    invalid_evidence:
+      mode: "owner"
+      owner_rule: "invalid_as_pattern"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/version_sensitive/underscore_as_pattern_target.py"
     round_trip: true
     precedence: false
     version_gate: false

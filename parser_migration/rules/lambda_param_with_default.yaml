@@ -68,6 +68,11 @@ migration:
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/fstrings/lambda_expression/lambda_expression_without_parentheses.py"
+    invalid_evidence:
+      mode: "owner"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/fstrings/lambda_expression/lambda_expression_without_parentheses.py"
     round_trip: true
     precedence: false
     version_gate: false

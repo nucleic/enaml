@@ -60,8 +60,16 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/python/pattern_matching/signed_and_complex_literals.py"
       - "tests/core/parser/test_valid_files.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "signed_number"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/expressions/version_sensitive/underscore_as_pattern_target.py"
+    invalid_evidence:
+      mode: "owner"
+      owner_rule: "invalid_as_pattern"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/version_sensitive/underscore_as_pattern_target.py"
     round_trip: true
     precedence: false
     version_gate: false

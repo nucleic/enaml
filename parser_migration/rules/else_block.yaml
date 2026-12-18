@@ -65,8 +65,12 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/python/no_newline_at_end_of_file.py"
       - "tests/core/parser/test_valid_files.py"
+    invalid_evidence:
+      mode: "direct"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/version_gates/python_311/except_star/except_star_before_python_311.py"
+      - "tests/core/parser/invalid/python/indentation/else_missing_indented_block.py"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

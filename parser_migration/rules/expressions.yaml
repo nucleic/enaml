@@ -26,7 +26,7 @@ evidence:
     - "Tuple"
   version_gates: []
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "pratt-special"
     confirmed: "pratt-special"
@@ -69,8 +69,13 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/python/unparenthesized_except.py"
       - "tests/core/parser/test_valid_files.py"
+    valid_evidence:
+      mode: "direct"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/version_gates/python_311/except_star/except_star_before_python_311.py"
+    invalid_evidence:
+      mode: "unverified"
+      reason: "No exact raised-diagnostic evidence has been verified"
     round_trip: true
     precedence: false
     version_gate: false

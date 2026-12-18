@@ -24,7 +24,7 @@ evidence:
   ast_references: []
   version_gates: []
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -66,8 +66,9 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/python/pattern_matching/mapping_rest_examples.py"
       - "tests/core/parser/test_valid_files.py"
-    invalid_fixtures:
-      - "tests/core/parser/invalid/python/pattern_matching/patterns/mapping_missing_rest_target.py"
+    invalid_evidence:
+      mode: "unverified"
+      reason: "No exact raised-diagnostic evidence has been verified"
     round_trip: true
     precedence: false
     version_gate: false

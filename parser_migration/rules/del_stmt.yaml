@@ -57,8 +57,12 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/python/statements/del_statement.py"
       - "tests/core/parser/test_valid_files.py"
+    invalid_evidence:
+      mode: "direct"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/statements/invalid_keyword_operands/del_then_raise.py"
+      - "tests/core/parser/invalid/python/statements/delete/delete_expression.py"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

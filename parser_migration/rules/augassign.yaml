@@ -62,7 +62,7 @@ evidence:
   version_gates:
     - "3.5"
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -102,10 +102,11 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/assignment/augmented_assignment_targets.py"
+      - "tests/core/parser/valid/python/expressions/grouping_and_yield.py"
       - "tests/core/parser/test_valid_files.py"
-    invalid_fixtures:
-      - "tests/core/parser/invalid/python/assignments/targets/augmented_raise_target.py"
+    invalid_evidence:
+      mode: "unverified"
+      reason: "No exact raised-diagnostic evidence has been verified"
     round_trip: true
     precedence: true
     version_gate: true

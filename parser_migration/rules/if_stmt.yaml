@@ -58,9 +58,14 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/statements/if_statement.py"
+      - "tests/core/parser/valid/python/no_newline_at_end_of_file.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_evidence:
+      mode: "direct"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/statements/invalid_keyword_operands/raise_inside_if.py"
+      - "tests/core/parser/invalid/python/indentation/if_missing_indented_block.py"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

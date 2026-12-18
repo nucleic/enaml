@@ -71,8 +71,13 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/python/pattern_matching/class_match_args.py"
       - "tests/core/parser/test_valid_files.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "class_pattern"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/pattern_matching/regressions/positional_pattern_after_keyword_pattern.py"
+    invalid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

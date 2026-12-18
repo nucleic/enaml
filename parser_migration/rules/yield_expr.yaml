@@ -62,8 +62,16 @@ migration:
       - "tests/core/parser/valid/python/statements/yield_statement.py"
       - "tests/core/parser/valid/python/expressions/grouping_and_yield.py"
       - "tests/core/parser/test_valid_files.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "yield_expr"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/assignments/targets/yield_expression_target.py"
+    invalid_evidence:
+      mode: "owner"
+      owner_rule: "invalid_assignment"
+      fixtures:
+        - "tests/core/parser/invalid/python/assignments/targets/yield_expression_target.py"
     round_trip: true
     precedence: true
     version_gate: false

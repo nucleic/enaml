@@ -70,7 +70,12 @@ migration:
   tests:
     valid_fixtures: []
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/general/assignment_expression_in_tuple.py"
+      - "tests/core/parser/invalid/python/calls/arguments/keyword_unpacking_before_positional_argument.py"
+    invalid_evidence:
+      mode: "direct"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_starred_expression"
     round_trip: true
     precedence: false
     version_gate: false

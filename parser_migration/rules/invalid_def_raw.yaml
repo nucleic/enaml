@@ -76,7 +76,12 @@ migration:
   tests:
     valid_fixtures: []
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/statements/invalid_keyword_operands/raise_in_decorator.py"
+      - "tests/core/parser/invalid/python/parameters/bare_star/bare_star_after_positional_parameter.py"
+    invalid_evidence:
+      mode: "direct"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_def_raw"
     round_trip: true
     precedence: false
     version_gate: false

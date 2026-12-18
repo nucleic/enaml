@@ -66,8 +66,12 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/python/simple_decorators/name_decorator.py"
       - "tests/core/parser/test_valid_files.py"
+    invalid_evidence:
+      mode: "direct"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/await_missing_primary.py"
+      - "tests/core/parser/invalid/python/parameters/function/missing_default_value_for_unannotated_parameter.py"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

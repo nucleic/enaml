@@ -66,8 +66,13 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/python/pattern_matching/sequence_pattern_delimiters.py"
       - "tests/core/parser/test_valid_files.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "open_sequence_pattern"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/expressions/version_sensitive/underscore_as_pattern_target.py"
+    invalid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

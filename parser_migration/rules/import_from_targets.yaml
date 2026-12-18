@@ -64,6 +64,8 @@ migration:
     invalid_fixtures:
       - "tests/core/parser/invalid/python/imports/from_import/raise_as_import_name.py"
       - "tests/core/parser/invalid/python/imports/from_import/trailing_comma.py"
+    invalid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

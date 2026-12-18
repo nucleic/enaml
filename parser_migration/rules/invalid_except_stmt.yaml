@@ -80,6 +80,8 @@ migration:
       - "tests/core/parser/invalid/python/try/except_clauses/unparenthesized_exception_types_with_colon.py"
       - "tests/core/parser/invalid/python/try/except_clauses/unparenthesized_exception_types_with_trailing_comma.py"
       - "tests/core/parser/invalid/python/try/except_clauses/unparenthesized_except_star_exception_types.py"
+    invalid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: true

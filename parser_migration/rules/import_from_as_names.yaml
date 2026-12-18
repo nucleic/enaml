@@ -25,7 +25,7 @@ evidence:
     - "alias"
   version_gates: []
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "list"
     confirmed: "list"
@@ -67,8 +67,9 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/enaml/events/imports.enaml"
       - "tests/core/parser/test_valid_files.py"
-    invalid_fixtures:
-      - "tests/core/parser/invalid/python/imports/from_import/raise_as_import_name.py"
+    invalid_evidence:
+      mode: "unverified"
+      reason: "No exact raised-diagnostic evidence has been verified"
     round_trip: true
     precedence: false
     version_gate: false

@@ -28,7 +28,7 @@ evidence:
     - "AST"
   version_gates: []
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "recovery"
     confirmed: "recovery"
@@ -74,6 +74,12 @@ migration:
     valid_fixtures: []
     invalid_fixtures:
       - "tests/core/parser/invalid/python/expressions/starred_group/bare_star_expression.py"
+    invalid_evidence:
+      mode: "unverified"
+      reason: "No exact raised-diagnostic evidence has been verified"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_ann_assign_target"
     round_trip: true
     precedence: false
     version_gate: false

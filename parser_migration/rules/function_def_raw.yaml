@@ -72,6 +72,8 @@ migration:
       - "tests/core/parser/valid/python/function_def/async_basic_and_annotations.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/version_gates/python_312/type_parameters/generic_function_before_python_312.py"
+    invalid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: true

@@ -73,7 +73,12 @@ migration:
   tests:
     valid_fixtures: []
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/await_missing_primary.py"
+      - "tests/core/parser/invalid/python/parameters/function/var_keyword_default.py"
+    invalid_evidence:
+      mode: "direct"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_kwds"
     round_trip: true
     precedence: false
     version_gate: false

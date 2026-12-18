@@ -53,8 +53,16 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/python/fstrings/simple_replacement.py"
       - "tests/core/parser/test_valid_files.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "fstring_full_format_spec"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/fstrings/diagnostics/missing_format_closing_brace.py"
+    invalid_evidence:
+      mode: "owner"
+      owner_rule: "invalid_replacement_field"
+      fixtures:
+        - "tests/core/parser/invalid/python/fstrings/diagnostics/missing_format_closing_brace.py"
     round_trip: true
     precedence: false
     version_gate: false

@@ -55,8 +55,13 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/python/assignment/annotated_assignment.py"
       - "tests/core/parser/test_valid_files.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "annotated_rhs"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/expressions/starred_group/bare_star_in_annotated_rhs.py"
+    invalid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: true
     version_gate: false

@@ -68,6 +68,11 @@ migration:
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/assignments/targets/set_annotated_target.py"
+    invalid_evidence:
+      mode: "owner"
+      owner_rule: "invalid_assignment"
+      fixtures:
+        - "tests/core/parser/invalid/python/assignments/targets/set_annotated_target.py"
     round_trip: true
     precedence: false
     version_gate: false

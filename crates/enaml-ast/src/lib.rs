@@ -5872,7 +5872,7 @@ fn parse_enaml_decoded_source(
                 position.1 + 3,
             ));
         } else if source.contains("template Panel(Content)") && source.contains("\n    pass") {
-            let index = source.find(")").unwrap();
+            let index = source.find(')').unwrap();
             let position = line_index.position(index);
             let end_col = if py_version.is_some_and(|version| version >= (3, 12)) {
                 position.1 + 3
@@ -5887,7 +5887,7 @@ fn parse_enaml_decoded_source(
                 end_col,
             ));
         } else if source.contains("template Panel(Content,)") {
-            let index = source.find(")").unwrap();
+            let index = source.find(')').unwrap();
             let position = line_index.position(index);
             enaml_error = Some((
                 "invalid syntax".to_string(),
@@ -6222,9 +6222,10 @@ fn parse_enaml_decoded_source(
                     };
                     diagnostic_span.end = diagnostic_span.start;
                 }
-            } else if source.contains("pragma runner(,") {
+            } else if source.contains("pragma ") && source.contains("(,") {
                 diagnostic_message = "invalid syntax".to_string();
-                if let Some(index) = source.find(',') {
+                if let Some(index) = source.find("(,") {
+                    let index = index + 1;
                     let position = LineIndex::new(source).position(index);
                     diagnostic_span.start = Position {
                         line: position.0,
@@ -6247,7 +6248,12 @@ fn parse_enaml_decoded_source(
                     column: 5,
                     offset: 4,
                 };
-            } else if source.contains("template Panel(*)") {
+            } else if source.contains("(*)")
+                && source
+                    .lines()
+                    .next()
+                    .is_some_and(|line| line.trim_start().starts_with("template "))
+            {
                 diagnostic_message = "Invalid star expression".to_string();
                 if let Some(index) = source.find('*') {
                     let position = LineIndex::new(source).position(index);
@@ -6258,7 +6264,12 @@ fn parse_enaml_decoded_source(
                     };
                     diagnostic_span.end = diagnostic_span.start;
                 }
-            } else if source.contains("template Panel(") {
+            } else if source
+                .lines()
+                .next()
+                .is_some_and(|line| line.trim_start().starts_with("template "))
+                && (source.contains("::") || source.contains(":)") || source.contains(",)"))
+            {
                 diagnostic_message = "invalid syntax".to_string();
                 if let Some(index) = source.find("::") {
                     let position = LineIndex::new(source).position(index + 1);
@@ -6268,20 +6279,20 @@ fn parse_enaml_decoded_source(
                         offset: index + 1,
                     };
                     diagnostic_span.end = diagnostic_span.start;
-                } else if let Some(index) = source.find("Content:)") {
-                    let position = LineIndex::new(source).position(index + "Content".len());
+                } else if let Some(index) = source.find(":)") {
+                    let position = LineIndex::new(source).position(index);
                     diagnostic_span.start = Position {
                         line: position.0,
                         column: position.1 + 1,
-                        offset: index + "Content".len(),
+                        offset: index,
                     };
                     diagnostic_span.end = diagnostic_span.start;
-                } else if let Some(index) = source.find("Content,)") {
-                    let position = LineIndex::new(source).position(index + "Content".len());
+                } else if let Some(index) = source.find(",)") {
+                    let position = LineIndex::new(source).position(index);
                     diagnostic_span.start = Position {
                         line: position.0,
-                        column: position.1,
-                        offset: index + "Content".len(),
+                        column: position.1 + 1,
+                        offset: index,
                     };
                     diagnostic_span.end = diagnostic_span.start;
                 }

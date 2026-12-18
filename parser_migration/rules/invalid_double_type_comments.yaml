@@ -22,7 +22,7 @@ evidence:
   ast_references: []
   version_gates: []
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "recovery"
     confirmed: "recovery"
@@ -68,6 +68,12 @@ migration:
     valid_fixtures: []
     invalid_fixtures:
       - "tests/core/parser/invalid/python/expressions/await_missing_primary.py"
+    invalid_evidence:
+      mode: "unverified"
+      reason: "No exact raised-diagnostic evidence has been verified"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_double_type_comments"
     round_trip: true
     precedence: false
     version_gate: false

@@ -59,6 +59,11 @@ migration:
     valid_fixtures: []
     invalid_fixtures:
       - "tests/core/parser/invalid/python/for/for_target/named_expression_for_target.py"
+    invalid_evidence:
+      mode: "owner"
+      owner_rule: "invalid_for_target"
+      fixtures:
+        - "tests/core/parser/invalid/python/for/for_target/named_expression_for_target.py"
     round_trip: true
     precedence: false
     version_gate: false

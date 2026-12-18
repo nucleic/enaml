@@ -77,6 +77,10 @@ migration:
     invalid_fixtures:
       - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_missing_value.py"
       - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_starred_value.py"
+      - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_missing_third_entry_colon.py"
+      - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_starred_third_entry.py"
+    invalid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

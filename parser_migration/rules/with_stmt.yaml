@@ -38,7 +38,7 @@ evidence:
     - "3.5"
     - "3.9"
 migration:
-  status: "implemented"
+  status: "confirmed"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -67,10 +67,14 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/statements/with_statement.py"
-      - "tests/core/parser/valid/python/statements/async_with_statement.py"
+      - "tests/core/parser/valid/python/type_comment/with_statement.py"
+      - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/await_missing_primary.py"
+      - "tests/core/parser/invalid/python/with/invalid_targets/set_target.py"
+    invalid_evidence:
+      mode: "direct"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: true

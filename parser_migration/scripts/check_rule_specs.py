@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 from peg_rules import (
@@ -21,22 +22,45 @@ from peg_rules import (
     spec_for_rule,
 )
 
-try:
-    from validate_rule import (
-        fixture_python_version,
-        legacy_method_covered,
-        legacy_method_executed,
-        rust_rowan_validation,
-        source_for_invalid_fixture,
-        trace_source,
-    )
-except ImportError:
-    fixture_python_version = None
-    legacy_method_covered = None
-    legacy_method_executed = None
-    rust_rowan_validation = None
-    source_for_invalid_fixture = None
-    trace_source = None
+from validate_rule import (
+    fixture_python_version,
+    legacy_method_covered,
+    rust_parser_validation,
+    rust_rowan_validation,
+    source_for_invalid_fixture,
+    trace_source,
+)
+
+
+@lru_cache(maxsize=1)
+def grammar_rule_names() -> set[str]:
+    _grammar_text, rules = parse_grammar()
+    return {rule.name for rule in rules}
+
+
+@lru_cache(maxsize=1)
+def grammar_references() -> dict[str, set[str]]:
+    grammar_text, rules = parse_grammar()
+    names = {rule.name for rule in rules}
+    return {
+        rule.name: set(
+            spec_for_rule(grammar_text, rule, names)["evidence"]["references"]
+        )
+        for rule in rules
+    }
+
+
+def reference_closure(rule_name: str) -> set[str]:
+    references = grammar_references()
+    closure = set()
+    pending = list(references.get(rule_name, ()))
+    while pending:
+        reference = pending.pop()
+        if reference in closure:
+            continue
+        closure.add(reference)
+        pending.extend(references.get(reference, ()))
+    return closure
 
 
 def errors_for_rule(
@@ -296,7 +320,141 @@ def strict_evidence_errors(path: Path, spec: dict) -> list[str]:
     rule_name = spec["peg"]["rule"]
     migration = spec["migration"]
     tests = migration["tests"]
-    evidence = spec["evidence"]
+    parser_entry = migration["parser"].get("entry")
+
+    for kind in ("valid_evidence", "invalid_evidence"):
+        evidence_spec = tests.get(kind, {"mode": "direct"})
+        if not isinstance(evidence_spec, dict):
+            errors.append(f"{prefix}: tests.{kind} must be a mapping")
+            continue
+        mode = evidence_spec.get("mode", "direct")
+        allowed_modes = (
+            {"direct", "owner", "rust-owner", "legacy-coverage"}
+            if kind == "valid_evidence"
+            else {"direct", "owner", "rust-owner"}
+        )
+        if mode not in allowed_modes:
+            errors.append(
+                f"{prefix}: tests.{kind}.mode must be one of "
+                f"{', '.join(sorted(allowed_modes))}"
+            )
+            continue
+        if mode == "owner":
+            for required in ("owner_rule", "fixtures"):
+                if not evidence_spec.get(required):
+                    errors.append(
+                        f"{prefix}: owner {kind} requires {required}"
+                    )
+            owner_rule = evidence_spec.get("owner_rule")
+            if (
+                owner_rule
+                and owner_rule not in grammar_rule_names()
+            ):
+                errors.append(
+                    f"{prefix}: unknown owner rule {owner_rule}"
+                )
+            enclosing_rule = evidence_spec.get("enclosing_rule", rule_name)
+            if (
+                isinstance(enclosing_rule, str)
+                and enclosing_rule not in grammar_rule_names()
+            ):
+                errors.append(
+                    f"{prefix}: unknown enclosing rule {enclosing_rule}"
+                )
+            elif (
+                isinstance(owner_rule, str)
+                and enclosing_rule != owner_rule
+                and owner_rule not in reference_closure(enclosing_rule)
+            ):
+                errors.append(
+                    f"{prefix}: owner rule {owner_rule} is not reachable from "
+                    f"enclosing rule {enclosing_rule}"
+                )
+            elif (
+                isinstance(enclosing_rule, str)
+                and enclosing_rule != rule_name
+                and rule_name not in reference_closure(enclosing_rule)
+            ):
+                errors.append(
+                    f"{prefix}: enclosing rule {enclosing_rule} does not "
+                    f"contain {rule_name}"
+                )
+        elif mode == "rust-owner":
+            for required in ("rust_owner", "owner_rule", "fixtures"):
+                if not evidence_spec.get(required):
+                    errors.append(
+                        f"{prefix}: rust-owner {kind} requires {required}"
+                    )
+            rust_owner = evidence_spec.get("rust_owner")
+            if rust_owner != parser_entry:
+                errors.append(
+                    f"{prefix}: rust-owner must match parser.entry "
+                    f"{parser_entry}"
+                )
+            if kind == "invalid_evidence" and not evidence_spec.get(
+                "diagnostics"
+            ):
+                errors.append(
+                    f"{prefix}: rust-owner invalid evidence requires "
+                    "diagnostics"
+                )
+            owner_rule = evidence_spec.get("owner_rule")
+            if (
+                kind == "invalid_evidence"
+                and isinstance(owner_rule, str)
+                and owner_rule not in grammar_rule_names()
+            ):
+                errors.append(
+                    f"{prefix}: unknown Rust evidence owner rule {owner_rule}"
+                )
+            if (
+                kind == "invalid_evidence"
+                and isinstance(owner_rule, str)
+                and rule_name != owner_rule
+                and rule_name not in reference_closure(owner_rule)
+            ):
+                errors.append(
+                    f"{prefix}: Rust evidence owner {owner_rule} does not "
+                    f"enclose {rule_name}"
+                )
+            if (
+                kind == "valid_evidence"
+                and owner_rule != rule_name
+            ):
+                errors.append(
+                    f"{prefix}: rust-owner valid evidence must observe "
+                    f"{rule_name} directly"
+                )
+        elif mode == "legacy-coverage" and not evidence_spec.get("rule"):
+            errors.append(f"{prefix}: legacy-coverage {kind} requires rule")
+        fixtures = evidence_spec.get(
+            "fixtures",
+            tests.get(
+                "valid_fixtures"
+                if kind == "valid_evidence"
+                else "invalid_fixtures",
+                [],
+            ),
+        )
+        selected = set(
+            tests.get(
+                "valid_fixtures"
+                if kind == "valid_evidence"
+                else "invalid_fixtures",
+                [],
+            )
+        )
+        if isinstance(fixtures, list):
+            for fixture in fixtures:
+                if not isinstance(fixture, str):
+                    errors.append(
+                        f"{prefix}: tests.{kind}.fixtures must contain strings"
+                    )
+                elif fixture not in selected:
+                    errors.append(
+                        f"{prefix}: tests.{kind} fixture is not selected: "
+                        f"{fixture}"
+                    )
 
     valid_fixtures = [
         fixture
@@ -304,91 +462,137 @@ def strict_evidence_errors(path: Path, spec: dict) -> list[str]:
         if fixture != "tests/core/parser/test_valid_files.py"
     ]
     if valid_fixtures and trace_source is not None:
-        completed = False
-        for fixture in valid_fixtures:
-            fixture_path = REPOSITORY_ROOT / fixture
-            if not fixture_path.is_file() or fixture_path.suffix not in {
-                ".py",
-                ".enaml",
-            }:
-                continue
-            trace = trace_source(
-                rule_name,
-                fixture_path.read_bytes(),
-                str(fixture_path),
-            )
-            if trace.completed:
-                completed = True
-                break
-        if not completed and not (
-            migration["classification"].get("confirmed") == "not-in-cst"
-            and legacy_method_covered is not None
-            and legacy_method_covered(rule_name)
-        ) and not (
-            migration["classification"].get("confirmed", "").startswith("pratt")
-            and legacy_method_covered is not None
-            and legacy_method_covered(rule_name)
-        ):
-            errors.append(
-                f"{prefix}: no concrete valid fixture completed "
-                f"PEG rule {rule_name}"
-            )
-
-    invalid_refs = [
-        reference
-        for reference in evidence.get("references", [])
-        if reference.startswith("invalid_")
-    ]
-    invalid_fixtures = tests.get("invalid_fixtures", [])
-    if invalid_fixtures and trace_source is not None:
+        valid_evidence = tests.get("valid_evidence", {"mode": "direct"})
+        mode = valid_evidence.get("mode", "direct")
         traced = False
-        for fixture in invalid_fixtures:
-            fixture_path = REPOSITORY_ROOT / fixture
-            if not fixture_path.is_file():
-                continue
-            source = (
-                source_for_invalid_fixture(fixture_path)
-                if source_for_invalid_fixture is not None
-                else fixture_path.read_bytes()
-            )
-            for referenced_rule in invalid_refs + [rule_name]:
+        if mode == "direct":
+            for fixture in valid_fixtures:
+                fixture_path = REPOSITORY_ROOT / fixture
+                if not fixture_path.is_file() or fixture_path.suffix not in {
+                    ".py",
+                    ".enaml",
+                }:
+                    continue
                 trace = trace_source(
-                    referenced_rule,
-                    source,
+                    rule_name,
+                    fixture_path.read_bytes(),
                     str(fixture_path),
-                    (
-                        fixture_python_version(fixture_path)
-                        if fixture_python_version is not None
-                        else None
-                    ),
                 )
-                if trace.diagnostic:
+                if trace.completed:
                     traced = True
                     break
-            if traced:
-                break
-        if not traced:
-            classification = migration["classification"].get("confirmed")
-            coverage_executed = (
-                legacy_method_executed is not None
-                and legacy_method_executed(rule_name)
-            )
-            recovery_or_helper = (
-                classification in {"recovery", "not-in-cst", "list"}
-                or classification in {
-                    "recursive-descent",
-                }
-                and coverage_executed
-            )
-            referenced = (
-                "invalid_* rules " + ", ".join(invalid_refs)
-                if invalid_refs
-                else "referenced rule " + rule_name
-            )
-            if not (recovery_or_helper or coverage_executed):
-                errors.append(
-                    f"{prefix}: invalid fixture did not pass through {referenced}"
+        elif mode == "owner":
+            owner_rule = valid_evidence.get("owner_rule")
+            if not isinstance(owner_rule, str):
+                owner_rule = ""
+            for fixture in valid_evidence.get("fixtures", []):
+                fixture_path = REPOSITORY_ROOT / fixture
+                if not fixture_path.is_file():
+                    continue
+                trace = trace_source(
+                    owner_rule,
+                    fixture_path.read_bytes(),
+                    str(fixture_path),
                 )
+                if trace.completed:
+                    traced = True
+                    break
+        elif mode == "legacy-coverage":
+            coverage_rule = valid_evidence.get("rule", rule_name)
+            traced = legacy_method_covered(coverage_rule)
+        elif mode == "rust-owner":
+            owner_rule = valid_evidence.get("owner_rule")
+            if not isinstance(owner_rule, str):
+                owner_rule = ""
+            for fixture in valid_evidence.get("fixtures", []):
+                fixture_path = REPOSITORY_ROOT / fixture
+                trace = trace_source(
+                    owner_rule,
+                    fixture_path.read_bytes(),
+                    str(fixture_path),
+                )
+                validation = rust_parser_validation(fixture_path)
+                if (
+                    trace.completed
+                    and not validation.errors
+                    and not validation.diagnostics
+                ):
+                    traced = True
+                    break
+        if not traced:
+            errors.append(
+                f"{prefix}: valid evidence mode {mode} was not observed"
+            )
+
+    invalid_fixtures = tests.get("invalid_fixtures", [])
+    if invalid_fixtures and trace_source is not None:
+        evidence_mode = tests.get("invalid_evidence", {"mode": "direct"})
+        mode = evidence_mode.get("mode", "direct")
+        traced = False
+        if mode == "direct":
+            for fixture in invalid_fixtures:
+                fixture_path = REPOSITORY_ROOT / fixture
+                if not fixture_path.is_file():
+                    continue
+                trace = trace_source(
+                    rule_name,
+                    source_for_invalid_fixture(fixture_path),
+                    str(fixture_path),
+                    fixture_python_version(fixture_path),
+                )
+                if trace.raised_diagnostic:
+                    traced = True
+                    break
+        elif mode == "owner":
+            owner_rule = evidence_mode.get("owner_rule")
+            if not isinstance(owner_rule, str):
+                owner_rule = ""
+            owner_refs = reference_closure(owner_rule)
+            owner_refs.add(owner_rule)
+            for fixture in evidence_mode.get("fixtures", []):
+                fixture_path = REPOSITORY_ROOT / fixture
+                if not fixture_path.is_file():
+                    continue
+                trace = trace_source(
+                    owner_rule,
+                    source_for_invalid_fixture(fixture_path),
+                    str(fixture_path),
+                    fixture_python_version(fixture_path),
+                )
+                if (
+                    trace.attempted
+                    and trace.diagnostic_rule in owner_refs
+                ):
+                    traced = True
+                    break
+        elif mode == "rust-owner":
+            expected_diagnostics = set(evidence_mode.get("diagnostics", []))
+            owner_rule = evidence_mode.get("owner_rule")
+            if not isinstance(owner_rule, str):
+                owner_rule = ""
+            owner_refs = reference_closure(owner_rule)
+            owner_refs.add(owner_rule)
+            for fixture in evidence_mode.get("fixtures", []):
+                fixture_path = REPOSITORY_ROOT / fixture
+                trace = trace_source(
+                    owner_rule,
+                    source_for_invalid_fixture(fixture_path),
+                    str(fixture_path),
+                    fixture_python_version(fixture_path),
+                )
+                validation = rust_parser_validation(fixture_path)
+                if (
+                    trace.attempted
+                    and trace.diagnostic_rule in owner_refs
+                    and not validation.errors
+                    and expected_diagnostics.issubset(validation.diagnostics)
+                ):
+                    traced = True
+                    break
+        if not traced:
+            errors.append(
+                f"{prefix}: invalid evidence mode {mode} was not observed"
+            )
 
     nodes = migration["syntax"].get("nodes", [])
     if nodes and rust_rowan_validation is not None:
@@ -422,8 +626,15 @@ def main() -> int:
         action="store_true",
         help="require reviewed migration decisions for every rule",
     )
+    parser.add_argument(
+        "--require-implemented",
+        action="store_true",
+        help="fail unless every reviewed rule is marked implemented",
+    )
     parser.add_argument("--rule", help="validate only the named PEG rule")
     args = parser.parse_args()
+    if args.require_implemented:
+        args.strict = True
 
     grammar_text, rules = parse_grammar()
     names = {rule.name for rule in rules}
@@ -485,6 +696,18 @@ def main() -> int:
                     "validation needs at least one concrete valid fixture "
                     "in tests.valid_fixtures"
                 )
+        if (
+            args.require_implemented
+            and spec["migration"].get("status") != "implemented"
+        ):
+            errors.append(
+                f"{path.relative_to(REPOSITORY_ROOT)}: completion gate "
+                "requires status implemented"
+            )
+        if args.strict and (
+            args.rule
+            or spec["migration"].get("status") == "implemented"
+        ):
             errors.extend(strict_evidence_errors(path, spec))
 
     summary_path = RULES_PATH.parent / "grammar.yaml"
@@ -502,6 +725,19 @@ def main() -> int:
             if summary.get("grammar", {}).get("rule_count") != len(rules):
                 errors.append(
                     "parser_migration/grammar.yaml: rule count is stale"
+                )
+            implemented = 0
+            for rule in rules:
+                path = RULES_PATH / rule_filename(rule.name)
+                if path.exists() and load_yaml(path)["migration"].get("status") == "implemented":
+                    implemented += 1
+            if summary.get("inventory", {}).get("implemented") != implemented:
+                errors.append(
+                    "parser_migration/grammar.yaml: implemented count is stale"
+                )
+            if summary.get("inventory", {}).get("reviewed") != len(rules):
+                errors.append(
+                    "parser_migration/grammar.yaml: reviewed count is stale"
                 )
         except (OSError, ValueError) as exc:
             errors.append(str(exc))

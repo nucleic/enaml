@@ -53,11 +53,14 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/imports/import_statement.py"
-      - "tests/core/parser/valid/python/imports/from_import_statement.py"
+      - "tests/core/parser/valid/enaml/events/imports.enaml"
       - "tests/core/parser/test_valid_files.py"
+    invalid_evidence:
+      mode: "direct"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/imports/from_import/unexpected_name_after_comma.py"
+      - "tests/core/parser/invalid/python/version_gates/python_315/lazy_imports/lazy_import_before_python_315.py"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: true

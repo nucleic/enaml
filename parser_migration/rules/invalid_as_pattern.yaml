@@ -76,6 +76,8 @@ migration:
       - "tests/core/parser/invalid/python/pattern_matching/patterns/underscore_as_capture_target.py"
       - "tests/core/parser/invalid/python/pattern_matching/patterns/expression_as_capture_target.py"
       - "tests/core/parser/invalid/python/expressions/version_sensitive/underscore_as_pattern_target.py"
+    invalid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: true

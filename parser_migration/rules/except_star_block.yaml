@@ -75,6 +75,11 @@ migration:
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/try/regressions/no_except_or_finally_block.py"
+    invalid_evidence:
+      mode: "owner"
+      owner_rule: "invalid_try_stmt"
+      fixtures:
+        - "tests/core/parser/invalid/python/try/regressions/no_except_or_finally_block.py"
     round_trip: true
     precedence: false
     version_gate: true

@@ -75,6 +75,8 @@ migration:
     invalid_fixtures:
       - "tests/core/parser/invalid/python/comprehensions/pre_315/dict_double_star_unpacking.py"
       - "tests/core/parser/invalid/python/version_gates/python_315/comprehension_unpacking/double_starred_dict_comprehension_before_python_315.py"
+    invalid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: true
