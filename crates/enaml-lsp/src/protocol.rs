@@ -202,5 +202,58 @@ mod tower_lsp_tests {
             .finish();
         let _ = service.ready().await.unwrap().call(open).await;
     }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_rejects_duplicate_shutdown_and_post_shutdown_requests() {
+        let (mut service, _) = LspService::new(ProtocolServer::new);
+        let initialize = initialize_request(1);
+        let _ = service.ready().await.unwrap().call(initialize).await;
+        let initialized = Request::build("initialized")
+            .params(json!({}))
+            .finish();
+        let _ = service.ready().await.unwrap().call(initialized).await;
+
+        let shutdown = Request::build("shutdown").id(2).finish();
+        let first = service.ready().await.unwrap().call(shutdown.clone()).await;
+        assert!(matches!(first, Ok(Some(_))));
+
+        let duplicate = service.ready().await.unwrap().call(shutdown).await;
+        assert!(matches!(duplicate, Ok(Some(response)) if response.error().is_some()));
+
+        let open = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/Main.enaml",
+                    "languageId": "enaml",
+                    "version": 2,
+                    "text": "enamldef Main(Window):\n"
+                }
+            }))
+            .finish();
+        let response = service.ready().await.unwrap().call(open).await;
+        assert!(matches!(response, Ok(None)));
+
+        let semantic = Request::build("textDocument/semanticTokens/full")
+            .params(json!({
+                "textDocument": {"uri": "file:///tmp/Main.enaml"}
+            }))
+            .id(3)
+            .finish();
+        let response = service.ready().await.unwrap().call(semantic).await;
+        assert!(matches!(response, Ok(Some(response)) if response.error().is_some()));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_exit_stops_the_service() {
+        let (mut service, _) = LspService::new(ProtocolServer::new);
+        let initialize = initialize_request(1);
+        let _ = service.ready().await.unwrap().call(initialize).await;
+        let shutdown = Request::build("shutdown").id(2).finish();
+        let _ = service.ready().await.unwrap().call(shutdown).await;
+
+        let exit = Request::build("exit").finish();
+        let _ = service.ready().await.unwrap().call(exit).await;
+        assert!(service.ready().await.is_err());
+    }
 }
 
