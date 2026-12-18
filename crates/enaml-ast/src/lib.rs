@@ -140,6 +140,8 @@ impl<'py> AstConversion<'py> {
             SyntaxKind::BoolExpr => self.lower_bool(node),
             SyntaxKind::CompareExpr => self.lower_compare(node),
             SyntaxKind::CondExpr => self.lower_conditional(node),
+            SyntaxKind::LambdaExpr => self.lower_lambda(node),
+            SyntaxKind::NamedExpr => self.lower_named_expression(node),
             SyntaxKind::GroupExpr => self.lower_group(node),
             SyntaxKind::TupleExpr => self.lower_tuple(node),
             SyntaxKind::ListExpr => self.lower_list(node),
@@ -353,6 +355,154 @@ impl<'py> AstConversion<'py> {
         self.constructor(
             "IfExp",
             &[("body", body), ("test", test), ("orelse", orelse)],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_lambda(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let mut param_nodes = Vec::new();
+        let mut body = None;
+        for element in node.children_with_tokens() {
+            match element {
+                NodeOrToken::Node(child) if child.kind() == SyntaxKind::ParamList => {
+                    for param in child.children() {
+                        if param.kind() == SyntaxKind::Param {
+                            param_nodes.push(param);
+                        }
+                    }
+                }
+                NodeOrToken::Node(child) if is_expression_kind(child.kind()) => {
+                    body = Some(child);
+                }
+                _ => {}
+            }
+        }
+
+        let posonlyargs: Vec<Bound<'py, PyAny>> = Vec::new();
+        let mut args: Vec<Bound<'py, PyAny>> = Vec::new();
+        let mut vararg: Option<Bound<'py, PyAny>> = None;
+        let kwonlyargs: Vec<Bound<'py, PyAny>> = Vec::new();
+        let mut kwarg: Option<Bound<'py, PyAny>> = None;
+        let mut defaults: Vec<Bound<'py, PyAny>> = Vec::new();
+
+        for param in param_nodes {
+            let name = param
+                .descendants_with_tokens()
+                .filter_map(|element| match element {
+                    NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::Ident) => {
+                        Some(token.text().to_string())
+                    }
+                    _ => None,
+                })
+                .next();
+            let Some(name) = name else {
+                continue;
+            };
+
+            let name_range = param
+                .descendants_with_tokens()
+                .find_map(|element| match element {
+                    NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::Ident) => {
+                        Some(self.token_range(token.text_range()))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| self.semantic_range(&param));
+            let arg = self.constructor(
+                "arg",
+                &[
+                    ("arg", name.into_pyobject(self.py)?.into_any()),
+                    ("annotation", self.py.None().into_bound(self.py)),
+                ],
+                name_range,
+            )?;
+            if param.descendants_with_tokens().any(|element| {
+                matches!(
+                    element,
+                    NodeOrToken::Token(token) if token.kind() == SyntaxKind::Star
+                )
+            }) {
+                vararg = Some(arg);
+            } else if param.descendants_with_tokens().any(|element| {
+                matches!(
+                    element,
+                    NodeOrToken::Token(token) if token.kind() == SyntaxKind::StarStar
+                )
+            }) {
+                kwarg = Some(arg);
+            } else {
+                args.push(arg);
+            }
+
+            for element in param.children() {
+                if is_expression_kind(element.kind()) {
+                    defaults.push(self.lower_expression(&element)?);
+                }
+            }
+        }
+
+        let args_obj = self.constructor(
+            "arguments",
+            &[
+                ("posonlyargs", PyList::new(self.py, posonlyargs)?.into_any()),
+                ("args", PyList::new(self.py, args)?.into_any()),
+                (
+                    "vararg",
+                    vararg.unwrap_or_else(|| self.py.None().into_bound(self.py)),
+                ),
+                ("kwonlyargs", PyList::new(self.py, kwonlyargs)?.into_any()),
+                (
+                    "kw_defaults",
+                    PyList::new(self.py, Vec::<Bound<'py, PyAny>>::new())?.into_any(),
+                ),
+                (
+                    "kwarg",
+                    kwarg.unwrap_or_else(|| self.py.None().into_bound(self.py)),
+                ),
+                ("defaults", PyList::new(self.py, defaults)?.into_any()),
+            ],
+            self.semantic_range(node),
+        )?;
+        let body = body.ok_or_else(|| PySyntaxError::new_err("missing lambda body"))?;
+        let body = self.lower_expression(&body)?;
+        self.constructor(
+            "Lambda",
+            &[("args", args_obj), ("body", body)],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_named_expression(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let children: Vec<_> = node.children().collect();
+        if children.len() != 2 {
+            return Err(PySyntaxError::new_err(
+                "named expression requires target and value",
+            ));
+        }
+        let target_node = &children[0];
+        let value_node = &children[1];
+        let target_name = target_node
+            .descendants_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::Ident) => {
+                    Some(token.text().to_string())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| PySyntaxError::new_err("missing named-expression target"))?;
+        let store = self.ast.getattr("Store")?.call0()?;
+        let target = self.constructor(
+            "Name",
+            &[
+                ("id", target_name.into_pyobject(self.py)?.into_any()),
+                ("ctx", store),
+            ],
+            self.semantic_range(target_node),
+        )?;
+        let value = self.lower_expression(value_node)?;
+        self.constructor(
+            "NamedExpr",
+            &[("target", target), ("value", value)],
             self.semantic_range(node),
         )
     }
@@ -778,6 +928,8 @@ fn is_expression_kind(kind: SyntaxKind) -> bool {
             | SyntaxKind::BoolExpr
             | SyntaxKind::CompareExpr
             | SyntaxKind::CondExpr
+            | SyntaxKind::LambdaExpr
+            | SyntaxKind::NamedExpr
             | SyntaxKind::CallExpr
             | SyntaxKind::AttrExpr
             | SyntaxKind::IndexExpr

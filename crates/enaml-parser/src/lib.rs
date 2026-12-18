@@ -392,6 +392,72 @@ impl<'a> Parser<'a> {
 
     fn parse_expression(&mut self, minimum_binding_power: u8) -> bool {
         let checkpoint = self.builder.checkpoint();
+        if minimum_binding_power <= LAMBDA_BINDING_POWER
+            && self.keyword_text_at_current() == Some("lambda")
+        {
+            self.start_node(SyntaxKind::LambdaExpr);
+            self.bump();
+
+            if !matches!(
+                self.current_kind(),
+                Some(SyntaxKind::Colon) | Some(SyntaxKind::Eof)
+            ) {
+                self.start_node(SyntaxKind::ParamList);
+                let mut guard = 0usize;
+                while !matches!(
+                    self.current_kind(),
+                    Some(SyntaxKind::Colon) | Some(SyntaxKind::Eof)
+                ) {
+                    guard += 1;
+                    if guard > self.lex.tokens.len() * 2 + 16 {
+                        self.error(
+                            "lambda parameter parser progress guard exceeded",
+                            current_span(self.current()),
+                            current_text(self.current()),
+                        );
+                        break;
+                    }
+                    if matches!(self.current_kind(), Some(SyntaxKind::Comma)) {
+                        self.bump();
+                        continue;
+                    }
+                    self.start_node(SyntaxKind::Param);
+                    if matches!(
+                        self.current_kind(),
+                        Some(SyntaxKind::Star | SyntaxKind::StarStar)
+                    ) {
+                        self.bump();
+                    }
+                    if matches!(
+                        self.current_kind(),
+                        Some(SyntaxKind::Ident) | Some(SyntaxKind::Keyword)
+                    ) {
+                        self.bump();
+                    }
+                    if matches!(self.current_kind(), Some(SyntaxKind::Equal)) {
+                        self.bump();
+                        let _ = self.parse_expression(0);
+                    }
+                    if matches!(self.current_kind(), Some(SyntaxKind::Slash)) {
+                        self.bump();
+                    }
+                    self.finish_node();
+                }
+                self.finish_node();
+            }
+
+            self.expect(SyntaxKind::Colon, "expected ':' after lambda parameters");
+            if !self.parse_expression(LAMBDA_BINDING_POWER) {
+                self.error(
+                    "expected lambda body",
+                    current_span(self.current()),
+                    current_text(self.current()),
+                );
+            }
+            self.finish_node();
+            return true;
+        }
+
         if !self.parse_prefix() {
             return false;
         }
@@ -399,6 +465,20 @@ impl<'a> Parser<'a> {
         while let Some((binding_power, associativity)) = self.current_infix() {
             if binding_power < minimum_binding_power {
                 break;
+            }
+
+            if matches!(self.current_kind(), Some(SyntaxKind::Walrus)) {
+                self.start_node_at(checkpoint, SyntaxKind::NamedExpr);
+                self.bump();
+                if !self.parse_expression(NAMED_EXPR_BINDING_POWER) {
+                    self.error(
+                        "expected expression after :=",
+                        current_span(self.current()),
+                        current_text(self.current()),
+                    );
+                }
+                self.finish_node();
+                continue;
             }
 
             let keyword_operator = match self.current_kind() {
@@ -924,6 +1004,7 @@ impl<'a> Parser<'a> {
             SyntaxKind::Caret => (BITWISE_XOR_BINDING_POWER, Associativity::Left),
             SyntaxKind::Pipe => (BITWISE_OR_BINDING_POWER, Associativity::Left),
             SyntaxKind::LShift | SyntaxKind::RShift => (SHIFT_BINDING_POWER, Associativity::Left),
+            SyntaxKind::Walrus => (NAMED_EXPR_BINDING_POWER, Associativity::Right),
             SyntaxKind::Keyword => {
                 let text = match self.current()?.kind {
                     TokenKind::Keyword(text) => text,
@@ -960,6 +1041,8 @@ const COMPARISON_BINDING_POWER: u8 = 6;
 const CONJUNCTION_BINDING_POWER: u8 = 4;
 const DISJUNCTION_BINDING_POWER: u8 = 3;
 const CONDITIONAL_BINDING_POWER: u8 = 2;
+const LAMBDA_BINDING_POWER: u8 = 1;
+const NAMED_EXPR_BINDING_POWER: u8 = 1;
 
 fn current_span(token: Option<&Token<'_>>) -> Span {
     token.map(|token| token.span).unwrap_or_else(|| Span {

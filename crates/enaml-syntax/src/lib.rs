@@ -156,6 +156,8 @@ pub enum SyntaxKind {
     CompareExpr,
     CompareOp,
     CondExpr,
+    LambdaExpr,
+    NamedExpr,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -320,6 +322,8 @@ impl rowan::Language for EnamlLanguage {
             1079 => SyntaxKind::CompareExpr,
             1080 => SyntaxKind::CompareOp,
             1081 => SyntaxKind::CondExpr,
+            1082 => SyntaxKind::LambdaExpr,
+            1083 => SyntaxKind::NamedExpr,
             _ => SyntaxKind::Unknown,
         }
     }
