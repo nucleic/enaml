@@ -20,6 +20,7 @@ use tower_lsp::lsp_types::{
 };
 use tower_lsp::{Client, LanguageServer};
 
+use crate::analysis::AnalysisControl;
 use crate::diagnostics::diagnostics_for_snapshot;
 use crate::document::DocumentStore;
 use crate::document_highlights::document_highlights;
@@ -27,7 +28,7 @@ use crate::document_symbols::document_symbols;
 use crate::folding_ranges::folding_ranges;
 use crate::selection_ranges::selection_ranges;
 use crate::semantic_tokens::{
-    full_semantic_tokens, range_semantic_tokens, semantic_classification_signature,
+    full_semantic_tokens_cancellable, range_semantic_tokens, semantic_classification_signature,
     semantic_tokens_legend,
 };
 use crate::snapshot::DocumentSnapshot;
@@ -223,6 +224,19 @@ impl Default for AnalysisBarrier {
     }
 }
 
+struct AnalysisWaitGuard {
+    control: Arc<AnalysisControl>,
+    cancel_on_drop: bool,
+}
+
+impl Drop for AnalysisWaitGuard {
+    fn drop(&mut self) {
+        if self.cancel_on_drop {
+            self.control.cancel();
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct ProtocolServer {
     client: Client,
@@ -311,15 +325,17 @@ impl ProtocolServer {
     ) -> Option<T>
     where
         T: Send + 'static,
-        F: FnOnce(&DocumentSnapshot) -> T + Send + 'static,
+        F: FnOnce(&DocumentSnapshot, &AnalysisControl) -> Option<T> + Send + 'static,
     {
         let uri = uri.to_string();
         let shutdown = Arc::clone(&self.shutdown_received);
         let documents = Arc::clone(&self.documents);
         let generations = Arc::clone(&self.document_generations);
+        let control = AnalysisControl::new(generation, Arc::clone(&shutdown));
         #[cfg(test)]
         let barrier = self.analysis_barrier.clone();
 
+        let control_for_blocking = Arc::clone(&control);
         let task = tokio::task::spawn_blocking(move || {
             #[cfg(test)]
             if let Some(barrier) = barrier {
@@ -351,7 +367,10 @@ impl ProtocolServer {
                 return None;
             }
 
-            let result = analysis(&snapshot);
+            if control_for_blocking.is_cancelled() {
+                return None;
+            }
+            let result = analysis(&snapshot, control_for_blocking.as_ref())?;
 
             if shutdown.load(Ordering::SeqCst) {
                 return None;
@@ -379,18 +398,21 @@ impl ProtocolServer {
             }
             Some(result)
         });
-        task.await.ok().flatten()
+        let mut wait_guard = AnalysisWaitGuard {
+            control: Arc::clone(&control),
+            cancel_on_drop: true,
+        };
+        let result = task.await.ok().flatten();
+        wait_guard.cancel_on_drop = false;
+        result
     }
 
     async fn record_semantic_change(&self, uri: &str, snapshot: &DocumentSnapshot) {
         let generation = self.document_generation(uri).await;
         let signature = self
-            .run_blocking_analysis(
-                uri,
-                snapshot.clone(),
-                generation,
-                semantic_classification_signature,
-            )
+            .run_blocking_analysis(uri, snapshot.clone(), generation, |snapshot, _control| {
+                Some(semantic_classification_signature(snapshot))
+            })
             .await;
         let Some(signature) = signature else {
             return;
@@ -472,7 +494,7 @@ impl ProtocolServer {
                     uri.as_str(),
                     snapshot.clone(),
                     document_generation,
-                    diagnostics_for_snapshot,
+                    |snapshot, _control| Some(diagnostics_for_snapshot(snapshot)),
                 )
                 .await
             {
@@ -777,9 +799,12 @@ impl LanguageServer for ProtocolServer {
         };
         let document_generation = self.document_generation(uri.as_str()).await;
         let symbols = self
-            .run_blocking_analysis(uri.as_str(), snapshot, document_generation, |snapshot| {
-                document_symbols(snapshot)
-            })
+            .run_blocking_analysis(
+                uri.as_str(),
+                snapshot,
+                document_generation,
+                |snapshot, _control| Some(document_symbols(snapshot)),
+            )
             .await;
         match symbols {
             Some(symbols) => Ok(Some(DocumentSymbolResponse::Nested(symbols))),
@@ -803,7 +828,7 @@ impl LanguageServer for ProtocolServer {
                 uri.as_str(),
                 snapshot,
                 document_generation,
-                move |snapshot| selection_ranges(snapshot, &positions),
+                move |snapshot, _control| Some(selection_ranges(snapshot, &positions)),
             )
             .await;
         match ranges {
@@ -820,9 +845,12 @@ impl LanguageServer for ProtocolServer {
         };
         let document_generation = self.document_generation(uri.as_str()).await;
         let ranges = self
-            .run_blocking_analysis(uri.as_str(), snapshot, document_generation, |snapshot| {
-                folding_ranges(snapshot)
-            })
+            .run_blocking_analysis(
+                uri.as_str(),
+                snapshot,
+                document_generation,
+                |snapshot, _control| Some(folding_ranges(snapshot)),
+            )
             .await;
         match ranges {
             Some(ranges) => Ok(Some(ranges)),
@@ -847,7 +875,7 @@ impl LanguageServer for ProtocolServer {
                 uri.as_str(),
                 snapshot,
                 document_generation,
-                move |snapshot| document_highlights(snapshot, position),
+                move |snapshot, _control| Some(document_highlights(snapshot, position)),
             )
             .await;
         match highlights {
@@ -872,7 +900,7 @@ impl LanguageServer for ProtocolServer {
                 uri.as_str(),
                 snapshot,
                 document_generation,
-                move |snapshot| range_semantic_tokens(snapshot, range),
+                move |snapshot, _control| Some(range_semantic_tokens(snapshot, range)),
             )
             .await;
         match ranged {
@@ -892,9 +920,12 @@ impl LanguageServer for ProtocolServer {
         };
         let document_generation = self.document_generation(uri.as_str()).await;
         let tokens = self
-            .run_blocking_analysis(uri.as_str(), snapshot, document_generation, |snapshot| {
-                full_semantic_tokens(snapshot)
-            })
+            .run_blocking_analysis(
+                uri.as_str(),
+                snapshot,
+                document_generation,
+                full_semantic_tokens_cancellable,
+            )
             .await;
         match tokens {
             Some(tokens) => Ok(Some(SemanticTokensResult::Tokens(tokens))),

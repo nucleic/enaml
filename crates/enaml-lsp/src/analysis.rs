@@ -1,10 +1,51 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use enaml_parser::Parse;
 use enaml_syntax::{SyntaxKind, SyntaxNode};
 use rowan::{NodeOrToken, TextRange};
 
 use crate::symbols::SymbolResolver;
+
+#[derive(Debug)]
+pub struct AnalysisControl {
+    cancelled: AtomicBool,
+    shutdown: Arc<AtomicBool>,
+    generation: AtomicU64,
+    started_chunks: AtomicU64,
+}
+
+impl AnalysisControl {
+    pub fn new(generation: u64, shutdown: Arc<AtomicBool>) -> Arc<Self> {
+        Arc::new(Self {
+            cancelled: AtomicBool::new(false),
+            shutdown,
+            generation: AtomicU64::new(generation),
+            started_chunks: AtomicU64::new(0),
+        })
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst) || self.shutdown.load(Ordering::SeqCst)
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
+    pub fn mark_chunk_started(&self) {
+        self.started_chunks.fetch_add(1, Ordering::SeqCst);
+    }
+
+    pub fn started_chunks(&self) -> u64 {
+        self.started_chunks.load(Ordering::SeqCst)
+    }
+}
 
 fn is_lexical_scope(kind: SyntaxKind) -> bool {
     matches!(

@@ -6,6 +6,7 @@ use tower_lsp::lsp_types::{
 };
 
 use crate::LineIndex;
+use crate::analysis::AnalysisControl;
 use crate::analysis::SnapshotAnalysis;
 use crate::snapshot::DocumentSnapshot;
 use crate::symbols::SymbolKind;
@@ -275,11 +276,34 @@ struct RawSemanticToken {
 }
 
 pub fn full_semantic_tokens(snapshot: &DocumentSnapshot) -> SemanticTokens {
+    full_semantic_tokens_cancellable(
+        snapshot,
+        &AnalysisControl::new(
+            0,
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        ),
+    )
+    .unwrap_or_else(|| SemanticTokens {
+        result_id: None,
+        data: Vec::new(),
+    })
+}
+
+pub fn full_semantic_tokens_cancellable(
+    snapshot: &DocumentSnapshot,
+    control: &AnalysisControl,
+) -> Option<SemanticTokens> {
     let index = LineIndex::new(snapshot.text());
     let context = subtype_context(snapshot);
     let mut raw = Vec::new();
 
-    for token in snapshot.analysis().tokens() {
+    for (token_index, token) in snapshot.analysis().tokens().iter().enumerate() {
+        if token_index % 256 == 0 {
+            control.mark_chunk_started();
+            if control.is_cancelled() {
+                return None;
+            }
+        }
         let kind = token.kind;
         let text = token.text.as_str();
         let Some((token_kind, modifiers)) =
@@ -360,10 +384,13 @@ pub fn full_semantic_tokens(snapshot: &DocumentSnapshot) -> SemanticTokens {
         previous_start = token.start;
     }
 
-    SemanticTokens {
+    if control.is_cancelled() {
+        return None;
+    }
+    Some(SemanticTokens {
         result_id: Some(snapshot.version().to_string()),
         data,
-    }
+    })
 }
 
 pub fn semantic_classification_signature(snapshot: &DocumentSnapshot) -> String {
