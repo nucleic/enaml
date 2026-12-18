@@ -27,6 +27,7 @@ pub mod project_index;
 pub mod project_imports;
 pub mod project_aliases;
 pub mod project_navigation;
+pub mod project_symbols;
 
 pub use completions::{completion_items, completion_items_for_position};
 pub use definitions::{definition_for_position, definition_for_snapshot};
@@ -86,6 +87,7 @@ pub use project_aliases::{
 pub use project_navigation::{
     NavigationLocation, cross_file_definition, cross_file_type_definition,
 };
+pub use project_symbols::{ProjectSymbol, workspace_symbols};
 
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
