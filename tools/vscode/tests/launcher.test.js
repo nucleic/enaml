@@ -43,22 +43,6 @@ assert.strictEqual(
 
 assert.deepStrictEqual(launcher.buildServerArguments(), []);
 
-let spawnOptions = null;
-const child = { killed: false, kill() { this.killed = true; } };
-const result = launcher.launchServer({
-    executable: "enaml-lsp",
-    args: [],
-    env: { PATH: "test" },
-    spawnImpl(executable, args, options) {
-        spawnOptions = { executable, args, options };
-        return child;
-    }
-});
-assert.strictEqual(result, child);
-assert.strictEqual(spawnOptions.executable, "enaml-lsp");
-assert.deepStrictEqual(spawnOptions.args, []);
-assert.strictEqual(spawnOptions.options.shell, false);
-assert.strictEqual(spawnOptions.options.stdio[0], "pipe");
 
 const redacted = launcher.redactExtraEnvironment({
     PYTHONPATH: "C:\\project",

@@ -2,7 +2,6 @@
 
 const fs = require("fs");
 const path = require("path");
-const { spawn } = require("child_process");
 
 function findOnPath(command, env, platform, existsSync) {
     const pathValue = env.PATH || env.Path || "";
@@ -53,19 +52,6 @@ function buildServerArguments() {
     return [];
 }
 
-function launchServer(options) {
-    const spawnImpl = options.spawnImpl || spawn;
-    return spawnImpl(
-        options.executable,
-        options.args || buildServerArguments(),
-        {
-            env: options.env || process.env,
-            shell: false,
-            stdio: ["pipe", "pipe", "pipe"]
-        }
-    );
-}
-
 function redactExtraEnvironment(extraEnvironment) {
     const redacted = {};
     const secretPattern = /(token|secret|password|passwd|credential|authorization|auth|api[_-]?key)/i;
@@ -78,7 +64,6 @@ function redactExtraEnvironment(extraEnvironment) {
 module.exports = {
     buildServerArguments,
     findOnPath,
-    launchServer,
     redactExtraEnvironment,
     resolveExecutable,
     resolveServerExecutable
