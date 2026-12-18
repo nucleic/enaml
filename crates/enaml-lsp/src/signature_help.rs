@@ -79,6 +79,8 @@ fn declaration_parameters(text: &str, name: &str) -> Option<Vec<String>> {
             Some(rest)
         } else if let Some(rest) = line.strip_prefix("async func ") {
             Some(rest)
+        } else if let Some(rest) = line.strip_prefix("template ") {
+            Some(rest)
         } else {
             None
         };
@@ -204,5 +206,26 @@ mod tests {
             Position::new(0, 8),
         )
         .is_none());
+    }
+
+    #[test]
+    fn template_signature_tracks_default_variadic_and_incomplete_arguments() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            4,
+            "template LabelPanel(item: int, specialized = \"x\", *rest):\n    pass\n\nenamldef Main(Window):\n    LabelPanel(1, ",
+        );
+        let help = signature_help_for_position(
+            &snapshot,
+            Position::new(4, 18),
+        )
+        .unwrap();
+
+        assert_eq!(
+            help.signatures[0].label,
+            "LabelPanel(item: int, specialized = \"x\", *rest)"
+        );
+        assert_eq!(help.active_parameter, Some(1));
+        assert_eq!(help.signatures[0].parameters.as_ref().unwrap().len(), 3);
     }
 }
