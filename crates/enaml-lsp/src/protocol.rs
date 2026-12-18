@@ -9,7 +9,8 @@ use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::notification::Notification;
 use tower_lsp::lsp_types::{
     ClientCapabilities, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, InitializeParams, InitializeResult, InitializedParams,
+    DidOpenTextDocumentParams, DocumentSymbolParams, DocumentSymbolResponse,
+    InitializeParams, InitializeResult, InitializedParams, OneOf,
     SemanticTokensFullOptions, SemanticTokensOptions, SemanticTokensParams, SemanticTokensResult,
     SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, TextDocumentSyncCapability,
     TextDocumentSyncKind, Url,
@@ -18,6 +19,7 @@ use tower_lsp::{Client, LanguageServer};
 
 use crate::diagnostics::diagnostics_for_snapshot;
 use crate::document::DocumentStore;
+use crate::document_symbols::document_symbols;
 use crate::semantic_tokens::{full_semantic_tokens, semantic_tokens_legend};
 use crate::snapshot::DocumentSnapshot;
 use crate::uri::uri_to_path;
@@ -371,6 +373,7 @@ impl LanguageServer for ProtocolServer {
                 text_document_sync: Some(TextDocumentSyncCapability::Kind(
                     TextDocumentSyncKind::FULL,
                 )),
+                document_symbol_provider: Some(OneOf::Left(true)),
                 semantic_tokens_provider: Some(
                     SemanticTokensServerCapabilities::SemanticTokensOptions(
                         SemanticTokensOptions {
@@ -492,6 +495,20 @@ impl LanguageServer for ProtocolServer {
         self.increment_document_generation(uri.as_str()).await;
         self.documents.write().await.close(uri.as_str());
         self.client.publish_diagnostics(uri, Vec::new(), None).await;
+    }
+
+    async fn document_symbol(
+        &self,
+        params: DocumentSymbolParams,
+    ) -> Result<Option<DocumentSymbolResponse>> {
+        let uri = params.text_document.uri;
+        let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
+        let Some(snapshot) = snapshot else {
+            return Ok(None);
+        };
+        Ok(Some(DocumentSymbolResponse::Nested(document_symbols(
+            &snapshot,
+        ))))
     }
 
     async fn semantic_tokens_full(

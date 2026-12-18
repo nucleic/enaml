@@ -7,6 +7,7 @@ pub mod document;
 pub mod semantic_tokens;
 pub mod uri;
 pub mod queries;
+pub mod document_symbols;
 
 pub use diagnostics::diagnostics_for_snapshot;
 pub use document::{DocumentStore, DocumentStoreError};
@@ -18,6 +19,7 @@ pub use uri::{path_to_uri, uri_to_path};
 pub use queries::{
     BindingQuery, DeclarationKind, DeclarationQuery, RowanQueries, TemplateParamQuery,
 };
+pub use document_symbols::{document_symbols, top_level_document_symbols};
 
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
