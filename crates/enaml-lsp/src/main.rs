@@ -8,7 +8,9 @@ fn main() {
     }
 
     if args.is_empty() {
-        return;
+        let exit_code =
+            enaml_lsp::transport::serve(std::io::stdin(), std::io::stdout(), std::io::stderr());
+        std::process::exit(exit_code);
     }
 
     eprintln!("unsupported arguments");
