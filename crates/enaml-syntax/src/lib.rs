@@ -453,7 +453,8 @@ impl From<SyntaxKind> for rowan::SyntaxKind {
 
 mod ast;
 pub use ast::{
-    AstNode, AstSeparatedList, Binding, CallExpr, DeclFunc, EnamlDef, Expr, FString, FStringField,
-    FormatConversion, FormatSpec, MatchCase, Param, ParamList, SeparatedElement, StringConcat,
-    StringExpr, Target, TypeParam, TypeParamList, WithItem, WithStmt,
+    AliasExpr, AstNode, AstSeparatedList, AsyncFunctionDef, Binding, CallExpr, ChildDef, ConstExpr,
+    DeclFunc, EnamlDef, Expr, FString, FStringField, FormatConversion, FormatSpec, FunctionDef,
+    ImportStmt, MatchCase, Param, ParamList, SeparatedElement, StorageExpr, StringConcat,
+    StringExpr, Target, Template, TypeParam, TypeParamList, WithItem, WithStmt,
 };

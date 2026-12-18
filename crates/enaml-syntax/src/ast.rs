@@ -156,9 +156,17 @@ macro_rules! typed_node {
 }
 
 typed_node!(EnamlDef, EnamlDef);
+typed_node!(Template, Template);
+typed_node!(StorageExpr, StorageExpr);
+typed_node!(ConstExpr, ConstExpr);
+typed_node!(AliasExpr, AliasExpr);
+typed_node!(ChildDef, ChildDef);
 typed_node!(Binding, Binding);
 typed_node!(CallExpr, CallExpr);
 typed_node!(DeclFunc, DeclFunc);
+typed_node!(FunctionDef, FunctionDef);
+typed_node!(AsyncFunctionDef, AsyncFunctionDef);
+typed_node!(ImportStmt, ImportStmt);
 typed_node!(Param, Param);
 typed_node!(ParamList, ParamList);
 typed_node!(TypeParam, TypeParam);
@@ -172,6 +180,163 @@ typed_node!(FormatConversion, FormatConversion);
 typed_node!(FormatSpec, FormatSpec);
 typed_node!(StringConcat, StringConcat);
 typed_node!(StringExpr, StringExpr);
+
+impl EnamlDef {
+    pub fn name(&self) -> Option<SyntaxToken> {
+        named_after_keyword(&self.syntax, "enamldef")
+    }
+
+    pub fn attached_id(&self) -> Option<SyntaxToken> {
+        let mut saw_header_colon = false;
+        for element in self.syntax.children_with_tokens() {
+            if let NodeOrToken::Token(token) = element {
+                if token.kind() == SyntaxKind::Colon {
+                    if saw_header_colon {
+                        break;
+                    }
+                    saw_header_colon = true;
+                    continue;
+                }
+                if saw_header_colon
+                    && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+                {
+                    return Some(token);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn bases(&self) -> Vec<SyntaxToken> {
+        let Some(name) = self.name() else {
+            return Vec::new();
+        };
+        let Some(header_colon) = self.syntax.children_with_tokens().find_map(|element| {
+            element
+                .into_token()
+                .filter(|token| token.kind() == SyntaxKind::Colon)
+        }) else {
+            return Vec::new();
+        };
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| {
+                element.into_token().filter(|token| {
+                    token.text_range().start() > name.text_range().end()
+                        && token.text_range().end() < header_colon.text_range().start()
+                        && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+                })
+            })
+            .collect()
+    }
+}
+
+impl Template {
+    pub fn name(&self) -> Option<SyntaxToken> {
+        named_after_keyword(&self.syntax, "template")
+    }
+
+    pub fn parameters(&self) -> Option<ParamList> {
+        self.syntax
+            .children()
+            .find(|node| node.kind() == SyntaxKind::TemplateParamList)
+            .or_else(|| {
+                self.syntax
+                    .children()
+                    .find(|node| node.kind() == SyntaxKind::ParamList)
+            })
+            .and_then(ParamList::cast)
+    }
+}
+
+impl StorageExpr {
+    pub fn kind(&self) -> Option<&'static str> {
+        storage_kind(&self.syntax)
+    }
+
+    pub fn name(&self) -> Option<SyntaxToken> {
+        named_after_storage_keyword(&self.syntax)
+    }
+}
+
+impl ConstExpr {
+    pub fn name(&self) -> Option<SyntaxToken> {
+        named_after_keyword(&self.syntax, "const")
+    }
+}
+
+impl AliasExpr {
+    pub fn name(&self) -> Option<SyntaxToken> {
+        named_after_keyword(&self.syntax, "alias")
+    }
+}
+
+impl ChildDef {
+    pub fn identifiers(&self) -> Vec<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| {
+                element
+                    .into_token()
+                    .filter(|token| matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword))
+            })
+            .collect()
+    }
+
+    pub fn child_type(&self) -> Option<SyntaxToken> {
+        self.identifiers().into_iter().next()
+    }
+
+    pub fn child_id(&self) -> Option<SyntaxToken> {
+        self.identifiers().get(1).cloned()
+    }
+}
+
+impl DeclFunc {
+    pub fn name(&self) -> Option<SyntaxToken> {
+        self.syntax.children_with_tokens().find_map(|element| {
+            element.into_token().filter(|token| {
+                token.text() != "async"
+                    && token.text() != "func"
+                    && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+            })
+        })
+    }
+}
+
+impl FunctionDef {
+    pub fn name(&self) -> Option<SyntaxToken> {
+        named_after_keyword(&self.syntax, "def")
+    }
+}
+
+impl AsyncFunctionDef {
+    pub fn name(&self) -> Option<SyntaxToken> {
+        named_after_keyword(&self.syntax, "def")
+    }
+}
+
+impl ImportStmt {
+    pub fn names(&self) -> Vec<SyntaxToken> {
+        let mut result = Vec::new();
+        let mut saw_import = false;
+        for element in self.syntax.descendants_with_tokens() {
+            if let NodeOrToken::Token(token) = element {
+                if token.text() == "import" {
+                    saw_import = true;
+                    continue;
+                }
+                if saw_import
+                    && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+                    && !matches!(token.text(), "as" | "lazy" | "from")
+                {
+                    result.push(token);
+                }
+            }
+        }
+        result
+    }
+}
 
 impl Param {
     pub fn name(&self) -> Option<SyntaxToken> {
@@ -216,6 +381,29 @@ impl ParamList {
 impl Binding {
     pub fn target(&self) -> Option<String> {
         binding_target_text(&self.syntax)
+    }
+
+    pub fn target_range(&self) -> Option<rowan::TextRange> {
+        let mut first = None;
+        let mut last = None;
+        for element in self.syntax.children_with_tokens() {
+            match element {
+                NodeOrToken::Token(token)
+                    if matches!(
+                        token.kind(),
+                        SyntaxKind::Ident | SyntaxKind::Keyword | SyntaxKind::Dot
+                    ) =>
+                {
+                    first.get_or_insert(token.text_range().start());
+                    last = Some(token.text_range().end());
+                }
+                NodeOrToken::Node(child) if child.kind() == SyntaxKind::OperatorExpr => break,
+                _ => {}
+            }
+        }
+        first
+            .zip(last)
+            .map(|(start, end)| rowan::TextRange::new(start, end))
     }
 
     pub fn operator(&self) -> Option<SyntaxToken> {
@@ -515,4 +703,48 @@ fn binding_target_text(node: &SyntaxNode) -> Option<String> {
         }
     }
     (!text.is_empty()).then_some(text)
+}
+
+fn named_after_keyword(node: &SyntaxNode, keyword: &str) -> Option<SyntaxToken> {
+    let mut saw_keyword = false;
+    for element in node.children_with_tokens() {
+        if let NodeOrToken::Token(token) = element {
+            if token.text() == keyword {
+                saw_keyword = true;
+                continue;
+            }
+            if saw_keyword && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
+                return Some(token);
+            }
+        }
+    }
+    None
+}
+
+fn named_after_storage_keyword(node: &SyntaxNode) -> Option<SyntaxToken> {
+    let mut saw_keyword = false;
+    for element in node.children_with_tokens() {
+        if let NodeOrToken::Token(token) = element {
+            if !saw_keyword && matches!(token.text(), "attr" | "event" | "const" | "alias") {
+                saw_keyword = true;
+                continue;
+            }
+            if saw_keyword && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
+                return Some(token);
+            }
+        }
+    }
+    None
+}
+
+fn storage_kind(node: &SyntaxNode) -> Option<&'static str> {
+    node.children_with_tokens().find_map(|element| {
+        element.into_token().and_then(|token| match token.text() {
+            "attr" => Some("attr"),
+            "event" => Some("event"),
+            "const" => Some("const"),
+            "alias" => Some("alias"),
+            _ => None,
+        })
+    })
 }
