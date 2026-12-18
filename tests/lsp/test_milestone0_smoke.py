@@ -19,6 +19,16 @@ def frame(body):
     )
 
 
+def read_exit_telemetry(pid):
+    temp_dir = os.environ.get("TEMP") or os.environ.get("TMP") or "/tmp"
+    path = Path(temp_dir) / f"enaml-lsp-{pid}.exit.json"
+    if not path.is_file():
+        return None
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    path.unlink(missing_ok=True)
+    return payload
+
+
 def parse_frames(output):
     frames = []
     offset = 0
@@ -375,6 +385,9 @@ def test_milestone0_launch_contract_no_args_and_stdio():
         process.stdin.close()
         assert process.wait(timeout=10) == 0
         assert process.stderr.read() == b""
+        telemetry = read_exit_telemetry(process.pid)
+        assert telemetry["code"] == 0
+        assert telemetry["reason"] == "shutdown"
 
 
 def test_milestone0_launch_contract_rejects_unsupported_arguments():
@@ -420,6 +433,9 @@ def test_milestone0_exit_before_shutdown_is_nonzero():
     process.stdin.close()
     assert process.wait(timeout=10) == 1
     assert process.stderr.read() == b""
+    telemetry = read_exit_telemetry(process.pid)
+    assert telemetry["code"] == 1
+    assert telemetry["reason"] == "exitWithoutShutdown"
 
 
 def test_milestone0_malformed_executable_framing_terminates():

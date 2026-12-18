@@ -2,6 +2,16 @@ use std::env;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+fn write_exit_telemetry(code: i32, reason: &str) {
+    let pid = std::process::id();
+    let path = std::env::temp_dir().join(format!("enaml-lsp-{pid}.exit.json"));
+    let payload = format!(
+        "{{\"pid\":{},\"code\":{},\"reason\":\"{}\"}}",
+        pid, code, reason
+    );
+    let _ = std::fs::write(path, payload);
+}
+
 fn supported_server_arguments(arguments: &[String]) -> bool {
     arguments.is_empty() || matches!(arguments, [argument] if argument == "--stdio")
 }
@@ -30,8 +40,10 @@ async fn main() {
         .serve(service)
         .await;
     if shutdown_received.load(std::sync::atomic::Ordering::SeqCst) {
+        write_exit_telemetry(0, "shutdown");
         std::process::exit(0);
     }
+    write_exit_telemetry(1, "exitWithoutShutdown");
     std::process::exit(1);
 }
 

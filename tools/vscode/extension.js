@@ -2,6 +2,8 @@
 
 const vscode = require("vscode");
 const path = require("path");
+const fs = require("fs");
+const os = require("os");
 const {
     LanguageClient,
     TransportKind,
@@ -26,6 +28,7 @@ let activeChildPid = null;
 let lastChildExitCode = null;
 let outputLog = [];
 let deactivating = false;
+let deactivatePromise = null;
 
 function recordLifecycleTransition(generation, state, detail) {
     lifecycleTransitions.push({
@@ -110,6 +113,8 @@ async function startServer(context, executable, extraEnvironment, trace) {
     if (generation === null) {
         return;
     }
+    lastChildExitCode = null;
+    activeChildPid = null;
     if (trace !== "off") {
         logMessage(
             "Starting enaml-lsp: " +
@@ -181,6 +186,22 @@ async function startServer(context, executable, extraEnvironment, trace) {
             lifecycle.markRunning(generation);
             recordLifecycleTransition(generation, "running");
         } else if (event.newState === State.Stopped) {
+            if (activeChildPid !== null) {
+                const telemetryPath = path.join(
+                    os.tmpdir(),
+                    `enaml-lsp-${activeChildPid}.exit.json`
+                );
+                try {
+                    if (fs.existsSync(telemetryPath)) {
+                        const telemetry = JSON.parse(fs.readFileSync(telemetryPath, "utf8"));
+                        if (typeof telemetry.code === "number") {
+                            lastChildExitCode = telemetry.code;
+                        }
+                        fs.unlinkSync(telemetryPath);
+                    }
+                } catch (_) {
+                }
+            }
             activeChildPid = null;
             if (lifecycle.state !== "startFailed" && lifecycle.state !== "disposed") {
                 lifecycle.markStopped(generation);
@@ -357,41 +378,47 @@ function activate(context) {
 }
 
 async function deactivate() {
+    if (deactivatePromise) {
+        return deactivatePromise;
+    }
     deactivating = true;
-    const generation = lifecycle.generation;
-    const pendingStart = lifecycle.startPromise;
-    lifecycle.markDeactivating(generation);
-    if (restartPromise) {
-        try {
-            await restartPromise;
-        } catch (_) {
+    deactivatePromise = (async () => {
+        const generation = lifecycle.generation;
+        const pendingStart = lifecycle.startPromise;
+        lifecycle.markDeactivating(generation);
+        if (restartPromise) {
+            try {
+                await restartPromise;
+            } catch (_) {
+            }
         }
-    }
-    if (stopPromise) {
-        try {
-            await stopPromise;
-        } catch (_) {
+        if (stopPromise) {
+            try {
+                await stopPromise;
+            } catch (_) {
+            }
         }
-    }
-    if (pendingStart) {
-        return Promise.resolve(pendingStart)
-            .catch(() => {})
-            .then(() => {
-                if (languageClient && languageClient.state === State.Running) {
-                    lifecycle.beginStop(generation);
-                    return stopCurrentClient(generation);
-                }
-                return disposeCurrentClient(generation);
-            });
-    }
-    if (languageClient) {
-        if (languageClient.state === State.Running) {
-            lifecycle.beginStop(generation);
-            return stopCurrentClient(generation);
+        if (pendingStart) {
+            return Promise.resolve(pendingStart)
+                .catch(() => {})
+                .then(() => {
+                    if (languageClient && languageClient.state === State.Running) {
+                        lifecycle.beginStop(generation);
+                        return stopCurrentClient(generation);
+                    }
+                    return disposeCurrentClient(generation);
+                });
         }
-        return disposeCurrentClient(generation);
-    }
-    return undefined;
+        if (languageClient) {
+            if (languageClient.state === State.Running) {
+                lifecycle.beginStop(generation);
+                return stopCurrentClient(generation);
+            }
+            return disposeCurrentClient(generation);
+        }
+        return undefined;
+    })();
+    return deactivatePromise;
 }
 
 module.exports = {
