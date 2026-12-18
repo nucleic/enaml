@@ -16,3 +16,4 @@ and exposes the ``enaml._rust`` extension module to the Python package.
 
    core/index
    parser/index
+   formatter/index
