@@ -125,7 +125,9 @@ impl SymbolTable {
             {
                 if let Some(parameter) = symbol_indexes.iter().find_map(|symbol_index| {
                     let symbol = &self.symbols[*symbol_index];
-                    (symbol.kind == PythonSymbolKind::Argument).then_some(symbol)
+                    (symbol.kind == PythonSymbolKind::Argument
+                        && u32::from(symbol.declaration.start()) <= offset)
+                        .then_some(symbol)
                 }) {
                     return Some(parameter);
                 }
