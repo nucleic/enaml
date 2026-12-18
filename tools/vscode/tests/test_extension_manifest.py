@@ -64,6 +64,13 @@ def test_extension_uses_language_client_not_spawn():
     assert "require(\"child_process\")" not in extension
 
 
+def test_extension_reloads_process_configuration():
+    extension = (EXTENSION_ROOT / "extension.js").read_text(encoding="utf-8")
+    assert "readServerSettings(context)" in extension
+    assert 'onDidChangeConfiguration' in extension
+    assert 'event.affectsConfiguration("enaml-lsp.path")' in extension
+
+
 def test_trace_extra_environment_and_commands(package):
     properties = package["contributes"]["configuration"]["properties"]
     assert properties["enaml-lsp.trace"]["default"] == "messages"

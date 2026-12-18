@@ -142,7 +142,7 @@ async function restartServer(context, executable, extraEnvironment, trace) {
     }
 }
 
-function activate(context) {
+function readServerSettings(context) {
     const configuration = vscode.workspace.getConfiguration("enaml-lsp");
     const settingPath = configuration.get("path", "");
     const trace = configuration.get("trace", "messages");
@@ -151,20 +151,47 @@ function activate(context) {
         ? "enaml-lsp.exe"
         : "enaml-lsp";
     const bundledPath = path.join(context.extensionPath, "bin", executableName);
-
-    outputChannel = vscode.window.createOutputChannel("Enaml Language Server");
-    context.subscriptions.push(outputChannel);
-
     const executable = resolveServerExecutable({
         settingPath,
         bundledPath,
         env: process.env,
         platform: process.platform
     });
+    return { executable, extraEnvironment, trace };
+}
+
+function activate(context) {
+    outputChannel = vscode.window.createOutputChannel("Enaml Language Server");
+    context.subscriptions.push(outputChannel);
+
+    const { executable, extraEnvironment, trace } = readServerSettings(context);
 
     context.subscriptions.push(
         vscode.commands.registerCommand("enaml-lsp.restart", async () => {
-            await restartServer(context, executable, extraEnvironment, trace);
+            const settings = readServerSettings(context);
+            await restartServer(
+                context,
+                settings.executable,
+                settings.extraEnvironment,
+                settings.trace
+            );
+        })
+    );
+    context.subscriptions.push(
+        vscode.workspace.onDidChangeConfiguration(async event => {
+            if (
+                event.affectsConfiguration("enaml-lsp.path")
+                || event.affectsConfiguration("enaml-lsp.trace")
+                || event.affectsConfiguration("enaml-lsp.extraEnvironment")
+            ) {
+                const settings = readServerSettings(context);
+                await restartServer(
+                    context,
+                    settings.executable,
+                    settings.extraEnvironment,
+                    settings.trace
+                );
+            }
         })
     );
     context.subscriptions.push(

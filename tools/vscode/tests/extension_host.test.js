@@ -45,6 +45,7 @@ async function run() {
     );
     const document = await vscode.workspace.openTextDocument(fixture);
     await vscode.window.showTextDocument(document);
+    assert.strictEqual(document.languageId, "enaml");
 
     const extension = vscode.extensions.getExtension("nucleic.enaml");
     assert(extension, "Enaml extension was not discovered");

@@ -414,12 +414,13 @@ mod tests {
 
     #[test]
     fn milestone0_performance_gate_for_one_mib_document() {
-        let mut source = String::from("enamldef LargeView(Window):\n");
-        source.push_str("    #");
-        while source.len() < 1024 * 1024 {
-            source.push('#');
+        let mut source = String::from(
+            "enamldef LargeView(Window):\n    Label:\n        text := \"",
+        );
+        while source.len() < 1024 * 1024 - 2 {
+            source.push('x');
         }
-        source.push_str("    text <<\n");
+        source.push_str("\"\n");
         assert!(source.len() >= 1024 * 1024);
 
         let mut open_to_diagnostic_times = Vec::new();
