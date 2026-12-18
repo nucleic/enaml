@@ -16,6 +16,7 @@ pub mod hover;
 pub mod parent_matching;
 pub mod parent_scope;
 pub mod metadata;
+pub mod signature_help;
 pub mod project_aliases;
 pub mod project_discovery;
 pub mod project_hierarchy;
@@ -36,7 +37,6 @@ pub mod symbols;
 pub mod uri;
 pub mod workspace;
 
-pub use completions::{completion_items, completion_items_for_position};
 pub use definitions::{definition_for_position, definition_for_snapshot};
 pub use diagnostics::{
     diagnostics_for_snapshot, dynamic_diagnostics_for_snapshot,
@@ -66,6 +66,7 @@ pub use project_aliases::{AliasResolution, resolve_project_alias};
 pub use project_discovery::{DiscoveryOptions, discover_project_files};
 pub use project_hierarchy::{HierarchyLocation, type_hierarchy};
 pub use project_imports::{ImportResolution, resolve_project_import_indexed};
+pub use signature_help::signature_help_for_position;
 pub use project_index::{
     ExportKind, ExportSymbol, FileExport, PROJECT_INDEX_SCHEMA_VERSION, ProjectCacheError,
     ProjectImport, ProjectIndex, ProjectIndexCache, ProjectOccurrence,
