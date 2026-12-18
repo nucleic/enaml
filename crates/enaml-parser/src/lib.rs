@@ -172,6 +172,7 @@ struct Parser<'a> {
     diagnostics: Vec<ParserDiagnostic>,
     events: Vec<Event>,
     options: ParserOptions,
+    allow_conditional_expression: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -194,6 +195,7 @@ impl<'a> Parser<'a> {
             diagnostics,
             events: Vec::new(),
             options: ParserOptions::default(),
+            allow_conditional_expression: true,
         }
     }
 
@@ -551,6 +553,7 @@ impl<'a> Parser<'a> {
         }
 
         if minimum_binding_power <= CONDITIONAL_BINDING_POWER
+            && self.allow_conditional_expression
             && self.keyword_text_at_current() == Some("if")
         {
             self.start_node_at(checkpoint, SyntaxKind::CondExpr);
@@ -605,6 +608,14 @@ impl<'a> Parser<'a> {
     fn keyword_text_at_current(&self) -> Option<&'a str> {
         match self.current()?.kind {
             TokenKind::Keyword(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    fn word_text_at_current(&self) -> Option<&'a str> {
+        match self.current()?.kind {
+            TokenKind::Keyword(text) => Some(text),
+            TokenKind::Identifier(text) => Some(text),
             _ => None,
         }
     }
@@ -680,6 +691,19 @@ impl<'a> Parser<'a> {
     fn parse_primary(&mut self) -> bool {
         let checkpoint = self.builder.checkpoint();
         let parsed = match self.current_kind() {
+            Some(SyntaxKind::Star) => {
+                self.start_node(SyntaxKind::StarredExpr);
+                self.bump();
+                if !self.parse_expression(0) {
+                    self.error(
+                        "expected expression after starred operator",
+                        current_span(self.current()),
+                        current_text(self.current()),
+                    );
+                }
+                self.finish_node();
+                true
+            }
             Some(SyntaxKind::Ident) => {
                 self.start_node(SyntaxKind::NameExpr);
                 self.bump();
@@ -868,6 +892,15 @@ impl<'a> Parser<'a> {
         }
 
         let _ = self.parse_expression(0);
+        if self.word_text_at_current() == Some("for")
+            || self.word_text_at_current() == Some("async")
+        {
+            self.start_node_at(checkpoint, SyntaxKind::GeneratorExpr);
+            self.parse_comprehension_clauses(SyntaxKind::RParen);
+            self.expect(SyntaxKind::RParen, "expected closing parenthesis");
+            self.finish_node();
+            return true;
+        }
         if matches!(self.current_kind(), Some(SyntaxKind::Comma)) {
             self.start_node_at(checkpoint, SyntaxKind::TupleExpr);
             while matches!(self.current_kind(), Some(SyntaxKind::Comma)) {
@@ -888,9 +921,26 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_list(&mut self, checkpoint: rowan::Checkpoint) -> bool {
-        self.start_node_at(checkpoint, SyntaxKind::ListExpr);
+        let kind = if self.contains_clauses_before(SyntaxKind::RBracket) {
+            SyntaxKind::ListComp
+        } else {
+            SyntaxKind::ListExpr
+        };
+        self.start_node_at(checkpoint, kind);
         self.bump();
         if matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
+            self.expect(SyntaxKind::RBracket, "expected closing bracket");
+            self.finish_node();
+            return true;
+        }
+
+        if matches!(kind, SyntaxKind::ListComp) {
+            let _ = self.parse_expression(0);
+            if self.word_text_at_current() == Some("for")
+                || self.word_text_at_current() == Some("async")
+            {
+                self.parse_comprehension_clauses(SyntaxKind::RBracket);
+            }
             self.expect(SyntaxKind::RBracket, "expected closing bracket");
             self.finish_node();
             return true;
@@ -914,7 +964,12 @@ impl<'a> Parser<'a> {
 
     fn parse_braced(&mut self, checkpoint: rowan::Checkpoint) -> bool {
         let dict = self.brace_is_dict();
-        let kind = if dict {
+        let is_comp = self.contains_clauses_before(SyntaxKind::RBrace);
+        let kind = if is_comp && dict {
+            SyntaxKind::DictComp
+        } else if is_comp {
+            SyntaxKind::SetComp
+        } else if dict {
             SyntaxKind::DictExpr
         } else {
             SyntaxKind::SetExpr
@@ -923,6 +978,24 @@ impl<'a> Parser<'a> {
         self.bump();
 
         if matches!(self.current_kind(), Some(SyntaxKind::RBrace)) {
+            self.expect(SyntaxKind::RBrace, "expected closing brace");
+            self.finish_node();
+            return true;
+        }
+
+        if matches!(kind, SyntaxKind::DictComp | SyntaxKind::SetComp) {
+            let _ = self.parse_expression(0);
+            if matches!(kind, SyntaxKind::DictComp)
+                && matches!(self.current_kind(), Some(SyntaxKind::Colon))
+            {
+                self.bump();
+                let _ = self.parse_expression(0);
+            }
+            if self.word_text_at_current() == Some("for")
+                || self.word_text_at_current() == Some("async")
+            {
+                self.parse_comprehension_clauses(SyntaxKind::RBrace);
+            }
             self.expect(SyntaxKind::RBrace, "expected closing brace");
             self.finish_node();
             return true;
@@ -950,6 +1023,113 @@ impl<'a> Parser<'a> {
         self.expect(SyntaxKind::RBrace, "expected closing brace");
         self.finish_node();
         true
+    }
+
+    fn contains_clauses_before(&self, close: SyntaxKind) -> bool {
+        let mut bracket_depth = 0usize;
+        for token in &self.lex.tokens[self.index + 1..] {
+            match token.kind {
+                TokenKind::Punctuation(text) => match text {
+                    "(" | "[" | "{" => bracket_depth += 1,
+                    ")" | "]" | "}" => {
+                        if bracket_depth == 0
+                            && ((close == SyntaxKind::RParen && text == ")")
+                                || (close == SyntaxKind::RBracket && text == "]")
+                                || (close == SyntaxKind::RBrace && text == "}"))
+                        {
+                            return false;
+                        }
+                        bracket_depth = bracket_depth.saturating_sub(1);
+                    }
+                    _ => {}
+                },
+                TokenKind::Keyword(text) | TokenKind::Identifier(text)
+                    if bracket_depth == 0 && matches!(text, "for" | "async") =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn parse_comprehension_clauses(&mut self, close: SyntaxKind) {
+        let mut guard = 0usize;
+        while guard <= self.lex.tokens.len()
+            && self.current_kind() != Some(close)
+            && !matches!(self.current_kind(), Some(SyntaxKind::Eof))
+        {
+            guard += 1;
+            if guard > self.lex.tokens.len() * 2 + 16 {
+                self.error(
+                    "comprehension clause parser progress guard exceeded",
+                    current_span(self.current()),
+                    current_text(self.current()),
+                );
+                break;
+            }
+
+            self.start_node(SyntaxKind::ForIfClause);
+            if self.word_text_at_current() == Some("async") {
+                self.bump();
+            }
+            if self.word_text_at_current() == Some("for") {
+                self.bump();
+            } else {
+                self.error(
+                    "expected for in comprehension",
+                    current_span(self.current()),
+                    current_text(self.current()),
+                );
+                self.finish_node();
+                break;
+            }
+
+            if matches!(self.current_kind(), Some(SyntaxKind::Ident)) {
+                self.start_node(SyntaxKind::NameExpr);
+                self.bump();
+                self.finish_node();
+            } else if matches!(
+                self.current_kind(),
+                Some(SyntaxKind::LParen | SyntaxKind::LBracket)
+            ) {
+                let _ = self.parse_primary();
+            } else {
+                let before = self.index;
+                let _ = self.parse_expression(0);
+                if self.index == before {
+                    self.bump();
+                }
+            }
+
+            if self.word_text_at_current() == Some("in") {
+                self.bump();
+            } else {
+                self.error(
+                    "expected in in comprehension",
+                    current_span(self.current()),
+                    current_text(self.current()),
+                );
+            }
+
+            if self.current_kind() != Some(close)
+                && !matches!(self.current_kind(), Some(SyntaxKind::Eof))
+            {
+                let previous_allow_conditional = self.allow_conditional_expression;
+                self.allow_conditional_expression = false;
+                let _ = self.parse_expression(0);
+                self.allow_conditional_expression = previous_allow_conditional;
+            }
+
+            while self.word_text_at_current() == Some("if") {
+                self.start_node(SyntaxKind::CompIf);
+                self.bump();
+                let _ = self.parse_expression(0);
+                self.finish_node();
+            }
+            self.finish_node();
+        }
     }
 
     fn brace_is_dict(&self) -> bool {

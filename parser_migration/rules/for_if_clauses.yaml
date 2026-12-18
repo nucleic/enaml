@@ -24,31 +24,38 @@ evidence:
     - "comprehension"
   version_gates: []
 migration:
-  status: "needs-review"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
-    confirmed: null
+    confirmed: "recursive-descent"
   parser:
-    entry: null
+    entry: "parse_comprehension_clauses"
     strategy: "recursive-descent"
     binding_power: null
     associativity: null
     expression_context: null
   syntax:
-    nodes: []
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    nodes:
+      - "FOR_IF_CLAUSE"
+      - "COMP_IF"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "FOR"
+      - "ASYNC"
+    follow_tokens:
+      - "CLOSING_DELIMITER"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
-    route: "no-ast"
-    reviewed: false
+    route: "direct-python-ast"
+    reviewed: true
   tests:
-    valid_fixtures: []
-    invalid_fixtures: []
-    round_trip: false
+    valid_fixtures:
+      - "tests/core/parser/valid/python/comprehensions"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/comprehensions"
+    round_trip: true
     precedence: false
     version_gate: false
   review:

@@ -31,33 +31,39 @@ evidence:
   version_gates:
     - "3.15"
 migration:
-  status: "needs-review"
+  status: "implemented"
   classification:
     suggested: "pratt-special"
-    confirmed: null
+    confirmed: "pratt-special"
   parser:
-    entry: null
+    entry: "parse_list"
     strategy: "pratt-special"
-    binding_power: null
+    binding_power: 17
     associativity: null
     expression_context: null
   syntax:
     nodes:
       - "LIST_COMP"
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+      - "FOR_IF_CLAUSE"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "LBRACKET"
+    follow_tokens:
+      - "R_BRACKET"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
     route: "direct-python-ast"
-    reviewed: false
+    reviewed: true
   tests:
-    valid_fixtures: []
-    invalid_fixtures: []
-    round_trip: false
-    precedence: false
+    valid_fixtures:
+      - "tests/core/parser/valid/python/comprehensions/list_comprehension.py"
+      - "tests/core/parser/test_rust_ast_expression.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/comprehensions"
+    round_trip: true
+    precedence: true
     version_gate: false
   review:
     owner: null

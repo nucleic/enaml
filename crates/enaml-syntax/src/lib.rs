@@ -158,6 +158,13 @@ pub enum SyntaxKind {
     CondExpr,
     LambdaExpr,
     NamedExpr,
+    StarredExpr,
+    ListComp,
+    SetComp,
+    DictComp,
+    GeneratorExpr,
+    ForIfClause,
+    CompIf,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -324,6 +331,13 @@ impl rowan::Language for EnamlLanguage {
             1081 => SyntaxKind::CondExpr,
             1082 => SyntaxKind::LambdaExpr,
             1083 => SyntaxKind::NamedExpr,
+            1084 => SyntaxKind::StarredExpr,
+            1085 => SyntaxKind::ListComp,
+            1086 => SyntaxKind::SetComp,
+            1087 => SyntaxKind::DictComp,
+            1088 => SyntaxKind::GeneratorExpr,
+            1089 => SyntaxKind::ForIfClause,
+            1090 => SyntaxKind::CompIf,
             _ => SyntaxKind::Unknown,
         }
     }

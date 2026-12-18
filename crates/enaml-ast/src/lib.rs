@@ -142,6 +142,11 @@ impl<'py> AstConversion<'py> {
             SyntaxKind::CondExpr => self.lower_conditional(node),
             SyntaxKind::LambdaExpr => self.lower_lambda(node),
             SyntaxKind::NamedExpr => self.lower_named_expression(node),
+            SyntaxKind::StarredExpr => self.lower_starred(node),
+            SyntaxKind::ListComp => self.lower_list_comp(node),
+            SyntaxKind::SetComp => self.lower_set_comp(node),
+            SyntaxKind::DictComp => self.lower_dict_comp(node),
+            SyntaxKind::GeneratorExpr => self.lower_generator_exp(node),
             SyntaxKind::GroupExpr => self.lower_group(node),
             SyntaxKind::TupleExpr => self.lower_tuple(node),
             SyntaxKind::ListExpr => self.lower_list(node),
@@ -503,6 +508,169 @@ impl<'py> AstConversion<'py> {
         self.constructor(
             "NamedExpr",
             &[("target", target), ("value", value)],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_starred(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let value_node = node
+            .children()
+            .next()
+            .ok_or_else(|| PySyntaxError::new_err("missing starred expression value"))?;
+        let value = self.lower_expression(&value_node)?;
+        let load = self.ast.getattr("Load")?.call0()?;
+        self.constructor(
+            "Starred",
+            &[("value", value), ("ctx", load)],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_comprehension_clause(&mut self, clause: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let expression_children: Vec<_> = clause
+            .children()
+            .filter(|child| is_expression_kind(child.kind()))
+            .collect();
+        if expression_children.len() < 2 {
+            return Err(PySyntaxError::new_err(
+                "comprehension clause requires target and iterable",
+            ));
+        }
+
+        let target_node = &expression_children[0];
+        let target_name = target_node
+            .descendants_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::Ident) => {
+                    Some(token.text().to_string())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| PySyntaxError::new_err("missing comprehension target"))?;
+        let store = self.ast.getattr("Store")?.call0()?;
+        let target = self.constructor(
+            "Name",
+            &[
+                ("id", target_name.into_pyobject(self.py)?.into_any()),
+                ("ctx", store),
+            ],
+            self.semantic_range(target_node),
+        )?;
+        let iterable = self.lower_expression(&expression_children[1])?;
+
+        let mut filters = Vec::new();
+        for child in clause.children() {
+            if child.kind() == SyntaxKind::CompIf {
+                let filter = child
+                    .children()
+                    .next()
+                    .ok_or_else(|| PySyntaxError::new_err("missing comprehension filter"))?;
+                filters.push(self.lower_expression(&filter)?);
+            }
+        }
+        let filters = PyList::new(self.py, filters)?;
+        let is_async = clause.descendants_with_tokens().any(|element| {
+            matches!(
+                element,
+                NodeOrToken::Token(token)
+                    if matches!(token.kind(), SyntaxKind::Keyword)
+                        && token.text() == "async"
+            )
+        });
+        self.constructor(
+            "comprehension",
+            &[
+                ("target", target),
+                ("iter", iterable),
+                ("ifs", filters.into_any()),
+                (
+                    "is_async",
+                    if is_async { 1usize } else { 0usize }
+                        .into_pyobject(self.py)?
+                        .into_any(),
+                ),
+            ],
+            self.semantic_range(clause),
+        )
+    }
+
+    fn lower_comprehension_generators(
+        &mut self,
+        node: &SyntaxNode,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let mut generators = Vec::new();
+        for child in node.children() {
+            if child.kind() == SyntaxKind::ForIfClause {
+                generators.push(self.lower_comprehension_clause(&child)?);
+            }
+        }
+        PyList::new(self.py, generators)
+    }
+
+    fn lower_list_comp(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let expression_children: Vec<_> = node
+            .children()
+            .filter(|child| is_expression_kind(child.kind()))
+            .collect();
+        let elt = expression_children
+            .first()
+            .ok_or_else(|| PySyntaxError::new_err("missing list comprehension element"))?;
+        let elt = self.lower_expression(elt)?;
+        let generators = self.lower_comprehension_generators(node)?.into_any();
+        self.constructor(
+            "ListComp",
+            &[("elt", elt), ("generators", generators)],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_set_comp(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let expression_children: Vec<_> = node
+            .children()
+            .filter(|child| is_expression_kind(child.kind()))
+            .collect();
+        let elt = expression_children
+            .first()
+            .ok_or_else(|| PySyntaxError::new_err("missing set comprehension element"))?;
+        let elt = self.lower_expression(elt)?;
+        let generators = self.lower_comprehension_generators(node)?.into_any();
+        self.constructor(
+            "SetComp",
+            &[("elt", elt), ("generators", generators)],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_dict_comp(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let expression_children: Vec<_> = node
+            .children()
+            .filter(|child| is_expression_kind(child.kind()))
+            .collect();
+        if expression_children.len() < 2 {
+            return Err(PySyntaxError::new_err(
+                "dict comprehension requires key and value",
+            ));
+        }
+        let key = self.lower_expression(&expression_children[0])?;
+        let value = self.lower_expression(&expression_children[1])?;
+        let generators = self.lower_comprehension_generators(node)?.into_any();
+        self.constructor(
+            "DictComp",
+            &[("key", key), ("value", value), ("generators", generators)],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_generator_exp(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let elt = node
+            .children()
+            .find(|child| is_expression_kind(child.kind()))
+            .ok_or_else(|| PySyntaxError::new_err("missing generator expression element"))?;
+        let elt = self.lower_expression(&elt)?;
+        let generators = self.lower_comprehension_generators(node)?.into_any();
+        self.constructor(
+            "GeneratorExp",
+            &[("elt", elt), ("generators", generators)],
             self.semantic_range(node),
         )
     }
@@ -930,6 +1098,11 @@ fn is_expression_kind(kind: SyntaxKind) -> bool {
             | SyntaxKind::CondExpr
             | SyntaxKind::LambdaExpr
             | SyntaxKind::NamedExpr
+            | SyntaxKind::StarredExpr
+            | SyntaxKind::ListComp
+            | SyntaxKind::SetComp
+            | SyntaxKind::DictComp
+            | SyntaxKind::GeneratorExpr
             | SyntaxKind::CallExpr
             | SyntaxKind::AttrExpr
             | SyntaxKind::IndexExpr
