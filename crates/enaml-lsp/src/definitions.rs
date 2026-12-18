@@ -1,13 +1,9 @@
 use enaml_syntax::SyntaxKind;
-use lsp_types::{
-    Location, Position as LspPosition, Range as LspRange, Uri,
-};
 use rowan::TextRange;
+use tower_lsp::lsp_types::{Location, Position as LspPosition, Range as LspRange, Url};
 
 use crate::{
-    LineIndex,
-    parent_matching::match_parent_requirements,
-    snapshot::DocumentSnapshot,
+    LineIndex, parent_matching::match_parent_requirements, snapshot::DocumentSnapshot,
     symbol_table::build_symbol_table,
 };
 use rowan::NodeOrToken;
@@ -35,7 +31,7 @@ pub fn definition_for_position(
     snapshot: &DocumentSnapshot,
     position: LspPosition,
 ) -> Option<Location> {
-    let uri = Uri::from_str(snapshot.uri()).ok()?;
+    let uri = Url::from_str(snapshot.uri()).ok()?;
     let index = LineIndex::new(snapshot.text());
     let offset = index
         .position_to_offset(crate::Position {
@@ -56,9 +52,7 @@ pub fn definition_for_position(
             continue;
         }
         let range = token.text_range();
-        if u32::from(range.start()) <= offset
-            && offset <= u32::from(range.end())
-        {
+        if u32::from(range.start()) <= offset && offset <= u32::from(range.end()) {
             name = Some(token.text().to_string());
             token_range = Some(range);
             break;
@@ -70,19 +64,16 @@ pub fn definition_for_position(
     let table = build_symbol_table(snapshot);
     if let Some(symbol) = table.resolve(&name, offset as usize) {
         let range = lsp_range(&index, symbol.declaration)?;
-        return Some(Location {
-            uri,
-            range,
-        });
+        return Some(Location { uri, range });
     }
 
     let mut providers = Vec::new();
     for matched in match_parent_requirements(snapshot) {
         if matched.name == name
-            && matched.use_ranges.iter().any(|range| {
-                u32::from(range.start()) <= offset
-                    && offset <= u32::from(range.end())
-            })
+            && matched
+                .use_ranges
+                .iter()
+                .any(|range| u32::from(range.start()) <= offset && offset <= u32::from(range.end()))
             && let Some(provider) = matched.provider_range
             && !providers.contains(&provider)
         {
@@ -92,10 +83,7 @@ pub fn definition_for_position(
 
     if providers.len() == 1 {
         let range = lsp_range(&index, providers[0])?;
-        Some(Location {
-            uri,
-            range,
-        })
+        Some(Location { uri, range })
     } else {
         None
     }
@@ -105,7 +93,7 @@ pub fn definition_for_position(
 mod tests {
     use super::definition_for_position;
     use crate::snapshot::DocumentSnapshot;
-    use lsp_types::Position;
+    use tower_lsp::lsp_types::Position;
 
     #[test]
     fn local_definition_links_to_declaration() {
@@ -117,11 +105,7 @@ mod tests {
     text << title
 "#,
         );
-        let location = definition_for_position(
-            &snapshot,
-            Position::new(2, 12),
-        )
-        .unwrap();
+        let location = definition_for_position(&snapshot, Position::new(2, 12)).unwrap();
         assert_eq!(location.range.start.line, 1);
     }
 
@@ -134,11 +118,7 @@ mod tests {
     text << model.title
 "#,
         );
-        assert!(definition_for_position(
-            &snapshot,
-            Position::new(1, 12),
-        )
-        .is_none());
+        assert!(definition_for_position(&snapshot, Position::new(1, 12),).is_none());
     }
 
     #[test]
@@ -155,11 +135,7 @@ enamldef MainView(Window):
         pass
 "#,
         );
-        let location = definition_for_position(
-            &snapshot,
-            Position::new(1, 12),
-        )
-        .unwrap();
+        let location = definition_for_position(&snapshot, Position::new(1, 12)).unwrap();
         assert_eq!(location.range.start.line, 4);
     }
 
@@ -182,10 +158,6 @@ enamldef ParentB(Window):
         pass
 "#,
         );
-        assert!(definition_for_position(
-            &snapshot,
-            Position::new(1, 12),
-        )
-        .is_none());
+        assert!(definition_for_position(&snapshot, Position::new(1, 12),).is_none());
     }
 }

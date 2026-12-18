@@ -1,6 +1,6 @@
 use enaml_syntax::SyntaxKind;
 use rowan::{NodeOrToken, TextRange};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use tower_lsp::lsp_types::{
     Range as LspRange, SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens,
     SemanticTokensLegend,
@@ -9,11 +9,11 @@ use tower_lsp::lsp_types::{
 use crate::LineIndex;
 use crate::analysis::AnalysisControl;
 use crate::analysis::SnapshotAnalysis;
-use crate::snapshot::DocumentSnapshot;
-use crate::symbols::SymbolKind;
-use crate::parent_matching::{match_parent_requirements, ParentMatchStatus};
+use crate::parent_matching::{ParentMatchStatus, match_parent_requirements};
 use crate::parent_scope::infer_parent_scope_contracts;
-use crate::symbol_table::{build_symbol_table, NameResolutionKind};
+use crate::snapshot::DocumentSnapshot;
+use crate::symbol_table::{NameResolutionKind, build_symbol_table};
+use crate::symbols::SymbolKind;
 
 pub const ENAML_KEYWORD: SemanticTokenType = SemanticTokenType::new("enamlKeyword");
 pub const PYTHON_KEYWORD: SemanticTokenType = SemanticTokenType::new("pythonKeyword");
@@ -26,14 +26,10 @@ pub const ALIAS_SUBTYPE: SemanticTokenType = SemanticTokenType::new("alias");
 pub const TEMPLATE_SUBTYPE: SemanticTokenType = SemanticTokenType::new("template");
 pub const DECLARATIVE_FUNCTION: SemanticTokenType = SemanticTokenType::new("declarativeFunction");
 pub const BINDING_OPERATOR: SemanticTokenType = SemanticTokenType::new("bindingOperator");
-pub const ANCESTOR_PROVIDED: SemanticTokenType =
-    SemanticTokenType::new("ancestorProvided");
-pub const ANCESTOR_REQUIREMENT: SemanticTokenType =
-    SemanticTokenType::new("ancestorRequirement");
-pub const UNKNOWN_DYNAMIC: SemanticTokenType =
-    SemanticTokenType::new("unknownDynamic");
-pub const UNRESOLVED_NAME: SemanticTokenType =
-    SemanticTokenType::new("unresolvedName");
+pub const ANCESTOR_PROVIDED: SemanticTokenType = SemanticTokenType::new("ancestorProvided");
+pub const ANCESTOR_REQUIREMENT: SemanticTokenType = SemanticTokenType::new("ancestorRequirement");
+pub const UNKNOWN_DYNAMIC: SemanticTokenType = SemanticTokenType::new("unknownDynamic");
+pub const UNRESOLVED_NAME: SemanticTokenType = SemanticTokenType::new("unresolvedName");
 
 pub fn semantic_tokens_legend() -> SemanticTokensLegend {
     SemanticTokensLegend {
@@ -193,6 +189,7 @@ fn is_string(kind: SyntaxKind) -> bool {
 
 struct SemanticSubtypeContext<'a> {
     analysis: &'a SnapshotAnalysis,
+    implicit_member_ranges: HashMap<TextRange, SemanticTokenType>,
     ancestor_requirement_ranges: HashSet<TextRange>,
     ancestor_provided_ranges: HashSet<TextRange>,
     unknown_dynamic_ranges: HashSet<TextRange>,
@@ -221,9 +218,18 @@ fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext<'_> {
 
     let mut unknown_dynamic_ranges = HashSet::new();
     let mut unresolved_ranges = HashSet::new();
+    let mut implicit_member_ranges = HashMap::new();
     let table = build_symbol_table(snapshot);
     for node in snapshot.parse().syntax().descendants() {
         if node.kind() != SyntaxKind::NameExpr {
+            continue;
+        }
+        if node.ancestors().any(|ancestor| {
+            matches!(
+                ancestor.kind(),
+                SyntaxKind::Annotation | SyntaxKind::StorageExpr | SyntaxKind::AnnAssignStmt
+            )
+        }) {
             continue;
         }
         for element in node.children_with_tokens() {
@@ -237,6 +243,19 @@ fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext<'_> {
             let offset = u32::from(token.text_range().start()) as usize;
             let resolution = table.resolve_name(token.text(), offset);
             match resolution.kind {
+                NameResolutionKind::ImplicitSelf => {
+                    if let Some(symbol) = table.resolve(token.text(), offset) {
+                        let kind = match symbol.kind {
+                            crate::PythonSymbolKind::EnamlAttr => ATTRIBUTE_USE,
+                            crate::PythonSymbolKind::EnamlEvent => EVENT_SUBTYPE,
+                            crate::PythonSymbolKind::EnamlConst => SemanticTokenType::PROPERTY,
+                            crate::PythonSymbolKind::EnamlAlias => ALIAS_SUBTYPE,
+                            crate::PythonSymbolKind::EnamlChild => CHILD_IDENTIFIER,
+                            _ => SemanticTokenType::VARIABLE,
+                        };
+                        implicit_member_ranges.insert(token.text_range(), kind);
+                    }
+                }
                 NameResolutionKind::UnknownDynamic => {
                     unknown_dynamic_ranges.insert(token.text_range());
                 }
@@ -250,6 +269,7 @@ fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext<'_> {
 
     SemanticSubtypeContext {
         analysis: snapshot.analysis(),
+        implicit_member_ranges,
         ancestor_requirement_ranges,
         ancestor_provided_ranges,
         unknown_dynamic_ranges,
@@ -282,11 +302,8 @@ fn classification(
             if context.ancestor_requirement_ranges.contains(&range) {
                 return Some((ANCESTOR_REQUIREMENT, 0));
             }
-            if context.unknown_dynamic_ranges.contains(&range) {
-                return Some((UNKNOWN_DYNAMIC, 0));
-            }
-            if context.unresolved_ranges.contains(&range) {
-                return Some((UNRESOLVED_NAME, 0));
+            if let Some(kind) = context.implicit_member_ranges.get(&range) {
+                return Some((kind.clone(), 0));
             }
             if let Some(declaration) = context.analysis.resolver().identity_for_range(range) {
                 let kind = match declaration.kind {
@@ -330,6 +347,12 @@ fn classification(
                     SymbolKind::PythonLocal => SemanticTokenType::VARIABLE,
                 };
                 return Some((kind, 0));
+            }
+            if context.unknown_dynamic_ranges.contains(&range) {
+                return Some((UNKNOWN_DYNAMIC, 0));
+            }
+            if context.unresolved_ranges.contains(&range) {
+                return Some((UNRESOLVED_NAME, 0));
             }
             if is_enaml_keyword(text) {
                 return Some((ENAML_KEYWORD, 0));
@@ -1006,7 +1029,7 @@ def python_shift(left, right):
                     *line == 3
                         && *start == 16
                         && *length == 5
-                        && *kind == type_index("attributeUse")
+                        && *kind == type_index("event")
                         && *modifiers == 0
                 })
         );

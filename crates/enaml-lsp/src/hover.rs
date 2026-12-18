@@ -1,14 +1,12 @@
 use enaml_syntax::SyntaxKind;
-use lsp_types::{
-    Hover, HoverContents, MarkupContent, MarkupKind, Position as LspPosition,
-    Range as LspRange,
-};
 use rowan::{NodeOrToken, TextRange};
+use tower_lsp::lsp_types::{
+    Hover, HoverContents, MarkupContent, MarkupKind, Position as LspPosition, Range as LspRange,
+};
 
 use crate::{
-    LineIndex,
-    PythonSymbolKind,
-    parent_matching::match_parent_requirements,
+    LineIndex, PythonSymbolKind,
+    parent_matching::{ParentMatchStatus, match_parent_requirements},
     parent_scope::infer_parent_scope_contracts,
     snapshot::DocumentSnapshot,
     symbol_table::build_symbol_table,
@@ -25,17 +23,37 @@ fn lsp_range(index: &LineIndex, range: TextRange) -> Option<LspRange> {
     })
 }
 
-pub fn hover_for_snapshot(
-    snapshot: &DocumentSnapshot,
-    position: LspPosition,
-) -> Option<Hover> {
+fn enaml_owner_name(snapshot: &DocumentSnapshot, owner_range: TextRange) -> Option<String> {
+    snapshot
+        .parse()
+        .syntax()
+        .descendants()
+        .filter(|node| node.kind() == SyntaxKind::EnamlDef)
+        .find(|node| node.text_range() == owner_range)
+        .and_then(|node| {
+            let mut saw_keyword = false;
+            for element in node.children_with_tokens() {
+                let token = match element {
+                    NodeOrToken::Token(token) => token,
+                    NodeOrToken::Node(_) => continue,
+                };
+                if token.text() == "enamldef" {
+                    saw_keyword = true;
+                } else if saw_keyword
+                    && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+                {
+                    return Some(token.text().to_string());
+                }
+            }
+            None
+        })
+}
+
+pub fn hover_for_snapshot(snapshot: &DocumentSnapshot, position: LspPosition) -> Option<Hover> {
     hover_for_position(snapshot, position)
 }
 
-pub fn hover_for_position(
-    snapshot: &DocumentSnapshot,
-    position: LspPosition,
-) -> Option<Hover> {
+pub fn hover_for_position(snapshot: &DocumentSnapshot, position: LspPosition) -> Option<Hover> {
     let index = LineIndex::new(snapshot.text());
     let offset = index
         .position_to_offset(crate::Position {
@@ -56,9 +74,7 @@ pub fn hover_for_position(
             continue;
         }
         let range = token.text_range();
-        if u32::from(range.start()) <= offset
-            && offset <= u32::from(range.end())
-        {
+        if u32::from(range.start()) <= offset && offset <= u32::from(range.end()) {
             token_range = Some(range);
             name = Some(token.text().to_string());
             break;
@@ -72,34 +88,27 @@ pub fn hover_for_position(
     let resolution = table.resolve_name(&name, offset as usize);
 
     let mut text = match resolution.kind {
-        crate::NameResolutionKind::ImplicitSelf => {
-            "`{name}` is an implicit `self` member.\n\n\
+        crate::NameResolutionKind::ImplicitSelf => "`{name}` is an implicit `self` member.\n\n\
 Declared as an Enaml attribute or event in the enclosing definition."
-                .replace("{name}", &name)
-        }
+            .replace("{name}", &name),
         crate::NameResolutionKind::Local => {
-            "`{name}` resolves to a local declaration."
-                .replace("{name}", &name)
+            "`{name}` resolves to a local declaration.".replace("{name}", &name)
         }
         crate::NameResolutionKind::ChildAlias => {
-            "`{name}` resolves to a child identifier or alias."
-                .replace("{name}", &name)
+            "`{name}` resolves to a child identifier or alias.".replace("{name}", &name)
         }
         crate::NameResolutionKind::GlobalImport => {
-            "`{name}` resolves to a module import or global."
-                .replace("{name}", &name)
+            "`{name}` resolves to a module import or global.".replace("{name}", &name)
         }
         crate::NameResolutionKind::UnknownDynamic => {
             "`{name}` cannot be proven statically; it may be supplied dynamically."
                 .replace("{name}", &name)
         }
         crate::NameResolutionKind::Unresolved => {
-            "`{name}` is unresolved in this scope."
-                .replace("{name}", &name)
+            "`{name}` is unresolved in this scope.".replace("{name}", &name)
         }
         crate::NameResolutionKind::AncestorRequirement => {
-            "`{name}` is an ancestor-scope requirement."
-                .replace("{name}", &name)
+            "`{name}` is an ancestor-scope requirement.".replace("{name}", &name)
         }
     };
 
@@ -138,8 +147,7 @@ Declared as an Enaml attribute or event in the enclosing definition."
         for req in contract.requirements {
             if req.name == name
                 && req.use_ranges.iter().any(|range| {
-                    u32::from(range.start()) <= offset
-                        && offset <= u32::from(range.end())
+                    u32::from(range.start()) <= offset && offset <= u32::from(range.end())
                 })
             {
                 requirement = Some((contract.owner_name, req.name));
@@ -157,15 +165,43 @@ No visible provider is guaranteed at this definition site."
 
     for matched in match_parent_requirements(snapshot) {
         if matched.name == name
-            && matched.use_ranges.iter().any(|range| {
-                u32::from(range.start()) <= offset
-                    && offset <= u32::from(range.end())
-            })
+            && matched
+                .use_ranges
+                .iter()
+                .any(|range| u32::from(range.start()) <= offset && offset <= u32::from(range.end()))
         {
-            text = format!(
-                "`{}` is ancestor-provided by a visible parent provider.",
-                name
-            );
+            match matched.status {
+                ParentMatchStatus::SatisfiedParent
+                | ParentMatchStatus::SatisfiedIntermediate
+                | ParentMatchStatus::Shadowed => {
+                    if let (Some(provider), Some(owner)) =
+                        (matched.provider_range, matched.provider_owner)
+                    {
+                        let provider_line = u32::from(provider.start()) as usize;
+                        let provider_position = index.offset_to_position(provider_line).ok();
+                        let owner_name = enaml_owner_name(snapshot, owner)
+                            .unwrap_or_else(|| "Enaml".to_string());
+                        if let Some(position) = provider_position {
+                            text = format!(
+                                "`{name}` is ancestor-provided by [`{owner_name}.{name}`]({}#L{})",
+                                snapshot.uri(),
+                                position.line + 1
+                            );
+                        } else {
+                            text =
+                                format!("`{name}` is ancestor-provided by `{owner_name}.{name}`.",);
+                        }
+                    }
+                }
+                ParentMatchStatus::UnsatisfiedRoot | ParentMatchStatus::UnsatisfiedIntermediate => {
+                    text = format!(
+                        "`{name}` is an unsatisfied ancestor requirement with no visible provider."
+                    );
+                }
+                ParentMatchStatus::Ambiguous => {
+                    text = format!("`{name}` is ambiguous across concrete root instantiations.");
+                }
+            }
             break;
         }
     }
@@ -183,7 +219,7 @@ No visible provider is guaranteed at this definition site."
 mod tests {
     use super::hover_for_position;
     use crate::snapshot::DocumentSnapshot;
-    use lsp_types::Position;
+    use tower_lsp::lsp_types::Position;
 
     #[test]
     fn hover_for_local_and_enaml_attributes() {
@@ -195,13 +231,9 @@ mod tests {
     text << title
 "#,
         );
-        let hover = hover_for_position(
-            &snapshot,
-            Position::new(2, 12),
-        )
-        .unwrap();
+        let hover = hover_for_position(&snapshot, Position::new(2, 12)).unwrap();
         let value = match hover.contents {
-            lsp_types::HoverContents::Markup(content) => content.value,
+            tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
             _ => String::new(),
         };
         assert!(value.contains("implicit"));
@@ -218,13 +250,9 @@ mod tests {
     text << model.title
 "#,
         );
-        let hover = hover_for_position(
-            &snapshot,
-            Position::new(1, 12),
-        )
-        .unwrap();
+        let hover = hover_for_position(&snapshot, Position::new(1, 12)).unwrap();
         let value = match hover.contents {
-            lsp_types::HoverContents::Markup(content) => content.value,
+            tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
             _ => String::new(),
         };
         assert!(value.contains("ancestor-scope requirement"));
@@ -245,13 +273,9 @@ enamldef MainView(Window):
         pass
 "#,
         );
-        let hover = hover_for_position(
-            &snapshot,
-            Position::new(1, 12),
-        )
-        .unwrap();
+        let hover = hover_for_position(&snapshot, Position::new(1, 12)).unwrap();
         let value = match hover.contents {
-            lsp_types::HoverContents::Markup(content) => content.value,
+            tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
             _ => String::new(),
         };
         assert!(value.contains("ancestor-provided"));

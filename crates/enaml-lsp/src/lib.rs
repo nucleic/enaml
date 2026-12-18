@@ -3,34 +3,38 @@ pub mod position;
 pub mod protocol;
 pub mod snapshot;
 // Transport is owned by Tower-LSP.
+pub mod completions;
+pub mod definitions;
 pub mod diagnostics;
 pub mod document;
 pub mod document_highlights;
 pub mod document_symbols;
-pub mod completions;
-pub mod definitions;
 pub mod folding_ranges;
 pub mod hover;
+pub mod parent_matching;
+pub mod parent_scope;
 pub mod queries;
 pub mod selection_ranges;
 pub mod semantic_tokens;
-pub mod symbols;
 pub mod symbol_table;
-pub mod parent_scope;
-pub mod parent_matching;
+pub mod symbols;
 pub mod uri;
 
+pub use completions::{completion_items, completion_items_for_position};
+pub use definitions::{definition_for_position, definition_for_snapshot};
 pub use diagnostics::{
-    diagnostics_for_snapshot, instantiation_diagnostics_for_snapshot,
-    dynamic_diagnostics_for_snapshot,
+    diagnostics_for_snapshot, dynamic_diagnostics_for_snapshot,
+    instantiation_diagnostics_for_snapshot,
 };
 pub use document::{DocumentStore, DocumentStoreError};
 pub use document_highlights::{document_highlights, document_highlights_for_position};
 pub use document_symbols::{document_symbols, top_level_document_symbols};
-pub use completions::{completion_items, completion_items_for_position};
-pub use definitions::{definition_for_position, definition_for_snapshot};
 pub use folding_ranges::{folding_ranges, folding_ranges_for_snapshot};
 pub use hover::{hover_for_position, hover_for_snapshot};
+pub use parent_matching::{ParentMatchStatus, ParentRequirementMatch, match_parent_requirements};
+pub use parent_scope::{
+    ParentRequirement, ParentScopeContract, infer_parent_scope_contracts, is_ancestor_requirement,
+};
 pub use position::{ConversionError, LineIndex, Position, Range};
 pub use protocol::ProtocolServer;
 pub use queries::{
@@ -43,15 +47,8 @@ pub use semantic_tokens::{
 };
 pub use snapshot::DocumentSnapshot;
 pub use symbol_table::{
-    PythonSymbolKind, ScopeKind, ScopeSymbol, SymbolTable, SymbolTableSymbol,
-    NameResolution, NameResolutionKind,
-};
-pub use parent_scope::{
-    ParentRequirement, ParentScopeContract, infer_parent_scope_contracts,
-    is_ancestor_requirement,
-};
-pub use parent_matching::{
-    ParentMatchStatus, ParentRequirementMatch, match_parent_requirements,
+    NameResolution, NameResolutionKind, PythonSymbolKind, ScopeKind, ScopeSymbol, SymbolTable,
+    SymbolTableSymbol,
 };
 pub use uri::{path_to_uri, uri_to_path};
 

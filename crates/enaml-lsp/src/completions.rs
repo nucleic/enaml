@@ -1,9 +1,8 @@
-use lsp_types::{
-    CompletionItem, CompletionItemKind, Position as LspPosition,
-};
+use tower_lsp::lsp_types::{CompletionItem, CompletionItemKind, Position as LspPosition};
 
 use crate::{
     PythonSymbolKind,
+    parent_matching::{ParentMatchStatus, match_parent_requirements},
     parent_scope::infer_parent_scope_contracts,
     snapshot::DocumentSnapshot,
     symbol_table::build_symbol_table,
@@ -14,8 +13,7 @@ fn kind_for_symbol(kind: PythonSymbolKind) -> CompletionItemKind {
         PythonSymbolKind::Function
         | PythonSymbolKind::EnamlFunction
         | PythonSymbolKind::EnamlTemplate => CompletionItemKind::FUNCTION,
-        PythonSymbolKind::Class
-        | PythonSymbolKind::EnamlComponent => CompletionItemKind::CLASS,
+        PythonSymbolKind::Class | PythonSymbolKind::EnamlComponent => CompletionItemKind::CLASS,
         PythonSymbolKind::Import => CompletionItemKind::MODULE,
         PythonSymbolKind::EnamlEvent => CompletionItemKind::EVENT,
         PythonSymbolKind::EnamlAttr
@@ -35,10 +33,7 @@ fn kind_for_symbol(kind: PythonSymbolKind) -> CompletionItemKind {
     }
 }
 
-pub fn completion_items(
-    snapshot: &DocumentSnapshot,
-    position: LspPosition,
-) -> Vec<CompletionItem> {
+pub fn completion_items(snapshot: &DocumentSnapshot, position: LspPosition) -> Vec<CompletionItem> {
     completion_items_for_position(snapshot, position)
 }
 
@@ -62,7 +57,8 @@ pub fn completion_items_for_position(
     loop {
         for symbol in table.symbols_in_scope(scope) {
             if u32::from(symbol.declaration.start()) <= u32::try_from(offset).unwrap_or(u32::MAX) {
-                names.entry(symbol.name.clone())
+                names
+                    .entry(symbol.name.clone())
                     .or_insert((symbol.kind, None::<String>));
             }
         }
@@ -77,11 +73,33 @@ pub fn completion_items_for_position(
         let owner_end = u32::from(contract.owner.end()) as usize;
         if owner_start <= offset && offset <= owner_end {
             for requirement in contract.requirements {
-                names.entry(requirement.name)
-                    .or_insert((
-                        PythonSymbolKind::EnamlAttr,
-                        Some("ancestor-provided".to_string()),
-                    ));
+                let offset_u32 = u32::try_from(offset).unwrap_or(u32::MAX);
+                let detail = match match_parent_requirements(snapshot)
+                    .into_iter()
+                    .find(|matched| {
+                        matched.name == requirement.name
+                            && matched.use_ranges.iter().any(|range| {
+                                u32::from(range.start()) <= offset_u32
+                                    && offset_u32 <= u32::from(range.end())
+                            })
+                    })
+                    .map(|matched| matched.status)
+                {
+                    Some(ParentMatchStatus::SatisfiedParent)
+                    | Some(ParentMatchStatus::SatisfiedIntermediate)
+                    | Some(ParentMatchStatus::Shadowed) => Some("ancestor-provided".to_string()),
+                    Some(ParentMatchStatus::Ambiguous) => {
+                        Some("ambiguous parent requirement".to_string())
+                    }
+                    Some(ParentMatchStatus::UnsatisfiedRoot)
+                    | Some(ParentMatchStatus::UnsatisfiedIntermediate) => {
+                        Some("unsatisfied parent requirement".to_string())
+                    }
+                    None => Some("unsatisfied parent requirement".to_string()),
+                };
+                names
+                    .entry(requirement.name)
+                    .or_insert((PythonSymbolKind::EnamlAttr, detail));
             }
         }
     }
@@ -115,7 +133,7 @@ pub fn completion_items_for_position(
 mod tests {
     use super::completion_items;
     use crate::snapshot::DocumentSnapshot;
-    use lsp_types::Position;
+    use tower_lsp::lsp_types::Position;
 
     #[test]
     fn completion_includes_visible_local_and_enaml_names() {
@@ -129,16 +147,10 @@ mod tests {
         tit
 "#,
         );
-        let items = completion_items(
-            &snapshot,
-            Position::new(4, 11),
-        );
+        let items = completion_items(&snapshot, Position::new(4, 11));
         assert!(items.iter().any(|item| item.label == "title"));
 
-        let local_items = completion_items(
-            &snapshot,
-            Position::new(3, 19),
-        );
+        let local_items = completion_items(&snapshot, Position::new(3, 19));
         assert!(local_items.iter().any(|item| item.label == "local_value"));
     }
 
@@ -151,15 +163,12 @@ mod tests {
     text << model
 "#,
         );
-        let items = completion_items(
-            &snapshot,
-            Position::new(1, 16),
-        );
+        let items = completion_items(&snapshot, Position::new(1, 16));
         let model = items.iter().find(|item| item.label == "model");
         assert!(model.is_some());
         assert_eq!(
             model.unwrap().detail.as_deref(),
-            Some("ancestor-provided")
+            Some("unsatisfied parent requirement")
         );
     }
 
@@ -173,10 +182,7 @@ mod tests {
     attr later: str
 "#,
         );
-        let items = completion_items(
-            &snapshot,
-            Position::new(1, 11),
-        );
+        let items = completion_items(&snapshot, Position::new(1, 11));
         assert!(!items.iter().any(|item| item.label == "later"));
     }
 }
