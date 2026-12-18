@@ -10,7 +10,7 @@ peg:
   body_sha256: "d76e5cf5888bdbb8d7aff8fb7762e9f76b6d4ebe698aab390656e1b9986beec1"
   previous_body_sha256: null
 grammar:
-  sha256: "7f82701a25624af315abb8c9052d9cbd19b0bfdd7a1fda8c7d22de59f5b20bf6"
+  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
   rule_count: 285
 evidence:
   alternatives: 1
@@ -54,7 +54,7 @@ migration:
       - "tests/core/parser/valid/python/assignment/annotated_assignment.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/assignments/targets/ann_assign_target.py"
+      - "tests/core/parser/invalid/python/assignments/targets/list_annotated_target.py"
     round_trip: true
     precedence: true
     version_gate: true

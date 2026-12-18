@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -79,6 +80,12 @@ def errors_for_rule(path: Path, spec: dict, expected: dict, strict: bool) -> lis
     syntax = migration.get("syntax", {})
     conversion = migration.get("pyo3_conversion", {})
     tests = migration.get("tests", {})
+    for fixture in tests.get("valid_fixtures", []) + tests.get("invalid_fixtures", []):
+        if not isinstance(fixture, str):
+            errors.append(f"{prefix}: test fixture references must be strings")
+            continue
+        if not (REPOSITORY_ROOT / fixture).exists():
+            errors.append(f"{prefix}: missing test fixture reference: {fixture}")
     nodes = inventory_nodes()
     unknown_nodes = set(syntax.get("nodes", [])) - nodes
     if unknown_nodes:
@@ -124,6 +131,23 @@ def errors_for_rule(path: Path, spec: dict, expected: dict, strict: bool) -> lis
     if status == "implemented":
         if not tests.get("invalid_fixtures"):
             errors.append(f"{prefix}: implemented rule needs invalid fixtures")
+
+    if status in {"confirmed", "implemented"}:
+        entry = parser_info.get("entry")
+        if isinstance(entry, str):
+            rust_sources = list((REPOSITORY_ROOT / "crates").rglob("*.rs"))
+            rust_entries = set()
+            entry_pattern = re.compile(r"\b(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)")
+            for rust_source in rust_sources:
+                try:
+                    rust_entries.update(entry_pattern.findall(rust_source.read_text(encoding="utf-8")))
+                except OSError:
+                    continue
+            if entry not in rust_entries:
+                errors.append(f"{prefix}: parser entry not found in Rust sources: {entry}")
+
+    if strict and status in {"needs-review", "needs-rereview"}:
+        errors.append(f"{prefix}: strict migration cannot leave status {status}")
 
     return errors
 

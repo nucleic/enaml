@@ -62,7 +62,9 @@ The checker validates:
 Use ``--strict`` in future parser migration CI.  In strict mode every rule must
 leave ``needs-review`` and ``needs-rereview`` and have its migration fields
 confirmed.  This is intentionally not required until migration implementation
-starts.
+is complete.  The strict checker verifies referenced fixtures exist and
+parser entries resolve to Rust functions, but it does not by itself establish
+per-rule semantic coverage; that remains part of review.
 
 Editing a rule specification
 ----------------------------

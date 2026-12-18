@@ -10,7 +10,7 @@ peg:
   body_sha256: "c21d7ad744b29cb2e780fbed6dc73b41a2ade55378aa3492a7d19900933c634a"
   previous_body_sha256: null
 grammar:
-  sha256: "7f82701a25624af315abb8c9052d9cbd19b0bfdd7a1fda8c7d22de59f5b20bf6"
+  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
   rule_count: 285
 evidence:
   alternatives: 2
@@ -56,7 +56,7 @@ migration:
       - "tests/core/parser/valid/python/async/await_expression.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/general/missing_comma_after_first_expression.py"
+      - "tests/core/parser/invalid/python/expressions/await_missing_primary.py"
     round_trip: true
     precedence: true
     version_gate: true
