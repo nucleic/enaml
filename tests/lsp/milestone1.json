@@ -1,0 +1,21 @@
+{
+  "uri": "file:///tmp/Milestone1.enaml",
+  "symbols": [
+    {"name": "MainWindow", "selection_start": [0, 9]},
+    {"name": "title", "selection_start": [1, 9]},
+    {"name": "label_id", "selection_start": [2, 11]},
+    {"name": "text", "selection_start": [3, 8]}
+  ],
+  "highlight": {
+    "position": [3, 16],
+    "write": [1, 9, 5],
+    "read": [3, 16, 5]
+  },
+  "selection_position": [3, 12],
+  "folding_starts": [0, 2],
+  "range": {
+    "start": [1, 4],
+    "end": [3, 17]
+  },
+  "unicode": "😀"
+}

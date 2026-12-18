@@ -104,14 +104,10 @@ impl LineIndex {
             return Err(ConversionError::OffsetNotCharBoundary { offset });
         }
 
-        let mut line = 0usize;
-        for (index, start) in self.line_starts.iter().enumerate() {
-            if *start <= offset {
-                line = index;
-            } else {
-                break;
-            }
-        }
+        let line = self
+            .line_starts
+            .partition_point(|start| *start <= offset)
+            .saturating_sub(1);
 
         let start = self.line_starts[line];
         let end = self.line_end(line as u32).unwrap_or(self.text.len());

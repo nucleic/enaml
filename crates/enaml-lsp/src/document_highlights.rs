@@ -38,41 +38,19 @@ pub fn document_highlights_for_position(
     };
     let root = snapshot.parse().syntax();
 
-    let mut cursor_range: Option<TextRange> = None;
-    let mut cursor_text = None;
-    for element in root.descendants_with_tokens() {
-        let token = match element {
-            NodeOrToken::Token(token) => token,
-            NodeOrToken::Node(_) => continue,
-        };
-        if !matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
-            continue;
-        }
-        let range = token.text_range();
-        let start = u32::from(range.start()) as usize;
-        let end = u32::from(range.end()) as usize;
-        if offset >= start
-            && offset <= end
-            && cursor_range
-                .map(|current| {
-                    u32::from(range.end()) - u32::from(range.start())
-                        < u32::from(current.end()) - u32::from(current.start())
-                })
-                .unwrap_or(true)
-        {
-            cursor_range = Some(range);
-            cursor_text = Some(token.text().to_string());
-        }
+    let Some(cursor_token) = root
+        .token_at_offset(rowan::TextSize::from(
+            u32::try_from(offset).unwrap_or(u32::MAX),
+        ))
+        .right_biased()
+    else {
+        return Vec::new();
+    };
+    let cursor_range = cursor_token.text_range();
+    let name = cursor_token.text().to_string();
+    if cursor_token.kind() != SyntaxKind::Ident {
+        return Vec::new();
     }
-
-    let cursor_range = match cursor_range {
-        Some(range) => range,
-        None => return Vec::new(),
-    };
-    let name = match cursor_text {
-        Some(name) => name,
-        None => return Vec::new(),
-    };
 
     let resolver = SymbolResolver::for_snapshot(snapshot);
     let identity = match resolver.resolve_range(&root, cursor_range) {
@@ -108,13 +86,12 @@ pub fn document_highlights_for_position(
         if resolver
             .resolve_range(&root, range)
             .is_some_and(|resolved| resolved == identity)
+            && let Some(lsp_range) = lsp_range(&index, range)
         {
-            if let Some(lsp_range) = lsp_range(&index, range) {
-                highlights.push(DocumentHighlight {
-                    range: lsp_range,
-                    kind: Some(DocumentHighlightKind::READ),
-                });
-            }
+            highlights.push(DocumentHighlight {
+                range: lsp_range,
+                kind: Some(DocumentHighlightKind::READ),
+            });
         }
     }
 

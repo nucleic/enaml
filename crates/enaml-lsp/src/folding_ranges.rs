@@ -1,5 +1,6 @@
 use enaml_syntax::SyntaxKind;
 use rowan::TextRange;
+use std::collections::HashSet;
 use tower_lsp::lsp_types::FoldingRange;
 
 use crate::{LineIndex, snapshot::DocumentSnapshot};
@@ -63,6 +64,7 @@ pub fn folding_ranges_for_snapshot(snapshot: &DocumentSnapshot) -> Vec<FoldingRa
     let index = LineIndex::new(snapshot.text());
     let root = snapshot.parse().syntax();
     let mut ranges = Vec::new();
+    let mut seen = HashSet::new();
 
     for node in root.descendants() {
         if !is_foldable(node.kind()) {
@@ -95,7 +97,8 @@ pub fn folding_ranges_for_snapshot(snapshot: &DocumentSnapshot) -> Vec<FoldingRa
             kind: None,
             collapsed_text: None,
         };
-        if !ranges.contains(&folding) {
+        let key = (folding.start_line, folding.end_line);
+        if seen.insert(key) {
             ranges.push(folding);
         }
     }
