@@ -21,6 +21,7 @@ let stopPromise = null;
 let restartPromise = null;
 let lifecycleTransitions = [];
 let lastChildPid = null;
+let activeChildPid = null;
 let lastChildExitCode = null;
 let outputLog = [];
 let deactivating = false;
@@ -67,10 +68,6 @@ async function stopCurrentClient(generation) {
         await client.stop();
     } catch (error) {
         logMessage(`Failed to stop enaml-lsp cleanly: ${String(error)}`);
-        try {
-            client.dispose();
-        } catch (_) {
-        }
     } finally {
         if (languageClient === client) {
             languageClient = null;
@@ -87,13 +84,6 @@ async function disposeCurrentClient(generation) {
         return;
     }
     const client = languageClient;
-    if (client.state !== State.Stopped) {
-        return;
-    }
-    try {
-        client.dispose();
-    } catch (_) {
-    }
     if (languageClient === client) {
         languageClient = null;
     }
@@ -172,12 +162,6 @@ async function startServer(context, executable, extraEnvironment, trace) {
                     languageClient = null;
                 }
             } else if (lifecycle.state === "startFailed") {
-                if (client.state === State.Stopped) {
-                    try {
-                        client.dispose();
-                    } catch (_) {
-                    }
-                }
                 lifecycle.markDisposed(generation);
                 recordLifecycleTransition(generation, "disposed");
                 if (languageClient === client) {
@@ -195,18 +179,20 @@ async function startServer(context, executable, extraEnvironment, trace) {
                 const serverProcess = client._serverProcess;
                 if (serverProcess) {
                     lastChildPid = serverProcess.pid || null;
+                    activeChildPid = lastChildPid;
                     serverProcess.stderr.on("data", data => {
                         logMessage(`stderr: ${data.toString()}`);
                     });
                     serverProcess.once("exit", (code, signal) => {
-                        if (lifecycle.generation === generation) {
-                            lastChildExitCode = code;
-                            recordLifecycleTransition(
-                                generation,
-                                "exited",
-                                signal === null ? `code=${code}` : `signal=${signal}`
-                            );
+                        lastChildExitCode = code;
+                        if (activeChildPid === serverProcess.pid) {
+                            activeChildPid = null;
                         }
+                        recordLifecycleTransition(
+                            generation,
+                            "exited",
+                            signal === null ? `code=${code}` : `signal=${signal}`
+                        );
                     });
                 }
             }
@@ -217,10 +203,6 @@ async function startServer(context, executable, extraEnvironment, trace) {
             lifecycle.markStartFailed(generation);
             recordLifecycleTransition(generation, "startFailed", String(error));
             if (client.state === State.Stopped) {
-                try {
-                    client.dispose();
-                } catch (_) {
-                }
                 lifecycle.markDisposed(generation);
                 recordLifecycleTransition(generation, "disposed");
             } else {
@@ -268,12 +250,14 @@ async function restartServer(context, executable, extraEnvironment, trace) {
                     return;
                 }
             } else {
-                try {
-                    languageClient.dispose();
-                } catch (_) {
-                }
+                const staleClient = languageClient;
                 languageClient = null;
                 lifecycle.markDisposed(generation);
+                recordLifecycleTransition(
+                    generation,
+                    "disposed",
+                    `state=${staleClient.state}`
+                );
             }
         }
         if (deactivating) {
@@ -360,11 +344,13 @@ function activate(context) {
     });
 
     startServer(context, executable, extraEnvironment, trace);
+    return module.exports;
 }
 
 async function deactivate() {
     deactivating = true;
     const generation = lifecycle.generation;
+    const pendingStart = lifecycle.startPromise;
     lifecycle.markDeactivating(generation);
     if (restartPromise) {
         try {
@@ -378,8 +364,8 @@ async function deactivate() {
         } catch (_) {
         }
     }
-    if (lifecycle.state === "starting" && lifecycle.startPromise) {
-        return Promise.resolve(lifecycle.startPromise)
+    if (pendingStart) {
+        return Promise.resolve(pendingStart)
             .catch(() => {})
             .then(() => {
                 if (languageClient && languageClient.state === State.Running) {
@@ -402,9 +388,7 @@ async function deactivate() {
 module.exports = {
     activate,
     deactivate,
-    _getActiveServerPid: () => languageClient && languageClient._serverProcess
-        ? languageClient._serverProcess.pid
-        : null,
+    _getActiveServerPid: () => activeChildPid,
     _getActiveLanguageClient: () => languageClient,
     _getLifecycleSnapshot: () => ({
         ...lifecycle.snapshot(),

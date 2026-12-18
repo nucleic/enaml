@@ -2,6 +2,10 @@ use std::env;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+fn supported_server_arguments(arguments: &[String]) -> bool {
+    arguments.is_empty() || matches!(arguments, [argument] if argument == "--stdio")
+}
+
 #[tokio::main]
 async fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
@@ -9,7 +13,7 @@ async fn main() {
         println!("enaml-lsp {}", enaml_lsp::version());
         return;
     }
-    if !args.is_empty() {
+    if !supported_server_arguments(&args) {
         eprintln!("unsupported arguments");
         std::process::exit(2);
     }
@@ -29,4 +33,16 @@ async fn main() {
         std::process::exit(0);
     }
     std::process::exit(1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::supported_server_arguments;
+
+    #[test]
+    fn accepts_vscode_languageclient_stdio_argument() {
+        assert!(supported_server_arguments(&[]));
+        assert!(supported_server_arguments(&["--stdio".to_string()]));
+        assert!(!supported_server_arguments(&["--unexpected".to_string()]));
+    }
 }

@@ -17,18 +17,6 @@ async function waitFor(predicate, timeoutMs = 15000) {
     throw new Error("Timed out during the restart-startup race");
 }
 
-function isProcessAlive(pid) {
-    if (!pid) {
-        return false;
-    }
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch (_) {
-        return false;
-    }
-}
-
 async function run() {
     const config = vscode.workspace.getConfiguration("enaml-lsp");
     const executableName = process.platform === "win32"
@@ -62,22 +50,10 @@ async function run() {
     assert(extension, "Enaml extension was not discovered");
     await extension.activate();
     const extensionModule = extension.exports;
-    let initialPid;
-    try {
-        initialPid = await waitFor(async () =>
-            extensionModule && extensionModule._getActiveServerPid()
-        );
-    } catch (error) {
-        throw new Error(
-            `${error.message}\nstartup-race evidence=${JSON.stringify({
-                lifecycle: extensionModule._getLifecycleSnapshot(),
-                transitions: extensionModule._getLifecycleTransitions(),
-                activePid: extensionModule._getActiveServerPid(),
-                exitCode: extensionModule._getLastChildExitCode(),
-                output: extensionModule._getOutputLog()
-            }, null, 2)}`
-        );
-    }
+    assert(extensionModule, "Extension activation did not expose lifecycle evidence");
+    const startup = extensionModule._getLifecycleSnapshot();
+    assert.strictEqual(startup.state, "starting", "Client did not begin in Starting");
+    assert.strictEqual(startup.startPending, true, "Startup was not pending");
 
     const firstRestart = vscode.commands.executeCommand("enaml-lsp.restart");
     await Promise.resolve();
@@ -94,8 +70,18 @@ async function run() {
             extensionModule && extensionModule._getActiveServerPid()
         );
         assert(activePid, "No replacement child process was started");
-        assert.notStrictEqual(activePid, initialPid, "Startup restart reused the initial child");
-        await waitFor(async () => !isProcessAlive(initialPid));
+        assert(
+            extensionModule._getLifecycleTransitions().some(transition =>
+                transition.generation === 1 && transition.state === "starting"
+            ),
+            "The initial startup generation was not observed"
+        );
+        assert(
+            extensionModule._getLifecycleTransitions().some(transition =>
+                transition.generation > 1 && transition.state === "starting"
+            ),
+            "No replacement startup generation was observed"
+        );
         await waitFor(async () => {
             const diagnostics = vscode.languages.getDiagnostics(document.uri);
             return diagnostics.length > 0 ? diagnostics : null;

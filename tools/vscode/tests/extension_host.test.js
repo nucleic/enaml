@@ -112,7 +112,7 @@ async function run() {
         throw evidenceError(extensionModule, error);
     }
     const beforeTokens = await vscode.commands.executeCommand(
-        "vscode.executeDocumentSemanticTokensProvider",
+        "vscode.provideDocumentSemanticTokens",
         document.uri
     );
     assert(beforeTokens, "Semantic tokens were not returned before repair");
@@ -152,7 +152,7 @@ async function run() {
     );
 
     const repairedTokens = await vscode.commands.executeCommand(
-        "vscode.executeDocumentSemanticTokensProvider",
+        "vscode.provideDocumentSemanticTokens",
         document.uri
     );
     assert(repairedTokens, "Semantic tokens were not returned after repair");
