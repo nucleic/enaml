@@ -993,7 +993,9 @@ impl LanguageServer for ProtocolServer {
         let uri = params.text_document.uri;
         let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
         let Some(snapshot) = snapshot else {
-            return Ok(None);
+            return Err(tower_lsp::jsonrpc::Error::invalid_params(
+                "document is not open",
+            ));
         };
         let document_generation = self.document_generation(uri.as_str()).await;
         let symbols = self
@@ -1017,7 +1019,9 @@ impl LanguageServer for ProtocolServer {
         let uri = params.text_document.uri;
         let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
         let Some(snapshot) = snapshot else {
-            return Ok(None);
+            return Err(tower_lsp::jsonrpc::Error::invalid_params(
+                "document is not open",
+            ));
         };
         let document_generation = self.document_generation(uri.as_str()).await;
         let positions = params.positions;
@@ -1039,7 +1043,9 @@ impl LanguageServer for ProtocolServer {
         let uri = params.text_document.uri;
         let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
         let Some(snapshot) = snapshot else {
-            return Ok(None);
+            return Err(tower_lsp::jsonrpc::Error::invalid_params(
+                "document is not open",
+            ));
         };
         let document_generation = self.document_generation(uri.as_str()).await;
         let ranges = self
@@ -1064,7 +1070,9 @@ impl LanguageServer for ProtocolServer {
         let uri = position_params.text_document.uri;
         let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
         let Some(snapshot) = snapshot else {
-            return Ok(None);
+            return Err(tower_lsp::jsonrpc::Error::invalid_params(
+                "document is not open",
+            ));
         };
         let document_generation = self.document_generation(uri.as_str()).await;
         let position = position_params.position;
@@ -1089,7 +1097,9 @@ impl LanguageServer for ProtocolServer {
         let uri = params.text_document.uri;
         let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
         let Some(snapshot) = snapshot else {
-            return Ok(None);
+            return Err(tower_lsp::jsonrpc::Error::invalid_params(
+                "document is not open",
+            ));
         };
         let document_generation = self.document_generation(uri.as_str()).await;
         let range = params.range;
@@ -1114,7 +1124,9 @@ impl LanguageServer for ProtocolServer {
         let uri = params.text_document.uri;
         let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
         let Some(snapshot) = snapshot else {
-            return Err(tower_lsp::jsonrpc::Error::request_cancelled());
+            return Err(tower_lsp::jsonrpc::Error::invalid_params(
+                "document is not open",
+            ));
         };
         let document_generation = self.document_generation(uri.as_str()).await;
         let tokens = self
@@ -1971,6 +1983,99 @@ mod tower_lsp_tests {
         let exit = Request::build("exit").finish();
         let _ = service.ready().await.unwrap().call(exit).await;
         assert!(service.ready().await.is_err());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_m2_6_result_type_transcript() {
+        let (mut service, _) = LspService::new(ProtocolServer::new);
+        let _ = service
+            .ready()
+            .await
+            .unwrap()
+            .call(initialize_request(1))
+            .await;
+
+        let missing_hover = Request::build("textDocument/hover")
+            .params(json!({
+                "textDocument": {"uri": "file:///tmp/Missing.enaml"},
+                "position": {"line": 0, "character": 0}
+            }))
+            .id(2)
+            .finish();
+        let missing_hover_response = service.ready().await.unwrap().call(missing_hover).await;
+        assert!(matches!(
+            missing_hover_response,
+            Ok(Some(response)) if response.error().is_some()
+        ));
+
+        let open = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/ZeroOne.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": "enamldef ChildView(Label):\n    text << model.title\n"
+                }
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(open).await;
+
+        let zero_definition = Request::build("textDocument/definition")
+            .params(json!({
+                "textDocument": {"uri": "file:///tmp/ZeroOne.enaml"},
+                "position": {"line": 1, "character": 12}
+            }))
+            .id(3)
+            .finish();
+        let zero_definition_response = service.ready().await.unwrap().call(zero_definition).await;
+        assert!(matches!(
+            zero_definition_response,
+            Ok(Some(response)) if response.error().is_none()
+            && response.result() == Some(&serde_json::Value::Null)
+        ));
+
+        let completion = Request::build("textDocument/completion")
+            .params(json!({
+                "textDocument": {"uri": "file:///tmp/ZeroOne.enaml"},
+                "position": {"line": 1, "character": 16}
+            }))
+            .id(4)
+            .finish();
+        let completion_response = service.ready().await.unwrap().call(completion).await;
+        assert!(matches!(
+            completion_response,
+            Ok(Some(response)) if response.error().is_none()
+        ));
+
+        let open_ambiguous = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/Ambiguous.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": "enamldef ChildView(Label):\n    text << model.title\n\nenamldef ParentA(Window):\n    attr model: Person\n    attr model: OtherPerson\n    ChildView:\n        pass\n"
+                }
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(open_ambiguous).await;
+        let ambiguous_definition = Request::build("textDocument/definition")
+            .params(json!({
+                "textDocument": {"uri": "file:///tmp/Ambiguous.enaml"},
+                "position": {"line": 1, "character": 12}
+            }))
+            .id(5)
+            .finish();
+        let ambiguous_definition_response = service
+            .ready()
+            .await
+            .unwrap()
+            .call(ambiguous_definition)
+            .await;
+        assert!(matches!(
+            ambiguous_definition_response,
+            Ok(Some(response)) if response.error().is_none()
+                && response.result() == Some(&serde_json::Value::Null)
+        ));
     }
 
     #[tokio::test(flavor = "current_thread")]
