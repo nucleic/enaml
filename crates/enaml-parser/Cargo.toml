@@ -1,0 +1,10 @@
+[package]
+name = "enaml-parser"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+enaml-lexer = { path = "../enaml-lexer" }
+enaml-syntax = { path = "../enaml-syntax" }
+rowan = "0.16.1"

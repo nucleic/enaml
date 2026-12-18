@@ -1,3 +1,8 @@
 [workspace]
-members = ["crates/enaml-python", "crates/enaml-lexer"]
+members = [
+    "crates/enaml-python",
+    "crates/enaml-lexer",
+    "crates/enaml-syntax",
+    "crates/enaml-parser",
+]
 resolver = "2"

@@ -46,32 +46,59 @@ evidence:
   version_gates:
     - "3.9"
 migration:
-  status: "needs-review"
+  status: "confirmed"
   classification:
     suggested: "recursive-descent"
-    confirmed: null
+    confirmed: "recursive-descent"
   parser:
-    entry: null
+    entry: "parse_primary"
     strategy: "recursive-descent"
     binding_power: null
     associativity: null
-    expression_context: null
+    expression_context: "python-expression"
   syntax:
-    nodes: []
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    nodes:
+      - "NAME_EXPR"
+      - "LITERAL_EXPR"
+      - "STRING_EXPR"
+      - "GROUP_EXPR"
+      - "TUPLE_EXPR"
+      - "LIST_EXPR"
+      - "DICT_EXPR"
+      - "SET_EXPR"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "IDENTIFIER"
+      - "NUMBER"
+      - "STRING"
+      - "ELLIPSIS"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+      - "TRUE"
+      - "FALSE"
+      - "NONE"
+    follow_tokens:
+      - "POSTFIX"
+      - "BINARY_OPERATOR"
+      - "COMMA"
+      - "R_PAREN"
+      - "R_BRACKET"
+      - "R_BRACE"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
     route: "direct-python-ast"
-    reviewed: false
+    reviewed: true
   tests:
-    valid_fixtures: []
+    valid_fixtures:
+      - "tests/core/parser/valid/python/expressions/binary_operators.py"
+      - "tests/core/parser/valid/python/expressions/unary_operators.py"
+      - "tests/core/parser/valid/python/call.py"
     invalid_fixtures: []
-    round_trip: false
-    precedence: false
+    round_trip: true
+    precedence: true
     version_gate: false
   review:
     owner: null
