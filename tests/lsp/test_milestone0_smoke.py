@@ -1,10 +1,13 @@
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-EXE = ROOT / "target" / "debug" / "enaml-lsp.exe"
+EXE_SUFFIX = ".exe" if sys.platform == "win32" else ""
+EXE = ROOT / "target" / "debug" / f"enaml-lsp{EXE_SUFFIX}"
 FIXTURE = Path(__file__).with_name("milestone0.enaml")
 
 
@@ -37,9 +40,48 @@ def parse_frames(output):
     return frames
 
 
+def read_frame(stream):
+    header = stream.readline()
+    if not header:
+        return None
+    headers = {}
+    while header not in (b"\r\n", b"\n"):
+        if b":" in header:
+            name, value = header.split(b":", 1)
+            headers[name.decode("ascii").strip().lower()] = value.decode("ascii").strip()
+        header = stream.readline()
+    length = int(headers["content-length"])
+    body = stream.read(length)
+    return json.loads(body)
+
+
+def send_frame(stream, message):
+    body = json.dumps(message, separators=(",", ":")).encode("utf-8")
+    stream.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii"))
+    stream.write(body)
+    stream.flush()
+
+
 def test_milestone0_subprocess_smoke():
-    if not EXE.is_file():
-        return
+    cargo = os.environ.get("CARGO", "cargo")
+    build = subprocess.run(
+        [
+            cargo,
+            "build",
+            "--manifest-path",
+            str(ROOT / "Cargo.toml"),
+            "-p",
+            "enaml-lsp",
+            "--bin",
+            "enaml-lsp",
+        ],
+        cwd=ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    assert build.returncode == 0, build.stderr.decode("utf-8", "replace")
+    assert EXE.is_file(), f"missing enaml-lsp executable: {EXE}"
 
     before = FIXTURE.read_text(encoding="utf-8")
     repaired = """enamldef MainWindow(Window):
@@ -49,9 +91,38 @@ def test_milestone0_subprocess_smoke():
     HGroup:
         pass
 """
-    messages = [
-        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+    process = subprocess.Popen(
+        [str(EXE)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+    send_frame(
+        process.stdin,
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "processId": None,
+                "rootUri": None,
+                "workspaceFolders": None,
+                "capabilities": {},
+            },
+        },
+    )
+    initialize = read_frame(process.stdout)
+    assert initialize["id"] == 1
+    assert "result" in initialize
+    assert "semanticTokensProvider" in initialize["result"]["capabilities"]
+
+    send_frame(
+        process.stdin,
         {"jsonrpc": "2.0", "method": "initialized", "params": {}},
+    )
+    send_frame(
+        process.stdin,
         {
             "jsonrpc": "2.0",
             "method": "textDocument/didOpen",
@@ -64,6 +135,9 @@ def test_milestone0_subprocess_smoke():
                 }
             },
         },
+    )
+    send_frame(
+        process.stdin,
         {
             "jsonrpc": "2.0",
             "id": 2,
@@ -72,6 +146,18 @@ def test_milestone0_subprocess_smoke():
                 "textDocument": {"uri": "file:///tmp/Main.enaml"}
             },
         },
+    )
+    frames = []
+    while True:
+        frame = read_frame(process.stdout)
+        if frame is None:
+            break
+        frames.append(frame)
+        if frame.get("id") == 2:
+            break
+
+    send_frame(
+        process.stdin,
         {
             "jsonrpc": "2.0",
             "method": "textDocument/didChange",
@@ -83,6 +169,9 @@ def test_milestone0_subprocess_smoke():
                 "contentChanges": [{"text": repaired}],
             },
         },
+    )
+    send_frame(
+        process.stdin,
         {
             "jsonrpc": "2.0",
             "id": 3,
@@ -91,31 +180,37 @@ def test_milestone0_subprocess_smoke():
                 "textDocument": {"uri": "file:///tmp/Main.enaml"}
             },
         },
-        {"jsonrpc": "2.0", "id": 4, "method": "shutdown", "params": None},
-        {"jsonrpc": "2.0", "method": "exit", "params": None},
-    ]
-    data = b"".join(
-        frame(json.dumps(message, separators=(",", ":")))
-        for message in messages
     )
+    while True:
+        frame = read_frame(process.stdout)
+        if frame is None:
+            break
+        frames.append(frame)
+        if frame.get("id") == 3:
+            break
 
-    process = subprocess.run(
-        [str(EXE)],
-        input=data,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=False,
+    send_frame(
+        process.stdin,
+        {"jsonrpc": "2.0", "id": 4, "method": "shutdown", "params": None},
     )
+    shutdown = read_frame(process.stdout)
+    assert shutdown["id"] == 4
+    send_frame(
+        process.stdin,
+        {"jsonrpc": "2.0", "method": "exit", "params": None},
+    )
+    process.stdin.close()
+    process.wait(timeout=10)
 
     assert process.returncode == 0
-    assert process.stderr == b""
-    frames = parse_frames(process.stdout)
+    stderr = process.stderr.read()
+    assert stderr == b""
 
     diagnostics = [
         frame for frame in frames
         if frame.get("method") == "textDocument/publishDiagnostics"
     ]
-    assert diagnostics
+    assert diagnostics, frames
     assert diagnostics[0]["params"]["diagnostics"]
     assert diagnostics[-1]["params"]["diagnostics"] == []
 
