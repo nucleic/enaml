@@ -120,4 +120,38 @@ mod tests {
             "pragma runner(\"fast\", label=worker)\n"
         );
     }
+
+    #[test]
+    fn python_definition_and_pattern_spacing_matches_ruff() {
+        let source = concat!(
+            "@ d\n",
+            "def f(a: int=1,*args,**kwargs)->None: pass\n",
+            "class C (metaclass = M): pass\n",
+            "match value:\n",
+            "    case Point(-1, ** rest):\n",
+            "        pass\n",
+            "from ... import name\n",
+        );
+        let expected = concat!(
+            "@d\n",
+            "def f(a: int = 1, *args, **kwargs) -> None:\n",
+            "    pass\n",
+            "\n",
+            "\n",
+            "class C(metaclass=M):\n",
+            "    pass\n",
+            "\n",
+            "\n",
+            "match value:\n",
+            "    case Point(-1, **rest):\n",
+            "        pass\n",
+            "from ... import name\n",
+        );
+
+        assert_eq!(format(source).unwrap(), expected);
+        assert_eq!(
+            format("value=f'{name}'\n").unwrap(),
+            "value = f\"{name}\"\n"
+        );
+    }
 }
