@@ -62,7 +62,7 @@ pub fn signature_help_for_position(
             line: position.line,
             character: position.character,
         })
-        .ok()? as usize;
+        .ok()?;
     let (name, active) = call_context(snapshot, offset)?;
     let parameters = crate::metadata_for_snapshot(snapshot)
         .into_iter()

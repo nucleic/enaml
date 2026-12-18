@@ -105,7 +105,7 @@ pub fn hover_for_position(snapshot: &DocumentSnapshot, position: LspPosition) ->
                 kind: MarkupKind::Markdown,
                 value: format!("**Binding operator**\n\n{operator_text}"),
             }),
-            range: lsp_range(&index, token.range),
+            range: lsp_range(index, token.range),
         });
     }
 
@@ -116,7 +116,7 @@ pub fn hover_for_position(snapshot: &DocumentSnapshot, position: LspPosition) ->
     })?;
     let token_range = token.range;
     let name = token.text.clone();
-    let range = lsp_range(&index, token_range)?;
+    let range = lsp_range(index, token_range)?;
     let table = snapshot.analysis().symbol_table();
     let member_symbol = table.resolve_member_in_document(token_range, snapshot);
     let resolution = if let Some(symbol) = member_symbol {
@@ -172,7 +172,7 @@ pub fn hover_for_position(snapshot: &DocumentSnapshot, position: LspPosition) ->
         table.resolve(&name, offset as usize)
     };
     if let Some(symbol) = resolved_symbol {
-        let link = declaration_link(snapshot, &index, symbol.declaration);
+        let link = declaration_link(snapshot, index, symbol.declaration);
         text = Some(match link {
             Some(link) => format!(
                 "**`{}`** — {}\n\n{}",
@@ -187,20 +187,19 @@ pub fn hover_for_position(snapshot: &DocumentSnapshot, position: LspPosition) ->
             .find(|metadata| {
                 metadata.name == symbol.name && metadata.declaration == symbol.declaration
             })
+            && let Some(current) = text.as_mut()
         {
-            if let Some(current) = text.as_mut() {
-                if let Some(type_name) = metadata.type_name {
-                    current.push_str(&format!("\n\nType: `{type_name}`"));
-                }
-                if let Some(default) = metadata.default {
-                    current.push_str(&format!("\n\nDefault: `{default}`"));
-                }
-                if metadata.read_only {
-                    current.push_str("\n\nRead-only");
-                }
-                if let Some(documentation) = metadata.documentation {
-                    current.push_str(&format!("\n\n{documentation}"));
-                }
+            if let Some(type_name) = metadata.type_name {
+                current.push_str(&format!("\n\nType: `{type_name}`"));
+            }
+            if let Some(default) = metadata.default {
+                current.push_str(&format!("\n\nDefault: `{default}`"));
+            }
+            if metadata.read_only {
+                current.push_str("\n\nRead-only");
+            }
+            if let Some(documentation) = metadata.documentation {
+                current.push_str(&format!("\n\n{documentation}"));
             }
         }
     }

@@ -87,7 +87,7 @@ fn last_meaningful_content_line(
 
 pub fn folding_ranges(snapshot: &DocumentSnapshot) -> Vec<FoldingRange> {
     snapshot
-        .with_database(|db, text, target_version| cached_folding_ranges(db, text, target_version))
+        .with_database(cached_folding_ranges)
         .as_ref()
         .clone()
 }
@@ -159,7 +159,7 @@ pub(crate) fn build_folding_ranges(
         let Ok(start_line) = index.offset_to_line(start_offset) else {
             continue;
         };
-        let end_line = last_meaningful_content_line(&index, &node, range);
+        let end_line = last_meaningful_content_line(index, &node, range);
         if end_offset <= start_offset || end_line <= start_line {
             continue;
         }
@@ -303,10 +303,8 @@ enamldef MainWindow(Window):
         let first = store.snapshot("file:///First.enaml", 1, "class Main:\n    pass\n");
         let second = store.snapshot("file:///Second.enaml", 1, "class Main:\n    pass\n");
 
-        let first_result =
-            first.with_database(|db, text, target| cached_folding_ranges(db, text, target));
-        let second_result =
-            second.with_database(|db, text, target| cached_folding_ranges(db, text, target));
+        let first_result = first.with_database(cached_folding_ranges);
+        let second_result = second.with_database(cached_folding_ranges);
 
         assert!(std::sync::Arc::ptr_eq(&first_result, &second_result));
     }

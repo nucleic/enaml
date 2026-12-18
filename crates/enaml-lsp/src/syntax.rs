@@ -55,50 +55,50 @@ pub struct DocumentSyntaxRecord {
 }
 
 pub fn direct_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
-    if let Some(typed) = EnamlDef::cast(node.clone()) {
-        if let Some(token) = typed.name() {
-            return Some((token.text().to_string(), token.text_range()));
-        }
+    if let Some(typed) = EnamlDef::cast(node.clone())
+        && let Some(token) = typed.name()
+    {
+        return Some((token.text().to_string(), token.text_range()));
     }
-    if let Some(typed) = Template::cast(node.clone()) {
-        if let Some(token) = typed.name() {
-            return Some((token.text().to_string(), token.text_range()));
-        }
+    if let Some(typed) = Template::cast(node.clone())
+        && let Some(token) = typed.name()
+    {
+        return Some((token.text().to_string(), token.text_range()));
     }
-    if let Some(typed) = StorageExpr::cast(node.clone()) {
-        if let Some(token) = typed.name() {
-            return Some((token.text().to_string(), token.text_range()));
-        }
+    if let Some(typed) = StorageExpr::cast(node.clone())
+        && let Some(token) = typed.name()
+    {
+        return Some((token.text().to_string(), token.text_range()));
     }
-    if let Some(typed) = ConstExpr::cast(node.clone()) {
-        if let Some(token) = typed.name() {
-            return Some((token.text().to_string(), token.text_range()));
-        }
+    if let Some(typed) = ConstExpr::cast(node.clone())
+        && let Some(token) = typed.name()
+    {
+        return Some((token.text().to_string(), token.text_range()));
     }
-    if let Some(typed) = AliasExpr::cast(node.clone()) {
-        if let Some(token) = typed.name() {
-            return Some((token.text().to_string(), token.text_range()));
-        }
+    if let Some(typed) = AliasExpr::cast(node.clone())
+        && let Some(token) = typed.name()
+    {
+        return Some((token.text().to_string(), token.text_range()));
     }
-    if let Some(typed) = DeclFunc::cast(node.clone()) {
-        if let Some(token) = typed.name() {
-            return Some((token.text().to_string(), token.text_range()));
-        }
+    if let Some(typed) = DeclFunc::cast(node.clone())
+        && let Some(token) = typed.name()
+    {
+        return Some((token.text().to_string(), token.text_range()));
     }
-    if let Some(typed) = FunctionDef::cast(node.clone()) {
-        if let Some(token) = typed.name() {
-            return Some((token.text().to_string(), token.text_range()));
-        }
+    if let Some(typed) = FunctionDef::cast(node.clone())
+        && let Some(token) = typed.name()
+    {
+        return Some((token.text().to_string(), token.text_range()));
     }
-    if let Some(typed) = AsyncFunctionDef::cast(node.clone()) {
-        if let Some(token) = typed.name() {
-            return Some((token.text().to_string(), token.text_range()));
-        }
+    if let Some(typed) = AsyncFunctionDef::cast(node.clone())
+        && let Some(token) = typed.name()
+    {
+        return Some((token.text().to_string(), token.text_range()));
     }
-    if let Some(typed) = ClassDef::cast(node.clone()) {
-        if let Some(token) = typed.name() {
-            return Some((token.text().to_string(), token.text_range()));
-        }
+    if let Some(typed) = ClassDef::cast(node.clone())
+        && let Some(token) = typed.name()
+    {
+        return Some((token.text().to_string(), token.text_range()));
     }
     node.children_with_tokens().find_map(|element| {
         if let NodeOrToken::Token(token) = element
@@ -236,10 +236,7 @@ pub fn enaml_base_name_ranges(node: &SyntaxNode) -> Vec<(String, TextRange)> {
 
 pub fn binding_lhs(node: &SyntaxNode) -> Option<(String, TextRange)> {
     let typed = Binding::cast(node.clone())?;
-    typed
-        .target()
-        .zip(typed.target_range())
-        .map(|(target, range)| (target, range))
+    typed.target().zip(typed.target_range())
 }
 
 pub fn is_document_symbol_node(kind: SyntaxKind) -> bool {

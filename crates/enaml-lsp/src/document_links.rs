@@ -56,19 +56,19 @@ fn token_links(
         })
         .filter_map(|token| {
             let value = string_value(&token.text);
-            if let Ok(url) = Url::parse(&value) {
-                if matches!(url.scheme(), "http" | "https" | "file") {
-                    return Some(DocumentLink {
-                        range: lsp_range(
-                            snapshot,
-                            u32::from(token.range.start()) + 1,
-                            u32::from(token.range.end()).saturating_sub(1),
-                        )?,
-                        target: Some(url),
-                        tooltip: Some("Open resource".to_string()),
-                        data: None,
-                    });
-                }
+            if let Ok(url) = Url::parse(&value)
+                && matches!(url.scheme(), "http" | "https" | "file")
+            {
+                return Some(DocumentLink {
+                    range: lsp_range(
+                        snapshot,
+                        u32::from(token.range.start()) + 1,
+                        u32::from(token.range.end()).saturating_sub(1),
+                    )?,
+                    target: Some(url),
+                    tooltip: Some("Open resource".to_string()),
+                    data: None,
+                });
             }
             if !value.contains('/') && !value.contains('\\') && !value.contains('.') {
                 return None;

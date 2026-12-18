@@ -75,7 +75,7 @@ pub fn document_highlights_for_position(
             .identity_for_range(range)
             .is_some_and(|declaration| *declaration == identity)
         {
-            if let Some(lsp_range) = lsp_range(&index, range) {
+            if let Some(lsp_range) = lsp_range(index, range) {
                 highlights.push(DocumentHighlight {
                     range: lsp_range,
                     kind: Some(DocumentHighlightKind::WRITE),
@@ -89,7 +89,7 @@ pub fn document_highlights_for_position(
                 declaration.kind == identity.kind && declaration.scope_range == identity.scope_range
             })
         {
-            if let Some(lsp_range) = lsp_range(&index, range) {
+            if let Some(lsp_range) = lsp_range(index, range) {
                 highlights.push(DocumentHighlight {
                     range: lsp_range,
                     kind: Some(DocumentHighlightKind::WRITE),
@@ -107,7 +107,7 @@ pub fn document_highlights_for_position(
                     .unwrap_or_else(|| root.text_range()),
             )
             .is_some_and(|resolved| resolved == identity)
-            && let Some(lsp_range) = lsp_range(&index, range)
+            && let Some(lsp_range) = lsp_range(index, range)
         {
             highlights.push(DocumentHighlight {
                 range: lsp_range,

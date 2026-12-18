@@ -188,23 +188,23 @@ mod tests {
         let same = root.join("pkg/caller.py");
         fs::write(&same, "").unwrap();
         assert!(matches!(
-            resolve_project_import(&same, "a", &[root.clone()]),
+            resolve_project_import(&same, "a", std::slice::from_ref(&root)),
             ImportResolution::File(path) if path.ends_with("a.py")
         ));
         assert!(matches!(
-            resolve_project_import(&same, "pkg.b", &[root.clone()]),
+            resolve_project_import(&same, "pkg.b", std::slice::from_ref(&root)),
             ImportResolution::File(path) if path.ends_with("pkg/b.enaml")
         ));
         assert!(matches!(
-            resolve_project_import(&same, "pkg.ns", &[root.clone()]),
+            resolve_project_import(&same, "pkg.ns", std::slice::from_ref(&root)),
             ImportResolution::Namespace(_)
         ));
         assert!(matches!(
-            resolve_project_import(&same, "missing", &[root.clone()]),
+            resolve_project_import(&same, "missing", std::slice::from_ref(&root)),
             ImportResolution::Missing
         ));
         assert!(matches!(
-            resolve_project_import(&same, "pkg.ambiguous", &[root.clone()]),
+            resolve_project_import(&same, "pkg.ambiguous", std::slice::from_ref(&root)),
             ImportResolution::Ambiguous(_)
         ));
 
@@ -222,14 +222,18 @@ mod tests {
 
         let caller = root.join("pkg/sub/caller.py");
         assert!(matches!(
-            resolve_project_import(&caller, ".helper", &[root.clone()]),
+            resolve_project_import(&caller, ".helper", std::slice::from_ref(&root)),
             ImportResolution::File(path) if path.ends_with("helper.py")
         ));
 
         let mut seen = std::collections::BTreeSet::new();
         seen.insert(caller.clone());
-        let resolution =
-            super::resolve_project_import_seen(&caller, ".caller", &[root.clone()], &mut seen);
+        let resolution = super::resolve_project_import_seen(
+            &caller,
+            ".caller",
+            std::slice::from_ref(&root),
+            &mut seen,
+        );
         assert_eq!(resolution, ImportResolution::Cycle);
 
         let _ = fs::remove_dir_all(root);

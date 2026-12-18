@@ -1215,7 +1215,7 @@ impl LanguageServer for ProtocolServer {
             })?;
         self.project
             .resolve_completion(&snapshot, item)
-            .map_err(|message| tower_lsp::jsonrpc::Error::invalid_params(message))
+            .map_err(tower_lsp::jsonrpc::Error::invalid_params)
     }
 
     async fn signature_help(&self, params: SignatureHelpParams) -> Result<Option<SignatureHelp>> {

@@ -198,10 +198,7 @@ fn tracked_metadata(
 }
 
 pub fn metadata_for_snapshot(snapshot: &DocumentSnapshot) -> Vec<MemberMetadata> {
-    snapshot
-        .with_database(|db, text, target| tracked_metadata(db, text, target))
-        .as_ref()
-        .clone()
+    snapshot.with_database(tracked_metadata).as_ref().clone()
 }
 
 pub fn static_member_metadata(component: &str, name: &str) -> Option<MemberMetadata> {

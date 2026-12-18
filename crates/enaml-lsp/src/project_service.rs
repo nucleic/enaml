@@ -237,7 +237,7 @@ impl ProjectService {
                 (index, changed)
             })
             .await
-            .unwrap_or_else(|_| (index, false));
+            .unwrap_or((index, false));
             index = updated_index;
             snapshots.insert(path.clone(), snapshot);
 
@@ -483,15 +483,14 @@ impl ProjectState {
             .imports
             .iter()
             .find(|import| import.exposed == "*")
-        {
-            if let Some(resolved) = self.resolve_imported_export(
+            && let Some(resolved) = self.resolve_imported_export(
                 from_path,
                 &import.module,
                 exposed,
                 &mut BTreeSet::new(),
-            ) {
-                return Some(resolved);
-            }
+            )
+        {
+            return Some(resolved);
         }
         if let Some(export) = from_file
             .exports
@@ -604,8 +603,8 @@ impl ProjectState {
         let export = self
             .index
             .entries()
-            .iter()
-            .flat_map(|(_, file)| file.exports.iter())
+            .values()
+            .flat_map(|file| file.exports.iter())
             .find(|export| export.name == name);
         let supertypes = export
             .map(|export| export.bases.clone())
@@ -613,8 +612,8 @@ impl ProjectState {
         let mut subtypes = self
             .index
             .entries()
-            .iter()
-            .flat_map(|(_, file)| file.exports.iter())
+            .values()
+            .flat_map(|file| file.exports.iter())
             .filter(|candidate| candidate.bases.iter().any(|base| base == name))
             .map(|candidate| candidate.name.clone())
             .collect::<Vec<_>>();

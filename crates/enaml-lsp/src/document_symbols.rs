@@ -147,7 +147,7 @@ fn cached_document_symbols(
 
 pub fn document_symbols(snapshot: &DocumentSnapshot) -> Vec<DocumentSymbol> {
     snapshot
-        .with_database(|db, text, target_version| cached_document_symbols(db, text, target_version))
+        .with_database(cached_document_symbols)
         .as_ref()
         .clone()
 }
@@ -307,10 +307,8 @@ template Panel(item):
         let first = store.snapshot("file:///First.enaml", 1, "class Main: pass\n");
         let second = store.snapshot("file:///Second.enaml", 1, "class Main: pass\n");
 
-        let first_result =
-            first.with_database(|db, text, target| cached_document_symbols(db, text, target));
-        let second_result =
-            second.with_database(|db, text, target| cached_document_symbols(db, text, target));
+        let first_result = first.with_database(cached_document_symbols);
+        let second_result = second.with_database(cached_document_symbols);
 
         assert!(std::sync::Arc::ptr_eq(&first_result, &second_result));
     }

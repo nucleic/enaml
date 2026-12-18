@@ -200,7 +200,7 @@ mod tests {
         fs::write(root.join("target/generated.py"), "x = 1\n").unwrap();
 
         let (files, symlinks) =
-            discover_project_files(&[root.clone()], &DiscoveryOptions::default());
+            discover_project_files(std::slice::from_ref(&root), &DiscoveryOptions::default());
         assert_eq!(files.len(), 2);
         assert!(files.iter().any(|path| path.ends_with("src/Main.enaml")));
         assert!(files.iter().any(|path| path.ends_with("src/model.py")));
@@ -235,7 +235,7 @@ mod tests {
         fs::write(root.join("pkg/drop.enaml"), "").unwrap();
 
         let (files, _) = discover_project_files(
-            &[root.clone()],
+            std::slice::from_ref(&root),
             &DiscoveryOptions {
                 include: vec!["**/*.enaml".to_string()],
                 exclude: vec!["**/drop.enaml".to_string()],

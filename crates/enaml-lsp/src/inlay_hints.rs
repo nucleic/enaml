@@ -23,24 +23,23 @@ pub fn inlay_hints(
 
     if include_types {
         for metadata in metadata_for_snapshot(snapshot) {
-            if let Some(type_name) = metadata.type_name {
-                if let Ok(position) =
+            if let Some(type_name) = metadata.type_name
+                && let Ok(position) =
                     index.offset_to_position(u32::from(metadata.declaration.end()) as usize)
-                {
-                    hints.push(InlayHint {
-                        position: LspPosition::new(position.line, position.character),
-                        label: InlayHintLabel::String(format!(": {type_name}")),
-                        kind: Some(InlayHintKind::TYPE),
-                        text_edits: None,
-                        tooltip: Some(InlayHintTooltip::String(format!(
-                            "Static type for {}",
-                            metadata.name
-                        ))),
-                        padding_left: Some(false),
-                        padding_right: Some(true),
-                        data: None,
-                    });
-                }
+            {
+                hints.push(InlayHint {
+                    position: LspPosition::new(position.line, position.character),
+                    label: InlayHintLabel::String(format!(": {type_name}")),
+                    kind: Some(InlayHintKind::TYPE),
+                    text_edits: None,
+                    tooltip: Some(InlayHintTooltip::String(format!(
+                        "Static type for {}",
+                        metadata.name
+                    ))),
+                    padding_left: Some(false),
+                    padding_right: Some(true),
+                    data: None,
+                });
             }
         }
     }
@@ -122,7 +121,7 @@ enamldef MainView(Window):
         pass
 "#,
         );
-        assert!(inlay_hints(&snapshot, true, false, true).len() >= 1);
+        assert!(!inlay_hints(&snapshot, true, false, true).is_empty());
         assert!(inlay_hints(&snapshot, true, false, false).is_empty());
     }
 }

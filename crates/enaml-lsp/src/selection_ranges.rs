@@ -75,7 +75,7 @@ pub fn selection_ranges(
     }) {
         return Vec::new();
     }
-    selection_ranges_for_positions(&index, snapshot, positions)
+    selection_ranges_for_positions(index, snapshot, positions)
 }
 
 pub fn selection_ranges_for_positions(

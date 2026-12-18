@@ -1,3 +1,6 @@
+use enaml_source::SourceMap;
+use std::sync::Arc;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Position {
     pub line: u32,
@@ -414,5 +417,3 @@ mod tests {
         }
     }
 }
-use enaml_source::SourceMap;
-use std::sync::Arc;
