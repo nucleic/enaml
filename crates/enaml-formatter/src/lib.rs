@@ -29,7 +29,7 @@ pub fn format_source(
         return Err(FormatError::syntax(parsed.diagnostics()));
     }
 
-    let mut printer = printer::TokenPrinter::new(options);
+    let mut printer = printer::TokenPrinter::new(options, source);
     for token in parsed
         .syntax()
         .descendants_with_tokens()
@@ -73,6 +73,19 @@ mod tests {
         assert_eq!(
             format(source).unwrap(),
             "result = values[index:limit] + func(a=1, *args)\n"
+        );
+    }
+
+    #[test]
+    fn newline_style_is_preserved() {
+        assert_eq!(format("value=1\r\n").unwrap(), "value = 1\r\n");
+    }
+
+    #[test]
+    fn simple_suites_are_expanded() {
+        assert_eq!(
+            format("if a: b=1\na=1; b=2\n").unwrap(),
+            "if a:\n    b = 1\na = 1\nb = 2\n"
         );
     }
 }

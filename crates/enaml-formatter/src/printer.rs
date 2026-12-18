@@ -4,6 +4,7 @@ use enaml_syntax::{SyntaxKind, SyntaxToken};
 #[derive(Debug)]
 pub(crate) struct TokenPrinter<'a> {
     options: &'a FormatOptions,
+    newline: &'static str,
     output: String,
     depth: usize,
     line_start: bool,
@@ -11,12 +12,21 @@ pub(crate) struct TokenPrinter<'a> {
     previous_unary: bool,
     previous_prefix_star: bool,
     previous_compact_colon: bool,
+    inline_suite: bool,
+    pending_statement_break: bool,
 }
 
 impl<'a> TokenPrinter<'a> {
-    pub(crate) fn new(options: &'a FormatOptions) -> Self {
+    pub(crate) fn new(options: &'a FormatOptions, source: &str) -> Self {
         Self {
             options,
+            newline: if source.contains("\r\n") {
+                "\r\n"
+            } else if source.contains('\r') && !source.contains('\n') {
+                "\r"
+            } else {
+                "\n"
+            },
             output: String::new(),
             depth: 0,
             line_start: true,
@@ -24,6 +34,8 @@ impl<'a> TokenPrinter<'a> {
             previous_unary: false,
             previous_prefix_star: false,
             previous_compact_colon: false,
+            inline_suite: false,
+            pending_statement_break: false,
         }
     }
 
@@ -33,7 +45,11 @@ impl<'a> TokenPrinter<'a> {
             SyntaxKind::Eof | SyntaxKind::Whitespace => {}
             SyntaxKind::Indent => self.depth += 1,
             SyntaxKind::Dedent => self.depth = self.depth.saturating_sub(1),
-            SyntaxKind::Newline | SyntaxKind::Nl => self.newline(),
+            SyntaxKind::Newline | SyntaxKind::Nl => {
+                self.newline();
+                self.pending_statement_break = false;
+            }
+            SyntaxKind::Semicolon => self.pending_statement_break = true,
             SyntaxKind::Comment => self.comment(token.text()),
             _ => self.semantic_token(token),
         }
@@ -41,13 +57,26 @@ impl<'a> TokenPrinter<'a> {
 
     pub(crate) fn finish(mut self) -> String {
         self.trim_line_end();
-        if !self.output.is_empty() && !self.output.ends_with('\n') {
-            self.output.push('\n');
+        if !self.output.is_empty() && !self.output.ends_with(self.newline) {
+            self.output.push_str(self.newline);
         }
         self.output
     }
 
     fn semantic_token(&mut self, token: SyntaxToken) {
+        if self.previous == Some(SyntaxKind::Colon) && is_inline_suite(&token) {
+            self.newline();
+            self.depth += 1;
+            self.inline_suite = true;
+        } else if self.pending_statement_break {
+            let continue_inline_suite = self.inline_suite;
+            self.newline();
+            if continue_inline_suite {
+                self.depth += 1;
+                self.inline_suite = true;
+            }
+            self.pending_statement_break = false;
+        }
         if self.line_start {
             self.indent();
         } else if self.needs_space(&token) {
@@ -94,7 +123,11 @@ impl<'a> TokenPrinter<'a> {
 
     fn newline(&mut self) {
         self.trim_line_end();
-        self.output.push('\n');
+        self.output.push_str(self.newline);
+        if self.inline_suite {
+            self.depth = self.depth.saturating_sub(1);
+            self.inline_suite = false;
+        }
         self.line_start = true;
         self.previous = None;
         self.previous_unary = false;
@@ -288,6 +321,12 @@ fn is_postfix_opening(token: &SyntaxToken) -> bool {
                 | SyntaxKind::DeclFunc
         )
     })
+}
+
+fn is_inline_suite(token: &SyntaxToken) -> bool {
+    token
+        .parent_ancestors()
+        .any(|node| node.kind() == SyntaxKind::Suite)
 }
 
 fn is_word(kind: SyntaxKind) -> bool {
