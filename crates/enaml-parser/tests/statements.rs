@@ -192,6 +192,64 @@ fn enaml_operators_round_trip() {
     }
 }
 
+#[test]
+fn match_patterns_have_typed_children_and_round_trip() {
+    for (source, kinds) in [
+        (
+            "match value:\n    case 1:\n        pass\n",
+            &[SyntaxKind::LiteralPattern][..],
+        ),
+        (
+            "match value:\n    case [*rest, 1]:\n        pass\n",
+            &[
+                SyntaxKind::SequencePattern,
+                SyntaxKind::PatternList,
+                SyntaxKind::StarPattern,
+            ][..],
+        ),
+        (
+            "match value:\n    case {1: value, **rest}:\n        pass\n",
+            &[
+                SyntaxKind::MappingPattern,
+                SyntaxKind::PatternList,
+                SyntaxKind::KeyValuePattern,
+                SyntaxKind::DoubleStarPattern,
+            ][..],
+        ),
+        (
+            "match value:\n    case Point(x, y=y):\n        pass\n",
+            &[
+                SyntaxKind::ClassPattern,
+                SyntaxKind::PatternList,
+                SyntaxKind::KeywordPattern,
+            ][..],
+        ),
+        (
+            "match value:\n    case 1 as value if ok:\n        pass\n",
+            &[
+                SyntaxKind::LiteralPattern,
+                SyntaxKind::AsPattern,
+                SyntaxKind::CapturePattern,
+                SyntaxKind::Guard,
+            ][..],
+        ),
+    ] {
+        let parsed = parse(source);
+        assert_eq!(parsed.text(), source, "{}", parsed.dump());
+        assert!(!parsed.has_errors(), "{} {}", source, parsed.dump());
+        for kind in kinds {
+            assert!(
+                parsed
+                    .syntax()
+                    .descendants()
+                    .any(|node| node.kind() == *kind),
+                "{source}: missing {kind:?}\n{}",
+                parsed.dump()
+            );
+        }
+    }
+}
+
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
