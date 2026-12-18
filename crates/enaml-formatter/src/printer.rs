@@ -1,5 +1,5 @@
 use crate::FormatOptions;
-use enaml_syntax::{SyntaxKind, SyntaxToken};
+use enaml_syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
 
 #[derive(Debug)]
 pub(crate) struct TokenPrinter<'a> {
@@ -14,6 +14,7 @@ pub(crate) struct TokenPrinter<'a> {
     previous_compact_colon: bool,
     inline_suite: bool,
     pending_statement_break: bool,
+    previous_string: Option<SyntaxNode>,
 }
 
 impl<'a> TokenPrinter<'a> {
@@ -36,6 +37,7 @@ impl<'a> TokenPrinter<'a> {
             previous_compact_colon: false,
             inline_suite: false,
             pending_statement_break: false,
+            previous_string: None,
         }
     }
 
@@ -100,6 +102,7 @@ impl<'a> TokenPrinter<'a> {
             && token
                 .parent_ancestors()
                 .any(|node| matches!(node.kind(), SyntaxKind::SliceExpr | SyntaxKind::IndexExpr));
+        self.previous_string = string_container(&token);
         self.previous = Some(token.kind());
         self.line_start = false;
     }
@@ -119,6 +122,7 @@ impl<'a> TokenPrinter<'a> {
         self.previous_unary = false;
         self.previous_prefix_star = false;
         self.previous_compact_colon = false;
+        self.previous_string = None;
     }
 
     fn newline(&mut self) {
@@ -133,6 +137,7 @@ impl<'a> TokenPrinter<'a> {
         self.previous_unary = false;
         self.previous_prefix_star = false;
         self.previous_compact_colon = false;
+        self.previous_string = None;
     }
 
     fn indent(&mut self) {
@@ -154,6 +159,13 @@ impl<'a> TokenPrinter<'a> {
             return false;
         };
         let current = token.kind();
+
+        if (is_string_token(previous) || is_string_token(current))
+            && self.previous_string.as_ref() == string_container(token).as_ref()
+            && self.previous_string.is_some()
+        {
+            return false;
+        }
 
         if matches!(
             current,
@@ -323,6 +335,24 @@ fn is_postfix_opening(token: &SyntaxToken) -> bool {
                 | SyntaxKind::Pragma
         )
     })
+}
+
+fn string_container(token: &SyntaxToken) -> Option<SyntaxNode> {
+    token
+        .parent_ancestors()
+        .find(|node| matches!(node.kind(), SyntaxKind::FString | SyntaxKind::TString))
+}
+
+fn is_string_token(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::FStringStart
+            | SyntaxKind::FStringMiddle
+            | SyntaxKind::FStringEnd
+            | SyntaxKind::TStringStart
+            | SyntaxKind::TStringMiddle
+            | SyntaxKind::TStringEnd
+    )
 }
 
 fn is_inline_suite(token: &SyntaxToken) -> bool {
