@@ -834,9 +834,9 @@ pub fn build_symbol_table_for_parse_root(root: SyntaxNode) -> SymbolTable {
             }
             SyntaxKind::AssignStmt | SyntaxKind::AnnAssignStmt => {
                 let scope = parent_scope_id(node, &scope_ids);
-                if let Some(target) = node
+                for target in node
                     .children()
-                    .find(|child| child.kind() == SyntaxKind::Target)
+                    .filter(|child| child.kind() == SyntaxKind::Target)
                 {
                     for (name, range) in syntax_bound_target_names(&target) {
                         symbols.push(SymbolTableSymbol {
@@ -1278,6 +1278,7 @@ mod tests {
     #[test]
     fn bound_targets_are_extracted_once_without_attr_or_subscript_bases() {
         let source = r#"x = value
+a = b = value
 for left, *rest in values:
     pass
 with manager as resource:
@@ -1293,7 +1294,7 @@ items[index] = value
         let snapshot = DocumentSnapshot::new("file:///tmp/R13.enaml", 1, source);
         let table = build_symbol_table(&snapshot);
 
-        for name in ["x", "left", "rest", "resource", "error", "item"] {
+        for name in ["x", "a", "b", "left", "rest", "resource", "error", "item"] {
             assert!(table.symbols.iter().any(|symbol| symbol.name == name));
         }
         for name in ["obj", "attr", "items", "index"] {
@@ -1315,6 +1316,15 @@ items[index] = value
             .filter(|symbol| symbol.name == "left")
             .count();
         assert_eq!(names, 1);
+        for name in ["a", "b"] {
+            let symbols = table
+                .symbols
+                .iter()
+                .filter(|symbol| symbol.name == name)
+                .collect::<Vec<_>>();
+            assert_eq!(symbols.len(), 1);
+            assert_eq!(symbols[0].kind, PythonSymbolKind::Assignment);
+        }
     }
 
     #[test]

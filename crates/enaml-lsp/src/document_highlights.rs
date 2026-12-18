@@ -242,6 +242,29 @@ mod tests {
     }
 
     #[test]
+    fn chained_assignment_targets_have_independent_write_and_read_highlights() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Chained.enaml",
+            5,
+            "a = b = value\nprint(a)\nprint(b)\n",
+        );
+
+        let a = document_highlights(&snapshot, Position::new(0, 0));
+        assert!(a.iter().any(|highlight| {
+            highlight.kind == Some(DocumentHighlightKind::WRITE)
+                && highlight.range.start.character == 0
+        }));
+        assert!(a.iter().any(|highlight| highlight.range.start.line == 1));
+
+        let b = document_highlights(&snapshot, Position::new(0, 4));
+        assert!(b.iter().any(|highlight| {
+            highlight.kind == Some(DocumentHighlightKind::WRITE)
+                && highlight.range.start.character == 4
+        }));
+        assert!(b.iter().any(|highlight| highlight.range.start.line == 2));
+    }
+
+    #[test]
     fn duplicate_declarations_keep_each_write_range() {
         let snapshot = DocumentSnapshot::new(
             "file:///tmp/Main.enaml",
