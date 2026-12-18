@@ -15,6 +15,7 @@ pub mod folding_ranges;
 pub mod hover;
 pub mod parent_matching;
 pub mod parent_scope;
+pub mod metadata;
 pub mod project_aliases;
 pub mod project_discovery;
 pub mod project_hierarchy;
@@ -52,6 +53,12 @@ pub use parent_matching::{
 };
 pub use parent_scope::{
     ParentRequirement, ParentScopeContract, infer_parent_scope_contracts, is_ancestor_requirement,
+};
+pub use completions::{
+    completion_items, completion_items_for_position, completion_items_for_project,
+};
+pub use metadata::{
+    MemberMetadata, metadata_for_snapshot, static_member_metadata,
 };
 pub use position::{ConversionError, LineIndex, Position, Range};
 pub use project_aliases::{AliasResolution, resolve_project_alias};

@@ -1,4 +1,7 @@
-use tower_lsp::lsp_types::{CompletionItem, CompletionItemKind, Position as LspPosition};
+use tower_lsp::lsp_types::{
+    CompletionItem, CompletionItemKind, Position as LspPosition,
+    Documentation, MarkupContent, MarkupKind,
+};
 
 use crate::{
     PythonSymbolKind,
@@ -6,6 +9,7 @@ use crate::{
     parent_scope::infer_parent_scope_contracts,
     snapshot::DocumentSnapshot,
     ExportKind, ProjectIndex,
+    metadata_for_snapshot, static_member_metadata,
 };
 
 fn completion_prefix(text: &str, position: LspPosition) -> String {
@@ -38,6 +42,65 @@ fn export_completion_kind(kind: ExportKind) -> CompletionItemKind {
         ExportKind::Import => CompletionItemKind::MODULE,
         ExportKind::Assignment => CompletionItemKind::VARIABLE,
     }
+}
+
+fn metadata_detail_and_documentation(
+    snapshot: &DocumentSnapshot,
+    name: &str,
+) -> (Option<String>, Option<Documentation>) {
+    if let Some(metadata) = metadata_for_snapshot(snapshot)
+        .into_iter()
+        .find(|metadata| metadata.name == name)
+    {
+        let mut detail = format!("{} {}", metadata.kind, name);
+        if let Some(type_name) = metadata.type_name.as_deref() {
+            detail.push_str(&format!(": {type_name}"));
+        }
+        if let Some(default) = metadata.default.as_deref() {
+            detail.push_str(&format!(" = {default}"));
+        }
+        if metadata.read_only {
+            detail.push_str(" (read-only)");
+        }
+        let markdown = format!(
+            "```enaml\n{}\n```\n\n{}",
+            detail,
+            metadata.documentation.unwrap_or_default()
+        );
+        return (
+            Some(detail),
+            Some(Documentation::MarkupContent(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value: markdown,
+            })),
+        );
+    }
+
+    if let Some(metadata) = static_member_metadata("Label", name)
+        .or_else(|| static_member_metadata("PushButton", name))
+        .or_else(|| static_member_metadata("CheckBox", name))
+        .or_else(|| static_member_metadata("Field", name))
+    {
+        let mut detail = format!("{} {}", metadata.kind, name);
+        if let Some(type_name) = metadata.type_name.as_deref() {
+            detail.push_str(&format!(": {type_name}"));
+        }
+        if let Some(default) = metadata.default.as_deref() {
+            detail.push_str(&format!(" = {default}"));
+        }
+        if metadata.read_only {
+            detail.push_str(" (read-only)");
+        }
+        return (
+            Some(detail),
+            Some(Documentation::MarkupContent(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value: metadata.documentation.unwrap_or_default(),
+            })),
+        );
+    }
+
+    (None, None)
 }
 
 fn project_export_allowed(
@@ -185,12 +248,17 @@ fn member_completion_items(
     let mut items = names
         .into_iter()
         .filter(|(name, _)| name.starts_with(&suffix))
-        .map(|(name, (kind, detail))| CompletionItem {
-            label: name.clone(),
-            kind: Some(kind_for_symbol(kind)),
-            detail,
-            insert_text: Some(name.clone()),
-            ..CompletionItem::default()
+        .map(|(name, (kind, detail))| {
+            let (metadata_detail, documentation) =
+                metadata_detail_and_documentation(snapshot, &name);
+            CompletionItem {
+                label: name.clone(),
+                kind: Some(kind_for_symbol(kind)),
+                detail: detail.or(metadata_detail),
+                documentation,
+                insert_text: Some(name.clone()),
+                ..CompletionItem::default()
+            }
         })
         .collect::<Vec<_>>();
     items.sort_by(|left, right| left.label.cmp(&right.label));
@@ -214,10 +282,14 @@ pub fn completion_items_for_project(
                     .file_name()
                     .and_then(|name| name.to_str())
                     .unwrap_or(path);
+                let (metadata_detail, documentation) =
+                    metadata_detail_and_documentation(snapshot, &export.name);
                 items.push(CompletionItem {
                     label: export.name.clone(),
                     kind: Some(export_completion_kind(export.kind)),
-                    detail: Some(format!("project export in {container}")),
+                    detail: metadata_detail
+                        .or_else(|| Some(format!("project export in {container}"))),
+                    documentation,
                     insert_text: Some(export.name.clone()),
                     ..CompletionItem::default()
                 });
@@ -570,12 +642,17 @@ pub fn completion_items_for_position(
     let mut items = names
         .into_iter()
         .filter(|(name, _)| name.starts_with(&prefix))
-        .map(|(name, (kind, detail))| CompletionItem {
-            label: name.clone(),
-            kind: Some(kind_for_symbol(kind)),
-            detail,
-            insert_text: Some(name.clone()),
-            ..CompletionItem::default()
+        .map(|(name, (kind, detail))| {
+            let (metadata_detail, documentation) =
+                metadata_detail_and_documentation(snapshot, &name);
+            CompletionItem {
+                label: name.clone(),
+                kind: Some(kind_for_symbol(kind)),
+                detail: detail.or(metadata_detail),
+                documentation,
+                insert_text: Some(name.clone()),
+                ..CompletionItem::default()
+            }
         })
         .collect::<Vec<_>>();
     items.extend(member_completion_items(snapshot, position));
@@ -846,5 +923,33 @@ template Panel(item):\n    pass\n",
         );
         assert!(child_items.iter().any(|item| item.label == "title")
             || child_items.iter().any(|item| item.label == "changed"));
+    }
+
+    #[test]
+    fn completion_documentation_contains_static_type_and_default_metadata() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            10,
+            r#"enamldef MainWindow(Window):
+    attr title: str = "Hello"
+    const suffix: str = "!"
+"#,
+        );
+        let items = completion_items(
+            &snapshot,
+            Position::new(3, 0),
+        );
+        let title = items.iter().find(|item| item.label == "title").unwrap();
+        assert!(title.detail.as_deref().is_some_and(|detail| {
+            detail.contains("str") && detail.contains("\"Hello\"")
+        }));
+        assert!(title.documentation.is_some());
+
+        let suffix = items.iter().find(|item| item.label == "suffix");
+        assert!(suffix.is_none_or(|item| {
+            item.detail.as_deref().is_some_and(|detail| {
+                detail.contains("read-only")
+            })
+        }));
     }
 }
