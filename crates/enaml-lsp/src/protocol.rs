@@ -9,7 +9,7 @@ use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::notification::Notification;
 use tower_lsp::lsp_types::{
     ClientCapabilities, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, DocumentSymbolParams, DocumentSymbolResponse,
+    DidChangeConfigurationParams, DidOpenTextDocumentParams, DocumentSymbolParams, DocumentSymbolResponse,
     DocumentHighlight, DocumentHighlightParams,
     FoldingRange, FoldingRangeParams, FoldingRangeProviderCapability,
     InitializeParams, InitializeResult, InitializedParams, OneOf,
@@ -28,7 +28,8 @@ use crate::document_highlights::document_highlights;
 use crate::folding_ranges::folding_ranges;
 use crate::selection_ranges::selection_ranges;
 use crate::semantic_tokens::{
-    full_semantic_tokens, range_semantic_tokens, semantic_tokens_legend,
+    full_semantic_tokens, range_semantic_tokens, semantic_classification_signature,
+    semantic_tokens_legend,
 };
 use crate::snapshot::DocumentSnapshot;
 use crate::uri::uri_to_path;
@@ -218,6 +219,8 @@ pub struct ProtocolServer {
     initialization: Arc<RwLock<InitializationState>>,
     lifecycle: Arc<tokio::sync::Mutex<()>>,
     document_generations: Arc<RwLock<HashMap<String, u64>>>,
+    semantic_refresh_pending: Arc<AtomicBool>,
+    semantic_signatures: Arc<RwLock<HashMap<String, String>>>,
     #[cfg(test)]
     analysis_barrier: Option<Arc<AnalysisBarrier>>,
 }
@@ -246,6 +249,8 @@ impl ProtocolServer {
             initialization,
             lifecycle: Arc::new(tokio::sync::Mutex::new(())),
             document_generations: Arc::new(RwLock::new(HashMap::new())),
+            semantic_refresh_pending: Arc::new(AtomicBool::new(false)),
+            semantic_signatures: Arc::new(RwLock::new(HashMap::new())),
             #[cfg(test)]
             analysis_barrier: None,
         }
@@ -253,6 +258,10 @@ impl ProtocolServer {
 
     pub fn document_store(&self) -> Arc<RwLock<DocumentStore>> {
         Arc::clone(&self.documents)
+    }
+
+    pub fn take_semantic_refresh(&self) -> bool {
+        self.semantic_refresh_pending.swap(false, Ordering::SeqCst)
     }
 
     pub fn initialization_state(&self) -> Arc<RwLock<InitializationState>> {
@@ -277,6 +286,45 @@ impl ProtocolServer {
         let mut generations = self.document_generations.write().await;
         let generation = generations.entry(uri.to_string()).or_insert(0);
         *generation = generation.saturating_add(1);
+    }
+
+    async fn record_semantic_change(&self, uri: &str, snapshot: &DocumentSnapshot) {
+        let signature = semantic_classification_signature(snapshot);
+        let mut signatures = self.semantic_signatures.write().await;
+        let changed = signatures
+            .get(uri)
+            .is_some_and(|previous| previous != &signature);
+        let is_new = !signatures.contains_key(uri);
+        signatures.insert(uri.to_string(), signature);
+        drop(signatures);
+        if changed || is_new {
+            self.semantic_refresh_pending.store(true, Ordering::SeqCst);
+            self.send_semantic_refresh_if_supported().await;
+        }
+    }
+
+    async fn send_semantic_refresh_if_supported(&self) {
+        if self.shutdown_received.load(Ordering::SeqCst)
+            || !self.semantic_refresh_pending.load(Ordering::SeqCst)
+        {
+            return;
+        }
+        let supports_refresh = self
+            .initialization
+            .read()
+            .await
+            .client_capabilities
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.semantic_tokens.as_ref())
+            .and_then(|semantic| semantic.refresh_support)
+            .unwrap_or(false);
+        if !supports_refresh {
+            return;
+        }
+        self.semantic_refresh_pending
+            .store(false, Ordering::SeqCst);
+        let _ = self.client.semantic_tokens_refresh().await;
     }
 
     async fn publish_current_diagnostics(&self, uri: tower_lsp::lsp_types::Url, _version: i32) {
@@ -418,6 +466,52 @@ impl LanguageServer for ProtocolServer {
             .await;
     }
 
+    async fn did_change_configuration(&self, params: DidChangeConfigurationParams) {
+        let object = params.settings.as_object();
+        let target_value = object
+            .and_then(|object| object.get("targetVersion").or_else(|| object.get("target_version")))
+            .or_else(|| {
+                object
+                    .and_then(|object| object.get("enaml"))
+                    .and_then(|settings| settings.as_object())
+                    .and_then(|settings| {
+                        settings
+                            .get("targetVersion")
+                            .or_else(|| settings.get("target_version"))
+                    })
+            });
+
+        let Some(target_value) = target_value else {
+            return;
+        };
+        let target = match parse_target_version(target_value) {
+            Ok(target) => target,
+            Err(error) => {
+                self.client
+                    .log_message(
+                        tower_lsp::lsp_types::MessageType::WARNING,
+                        format!("invalid targetVersion configuration: {error}"),
+                    )
+                    .await;
+                return;
+            }
+        };
+
+        let snapshots = {
+            let mut documents = self.documents.write().await;
+            documents.retarget_documents(target);
+            documents
+                .snapshots()
+        };
+        {
+            let mut initialization = self.initialization.write().await;
+            initialization.target_version = target;
+        }
+        for (uri, snapshot) in snapshots {
+            self.record_semantic_change(&uri, &snapshot).await;
+        }
+    }
+
     async fn shutdown(&self) -> Result<()> {
         let _lifecycle = self.lifecycle.lock().await;
         self.shutdown_received.store(true, Ordering::SeqCst);
@@ -452,6 +546,9 @@ impl LanguageServer for ProtocolServer {
         drop(_lifecycle);
         if !changed {
             return;
+        }
+        if let Some(snapshot) = self.documents.read().await.get(uri.as_str()).cloned() {
+            self.record_semantic_change(uri.as_str(), &snapshot).await;
         }
         self.publish_current_diagnostics(uri, version).await;
     }
@@ -494,6 +591,9 @@ impl LanguageServer for ProtocolServer {
         }
         drop(_lifecycle);
         if changed {
+            if let Some(snapshot) = self.documents.read().await.get(uri.as_str()).cloned() {
+                self.record_semantic_change(uri.as_str(), &snapshot).await;
+            }
             self.publish_current_diagnostics(uri, version).await;
         }
     }
@@ -506,6 +606,7 @@ impl LanguageServer for ProtocolServer {
         }
         self.increment_document_generation(uri.as_str()).await;
         self.documents.write().await.close(uri.as_str());
+        self.semantic_signatures.write().await.remove(uri.as_str());
         self.client.publish_diagnostics(uri, Vec::new(), None).await;
     }
 

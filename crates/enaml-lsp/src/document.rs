@@ -52,6 +52,25 @@ impl DocumentStore {
         self.target_version = target_version;
     }
 
+    pub fn retarget_documents(&mut self, target_version: (u8, u8)) {
+        self.target_version = target_version;
+        let snapshots = self.documents.values().cloned().collect::<Vec<_>>();
+        for snapshot in snapshots {
+            let uri = snapshot.uri().to_string();
+            let version = snapshot.version();
+            let text = snapshot.text().to_string();
+            self.documents.insert(
+                uri.clone(),
+                DocumentSnapshot::new_with_target_version(
+                    &uri,
+                    version,
+                    text,
+                    target_version,
+                ),
+            );
+        }
+    }
+
     pub fn target_version(&self) -> (u8, u8) {
         self.target_version
     }
@@ -155,6 +174,13 @@ impl DocumentStore {
 
     pub fn is_empty(&self) -> bool {
         self.documents.is_empty()
+    }
+
+    pub fn snapshots(&self) -> Vec<(String, DocumentSnapshot)> {
+        self.documents
+            .iter()
+            .map(|(uri, snapshot)| (uri.clone(), snapshot.clone()))
+            .collect()
     }
 }
 

@@ -592,6 +592,44 @@ pub fn full_semantic_tokens(snapshot: &DocumentSnapshot) -> SemanticTokens {
     }
 }
 
+pub fn semantic_classification_signature(snapshot: &DocumentSnapshot) -> String {
+    let context = subtype_context(snapshot);
+    let mut signature = String::new();
+    for element in snapshot.parse().syntax().descendants_with_tokens() {
+        let NodeOrToken::Token(token) = element else {
+            continue;
+        };
+        if matches!(token.kind(), SyntaxKind::Whitespace | SyntaxKind::Comment)
+            || is_string(token.kind())
+            || token.kind() == SyntaxKind::Number
+        {
+            continue;
+        }
+        let Some((kind, modifiers)) = classification(
+            token.kind(),
+            token.text(),
+            token.text_range(),
+            token.parent().as_ref(),
+            &token,
+            &context,
+        ) else {
+            continue;
+        };
+        let parent_kind = token
+            .parent()
+            .map(|parent| format!("{:?}", parent.kind()))
+            .unwrap_or_default();
+        signature.push_str(&format!(
+            "{}|{}|{}|{};",
+            kind.as_str(),
+            modifiers,
+            parent_kind,
+            token.text()
+        ));
+    }
+    signature
+}
+
 pub fn range_semantic_tokens(snapshot: &DocumentSnapshot, range: LspRange) -> SemanticTokens {
     let full = full_semantic_tokens(snapshot);
     let mut absolute = Vec::new();
