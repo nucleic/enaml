@@ -5,8 +5,9 @@ use rowan::{NodeOrToken, TextRange};
 
 use crate::snapshot::DocumentSnapshot;
 use crate::syntax::{
-    DocumentSyntaxRecord, OwnedSyntaxRecord, bound_target_names as syntax_bound_target_names,
-    child_type_name, collect_explicit_self_member_ranges, direct_name as syntax_direct_name,
+    DocumentSyntaxRecord, OwnedSyntaxRecord, attached_enaml_id, binding_lhs,
+    bound_target_names as syntax_bound_target_names, child_type_name,
+    collect_explicit_self_member_ranges, direct_name as syntax_direct_name,
     direct_parameter_names as syntax_direct_parameter_names, document_record_for_node,
     enaml_base_name_ranges, is_plain_name_outside_attribute, record_for_node,
 };
@@ -80,6 +81,14 @@ pub struct IndexedNameOccurrence {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexedMemberAccess {
+    pub receiver: String,
+    pub receiver_range: TextRange,
+    pub member: String,
+    pub member_range: TextRange,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScopeSymbol {
     pub kind: ScopeKind,
     pub range: TextRange,
@@ -94,16 +103,20 @@ pub struct SymbolTable {
     pub nested_top_level_ranges: std::collections::HashSet<TextRange>,
     pub declaration_by_range: HashMap<TextRange, usize>,
     pub symbols_by_scope_name: HashMap<(usize, String), Vec<usize>>,
+    pub visible_symbols_by_scope_name: HashMap<(usize, String), Vec<usize>>,
     pub scope_by_range: HashMap<TextRange, usize>,
     pub enaml_scope_by_name: HashMap<String, usize>,
     pub enaml_base_by_scope: HashMap<usize, String>,
     pub token_scope_by_range: HashMap<TextRange, usize>,
     pub evaluation_scope_by_range: Vec<(TextRange, usize)>,
+    pub notification_handler_ranges: Vec<TextRange>,
     pub syntax_records: Vec<OwnedSyntaxRecord>,
     pub syntax_record_by_name_range: HashMap<TextRange, usize>,
     pub tokens: Vec<IndexedToken>,
     pub name_occurrences: Vec<IndexedNameOccurrence>,
     pub document_symbols: Vec<DocumentSyntaxRecord>,
+    pub member_access_by_range: HashMap<TextRange, IndexedMemberAccess>,
+    pub member_scope_by_declaration: HashMap<TextRange, usize>,
     pub binding_operators: std::collections::HashSet<TextRange>,
     pub child_type_ranges: std::collections::HashSet<TextRange>,
     pub enaml_base_ranges: std::collections::HashSet<TextRange>,
@@ -130,6 +143,7 @@ pub struct SymbolTableConstructionCounters {
 pub enum NameResolutionKind {
     Local,
     ImplicitSelf,
+    NotificationChange,
     ChildAlias,
     AncestorRequirement,
     GlobalImport,
@@ -163,8 +177,7 @@ impl SymbolTable {
         loop {
             if let Some(scope_symbol) = self.scopes.get(scope)
                 && scope_symbol.kind == ScopeKind::PythonFunction
-                && let Some(symbol_indexes) =
-                    self.symbols_by_scope_name.get(&(scope, name.to_string()))
+                && let Some(symbol_indexes) = self.visible_symbol_indexes(scope, name)
             {
                 if let Some(parameter) = symbol_indexes.iter().find_map(|symbol_index| {
                     let symbol = &self.symbols[*symbol_index];
@@ -181,7 +194,7 @@ impl SymbolTable {
                     return Some(first_assignment);
                 }
             }
-            if let Some(symbol_indexes) = self.symbols_by_scope_name.get(&(scope, name.to_string()))
+            if let Some(symbol_indexes) = self.visible_symbol_indexes(scope, name)
                 && let Some(symbol_index) = symbol_indexes.iter().find(|symbol_index| {
                     let symbol = &self.symbols[**symbol_index];
                     u32::from(symbol.declaration.start()) <= offset
@@ -214,6 +227,53 @@ impl SymbolTable {
         self.syntax_record_by_name_range
             .get(&range)
             .and_then(|index| self.syntax_records.get(*index))
+    }
+
+    pub fn intrinsic_name(&self, name: &str, offset: usize) -> Option<NameResolutionKind> {
+        let offset = rowan::TextSize::from(u32::try_from(offset).ok()?);
+        if name == "change"
+            && self
+                .notification_handler_ranges
+                .iter()
+                .any(|range| range.contains(offset))
+        {
+            return Some(NameResolutionKind::NotificationChange);
+        }
+        if name != "self" {
+            return None;
+        }
+        let mut scope = self.scope_at(offset)?;
+        loop {
+            let current = self.scopes.get(scope)?;
+            if matches!(
+                current.kind,
+                ScopeKind::EnamlDef
+                    | ScopeKind::Template
+                    | ScopeKind::Child
+                    | ScopeKind::TemplateInstantiation
+                    | ScopeKind::DeclarativeFunction
+            ) {
+                return Some(NameResolutionKind::ImplicitSelf);
+            }
+            scope = current.parent?;
+        }
+    }
+
+    pub fn intrinsic_names_at_offset(&self, offset: usize) -> Vec<(String, NameResolutionKind)> {
+        let mut names = Vec::new();
+        if let Some(kind) = self.intrinsic_name("self", offset) {
+            names.push(("self".to_string(), kind));
+        }
+        if let Some(kind) = self.intrinsic_name("change", offset) {
+            names.push(("change".to_string(), kind));
+        }
+        names
+    }
+
+    fn visible_symbol_indexes(&self, scope: usize, name: &str) -> Option<&Vec<usize>> {
+        self.visible_symbols_by_scope_name
+            .get(&(scope, name.to_string()))
+            .or_else(|| self.symbols_by_scope_name.get(&(scope, name.to_string())))
     }
 
     pub fn resolve_implicit_member(&self, name: &str, offset: usize) -> Option<&SymbolTableSymbol> {
@@ -264,6 +324,7 @@ impl SymbolTable {
         if let Some(symbol) = self.resolve_explicit_self_member(member, offset) {
             return Some(symbol);
         }
+
         let mut current = self.scope_at(rowan::TextSize::from(u32::try_from(offset).ok()?))?;
         while self
             .scopes
@@ -299,7 +360,72 @@ impl SymbolTable {
         }
     }
 
+    pub fn resolve_member_in_document(
+        &self,
+        member_range: TextRange,
+        _snapshot: &DocumentSnapshot,
+    ) -> Option<&SymbolTableSymbol> {
+        let access = self.member_access_by_range.get(&member_range)?;
+        let mut owner_scope = if access.receiver == "self" {
+            let offset = access.receiver_range.start();
+            let mut scope = self.scope_at(offset)?;
+            while self
+                .scopes
+                .get(scope)
+                .is_some_and(|scope| scope.kind != ScopeKind::EnamlDef)
+            {
+                scope = self.scopes[scope].parent?;
+            }
+            scope
+        } else {
+            let receiver = self.resolve(
+                &access.receiver,
+                u32::from(access.receiver_range.start()) as usize,
+            )?;
+            *self
+                .member_scope_by_declaration
+                .get(&receiver.declaration)?
+        };
+
+        let mut visited = std::collections::HashSet::new();
+        loop {
+            if !visited.insert(owner_scope) {
+                return None;
+            }
+            if let Some(symbol) = self
+                .symbols_by_scope_name
+                .get(&(owner_scope, access.member.clone()))
+                .and_then(|indexes| {
+                    indexes.iter().find_map(|index| {
+                        let symbol = &self.symbols[*index];
+                        matches!(
+                            symbol.kind,
+                            PythonSymbolKind::EnamlAttr
+                                | PythonSymbolKind::EnamlEvent
+                                | PythonSymbolKind::EnamlConst
+                                | PythonSymbolKind::EnamlAlias
+                                | PythonSymbolKind::EnamlChild
+                                | PythonSymbolKind::EnamlFunction
+                        )
+                        .then_some(symbol)
+                    })
+                })
+            {
+                return Some(symbol);
+            }
+            let base_name = self.enaml_base_by_scope.get(&owner_scope)?;
+            owner_scope = self.enaml_scope_by_name.get(base_name).copied()?;
+        }
+    }
+
     pub fn resolve_name(&self, name: &str, offset: usize) -> NameResolution {
+        if let Some(kind) = self.intrinsic_name(name, offset) {
+            return NameResolution {
+                kind,
+                declaration: None,
+                requirement_owner: None,
+            };
+        }
         if let Some(symbol) = self.resolve(name, offset) {
             let kind = match symbol.kind {
                 PythonSymbolKind::EnamlAttr | PythonSymbolKind::EnamlEvent => {
@@ -317,7 +443,6 @@ impl SymbolTable {
                 requirement_owner: None,
             };
         }
-
         let text_size = u32::try_from(offset).ok().map(rowan::TextSize::from);
         if let Some(text_size) = text_size
             && let Some(scope) = self.scope_at(text_size)
@@ -432,9 +557,11 @@ fn build_symbol_table_for_root(root: SyntaxNode, _red_roots_constructed: usize) 
     let mut syntax_record_by_name_range = HashMap::new();
     let mut name_occurrences = Vec::new();
     let mut document_symbols = Vec::new();
+    let mut member_access_by_range = HashMap::new();
     let mut child_type_ranges = std::collections::HashSet::new();
     let mut enaml_base_ranges = std::collections::HashSet::new();
     let mut explicit_self_member_ranges = std::collections::HashSet::new();
+    let mut notification_handler_ranges = Vec::new();
     #[cfg(test)]
     let mut scope_nodes_visited = 0usize;
     #[cfg(test)]
@@ -447,7 +574,44 @@ fn build_symbol_table_for_root(root: SyntaxNode, _red_roots_constructed: usize) 
     }
     for node in root.descendants() {
         declaration_nodes.push(node.clone());
+        if node.kind() == SyntaxKind::OperatorExpr
+            && node.descendants_with_tokens().any(|element| {
+                matches!(
+                    element,
+                    NodeOrToken::Token(token) if token.kind() == SyntaxKind::ColonColon
+                )
+            })
+        {
+            notification_handler_ranges.push(node.text_range());
+        }
         collect_explicit_self_member_ranges(&node, &mut explicit_self_member_ranges);
+        if node.kind() == SyntaxKind::AttrExpr {
+            let names = node
+                .descendants_with_tokens()
+                .filter_map(|element| {
+                    if let NodeOrToken::Token(token) = element
+                        && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+                    {
+                        Some((token.text().to_string(), token.text_range()))
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>();
+            if names.len() == 2 {
+                let (receiver, receiver_range) = names[0].clone();
+                let (member, member_range) = names[1].clone();
+                member_access_by_range.insert(
+                    member_range,
+                    IndexedMemberAccess {
+                        receiver,
+                        receiver_range,
+                        member,
+                        member_range,
+                    },
+                );
+            }
+        }
         if let Some(record) = document_record_for_node(&node) {
             document_symbols.push(record);
         }
@@ -550,6 +714,7 @@ fn build_symbol_table_for_root(root: SyntaxNode, _red_roots_constructed: usize) 
 
     let mut enaml_scope_by_name = HashMap::new();
     let mut enaml_base_by_scope = HashMap::new();
+    let mut member_scope_by_declaration = HashMap::new();
     for node in &declaration_nodes {
         if node.kind() != SyntaxKind::EnamlDef {
             continue;
@@ -615,6 +780,16 @@ fn build_symbol_table_for_root(root: SyntaxNode, _red_roots_constructed: usize) 
                         declaration: range,
                         scope: scopes[scope].parent.unwrap_or(0),
                     });
+                }
+                if let Some((name, range)) = attached_enaml_id(node) {
+                    let scope = scope_ids.get(&node.text_range()).copied().unwrap_or(0);
+                    symbols.push(SymbolTableSymbol {
+                        name,
+                        kind: PythonSymbolKind::EnamlChild,
+                        declaration: range,
+                        scope,
+                    });
+                    member_scope_by_declaration.insert(range, scope);
                 }
             }
             SyntaxKind::Template => {
@@ -704,6 +879,11 @@ fn build_symbol_table_for_root(root: SyntaxNode, _red_roots_constructed: usize) 
                         declaration: range,
                         scope,
                     });
+                    if let Some((child_type, _)) = child_type_name(node)
+                        && let Some(member_scope) = enaml_scope_by_name.get(&child_type).copied()
+                    {
+                        member_scope_by_declaration.insert(range, member_scope);
+                    }
                 }
             }
             SyntaxKind::DeclFunc => {
@@ -902,7 +1082,10 @@ fn build_symbol_table_for_root(root: SyntaxNode, _red_roots_constructed: usize) 
                     }
                 }
                 if assignment {
-                    for (name, range) in syntax_bound_target_names(node) {
+                    for (name, range) in binding_lhs(node)
+                        .into_iter()
+                        .filter(|(name, _)| !name.contains('.'))
+                    {
                         symbols.push(SymbolTableSymbol {
                             name,
                             kind: PythonSymbolKind::Assignment,
@@ -1116,6 +1299,18 @@ fn build_symbol_table_for_root(root: SyntaxNode, _red_roots_constructed: usize) 
             .or_insert_with(Vec::new)
             .push(symbol_index);
     }
+    let mut visible_symbols_by_scope_name = symbols_by_scope_name.clone();
+    for (symbol_index, symbol) in symbols.iter().enumerate() {
+        if symbol.kind != PythonSymbolKind::EnamlChild {
+            continue;
+        }
+        if let Some(parent_scope) = scopes.get(symbol.scope).and_then(|scope| scope.parent) {
+            visible_symbols_by_scope_name
+                .entry((parent_scope, symbol.name.clone()))
+                .or_default()
+                .push(symbol_index);
+        }
+    }
     let mut evaluation_scope_by_range = Vec::new();
     for node in &declaration_nodes {
         if matches!(
@@ -1252,11 +1447,15 @@ fn build_symbol_table_for_root(root: SyntaxNode, _red_roots_constructed: usize) 
         nested_top_level_ranges,
         declaration_by_range,
         symbols_by_scope_name,
+        visible_symbols_by_scope_name,
         scope_by_range,
         enaml_scope_by_name,
         enaml_base_by_scope,
         token_scope_by_range,
         evaluation_scope_by_range,
+        member_access_by_range,
+        member_scope_by_declaration,
+        notification_handler_ranges,
         syntax_records,
         syntax_record_by_name_range,
         tokens,
@@ -1993,6 +2192,60 @@ enamldef ChildWindow(BaseWindow):
             table
                 .resolve_explicit_self_member("missing", missing_offset)
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn attached_ids_and_notification_intrinsics_are_local_declarations() {
+        let source = r#"enamldef Main(Window): main:
+    Label: button:
+        clicked ::
+            print(self)
+            print(change)
+    text = main
+    text = button
+"#;
+        let snapshot = DocumentSnapshot::new("file:///tmp/Ids.enaml", 1, source);
+        let table = build_symbol_table(&snapshot);
+        assert!(table.symbols.iter().any(|symbol| {
+            symbol.name == "main" && symbol.kind == PythonSymbolKind::EnamlChild
+        }));
+        assert!(table.symbols.iter().any(|symbol| {
+            symbol.name == "button" && symbol.kind == PythonSymbolKind::EnamlChild
+        }));
+
+        let self_offset = source.find("print(self)").unwrap() + "print(".len();
+        assert_eq!(
+            table.resolve_name("self", self_offset).kind,
+            NameResolutionKind::ImplicitSelf
+        );
+        let change_offset = source.find("print(change)").unwrap() + "print(".len();
+        assert_eq!(
+            table.resolve_name("change", change_offset).kind,
+            NameResolutionKind::NotificationChange
+        );
+
+        let main_use = source.find("text = main").unwrap() + "text = ".len();
+        assert_eq!(
+            table.resolve("main", main_use).unwrap().kind,
+            PythonSymbolKind::EnamlChild,
+            "{:?}",
+            table
+                .symbols
+                .iter()
+                .filter(|symbol| symbol.name == "main")
+                .collect::<Vec<_>>()
+        );
+        let button_use = source.find("text = button").unwrap() + "text = ".len();
+        assert_eq!(
+            table.resolve("button", button_use).unwrap().kind,
+            PythonSymbolKind::EnamlChild,
+            "{:?}",
+            table
+                .symbols
+                .iter()
+                .filter(|symbol| symbol.name == "button")
+                .collect::<Vec<_>>()
         );
     }
 

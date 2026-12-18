@@ -84,7 +84,14 @@ pub fn hover_for_position(snapshot: &DocumentSnapshot, position: LspPosition) ->
     let name = name?;
     let range = lsp_range(&index, token_range)?;
     let table = snapshot.analysis().symbol_table();
-    let resolution = if snapshot.analysis().is_explicit_self_member(token_range) {
+    let member_symbol = table.resolve_member_in_document(token_range, snapshot);
+    let resolution = if let Some(symbol) = member_symbol {
+        crate::NameResolution {
+            kind: crate::NameResolutionKind::ImplicitSelf,
+            declaration: Some(symbol.declaration),
+            requirement_owner: None,
+        }
+    } else if snapshot.analysis().is_explicit_self_member(token_range) {
         if table
             .resolve_explicit_self_member_in_document(snapshot, &name, offset as usize)
             .is_some()
@@ -111,6 +118,9 @@ pub fn hover_for_position(snapshot: &DocumentSnapshot, position: LspPosition) ->
         crate::NameResolutionKind::ImplicitSelf => "`{name}` is an implicit `self` member.\n\n\
 Declared as an Enaml attribute or event in the enclosing definition."
             .replace("{name}", &name),
+        crate::NameResolutionKind::NotificationChange => {
+            "`change` is the implicit notification argument supplied to a `::` binding.".to_string()
+        }
         crate::NameResolutionKind::Local => {
             "`{name}` resolves to a local declaration.".replace("{name}", &name)
         }
@@ -133,7 +143,9 @@ Declared as an Enaml attribute or event in the enclosing definition."
     };
 
     let explicit_self_member = snapshot.analysis().is_explicit_self_member(token_range);
-    let resolved_symbol = if explicit_self_member {
+    let resolved_symbol = if let Some(symbol) = member_symbol {
+        Some(symbol)
+    } else if explicit_self_member {
         table.resolve_explicit_self_member_in_document(snapshot, &name, offset as usize)
     } else {
         table.resolve(&name, offset as usize)
@@ -302,6 +314,27 @@ mod tests {
         let b = hover_for_position(&snapshot, Position::new(2, 6)).unwrap();
         assert_eq!(a.range.unwrap().start.line, 1);
         assert_eq!(b.range.unwrap().start.line, 2);
+    }
+
+    #[test]
+    fn member_hover_resolves_known_enaml_receiver() {
+        let source = r#"enamldef Label(Window):
+    attr text: str
+
+enamldef Main(Window):
+    Label: button:
+        pass
+    text = button.text
+"#;
+        let snapshot = DocumentSnapshot::new("file:///tmp/MemberHover.enaml", 1, source);
+        let hover = hover_for_position(&snapshot, Position::new(6, 20)).unwrap();
+        let contents = match hover.contents {
+            tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
+            _ => String::new(),
+        };
+        assert!(contents.contains("Enaml attribute"));
+        assert!(!contents.contains("cannot be proven statically"));
+        assert!(!contents.contains("unresolved"));
     }
 
     #[test]

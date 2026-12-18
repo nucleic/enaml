@@ -31,6 +31,7 @@ pub const ANCESTOR_REQUIREMENT: SemanticTokenType = SemanticTokenType::new("ance
 pub const UNKNOWN_DYNAMIC: SemanticTokenType = SemanticTokenType::new("unknownDynamic");
 pub const UNRESOLVED_NAME: SemanticTokenType = SemanticTokenType::new("unresolvedName");
 pub const AMBIGUOUS_REQUIREMENT: SemanticTokenType = SemanticTokenType::new("ambiguousRequirement");
+pub const IMPLICIT_SELF: SemanticTokenType = SemanticTokenType::new("implicitSelf");
 
 pub fn semantic_tokens_legend() -> SemanticTokensLegend {
     SemanticTokensLegend {
@@ -62,6 +63,7 @@ pub fn semantic_tokens_legend() -> SemanticTokensLegend {
             UNKNOWN_DYNAMIC,
             UNRESOLVED_NAME,
             AMBIGUOUS_REQUIREMENT,
+            IMPLICIT_SELF,
         ],
         token_modifiers: vec![
             SemanticTokenModifier::DECLARATION,
@@ -265,6 +267,19 @@ fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext<'_> {
                 continue;
             }
             let offset = u32::from(token.text_range().start()) as usize;
+            if let Some(symbol) = table.resolve_member_in_document(token.text_range(), snapshot) {
+                let kind = match symbol.kind {
+                    crate::PythonSymbolKind::EnamlAttr => ATTRIBUTE_USE,
+                    crate::PythonSymbolKind::EnamlEvent => EVENT_SUBTYPE,
+                    crate::PythonSymbolKind::EnamlConst => SemanticTokenType::PROPERTY,
+                    crate::PythonSymbolKind::EnamlAlias => ALIAS_SUBTYPE,
+                    crate::PythonSymbolKind::EnamlChild => CHILD_IDENTIFIER,
+                    crate::PythonSymbolKind::EnamlFunction => DECLARATIVE_FUNCTION,
+                    _ => SemanticTokenType::VARIABLE,
+                };
+                explicit_self_member_ranges.insert(token.text_range(), kind);
+                continue;
+            }
             let explicit_self = snapshot
                 .analysis()
                 .is_explicit_self_member(token.text_range());
@@ -297,7 +312,12 @@ fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext<'_> {
                             _ => SemanticTokenType::VARIABLE,
                         };
                         implicit_member_ranges.insert(token.text_range(), kind);
+                    } else if token.text() == "self" {
+                        implicit_member_ranges.insert(token.text_range(), IMPLICIT_SELF);
                     }
+                }
+                NameResolutionKind::NotificationChange => {
+                    implicit_member_ranges.insert(token.text_range(), SemanticTokenType::PARAMETER);
                 }
                 NameResolutionKind::UnknownDynamic => {
                     unknown_dynamic_ranges.insert(token.text_range());
@@ -401,17 +421,17 @@ fn classification(
                 };
                 return Some((kind, 0));
             }
-            if context.unknown_dynamic_ranges.contains(&range) {
-                return Some((UNKNOWN_DYNAMIC, 0));
-            }
-            if context.unresolved_ranges.contains(&range) {
-                return Some((UNRESOLVED_NAME, 0));
-            }
             if is_enaml_keyword(text) {
                 return Some((ENAML_KEYWORD, 0));
             }
             if is_python_keyword(text) {
                 return Some((PYTHON_KEYWORD, 0));
+            }
+            if context.unknown_dynamic_ranges.contains(&range) {
+                return Some((UNKNOWN_DYNAMIC, 0));
+            }
+            if context.unresolved_ranges.contains(&range) {
+                return Some((UNRESOLVED_NAME, 0));
             }
             if context.analysis.is_child_type(range) {
                 return Some((SemanticTokenType::CLASS, 0));
@@ -661,8 +681,8 @@ pub fn range_semantic_tokens(snapshot: &DocumentSnapshot, range: LspRange) -> Se
 #[cfg(test)]
 mod tests {
     use super::{
-        full_semantic_tokens, range_semantic_tokens, semantic_classification_signature,
-        semantic_tokens_legend,
+        ATTRIBUTE_USE, full_semantic_tokens, range_semantic_tokens,
+        semantic_classification_signature, semantic_tokens_legend, token_type_index,
     };
     use crate::diagnostics::diagnostics_for_snapshot;
     use crate::snapshot::DocumentSnapshot;
@@ -730,6 +750,74 @@ mod tests {
                 (3, 13, 2, 21, 0),
                 (3, 16, 7, 1, 0),
             ]
+        );
+    }
+
+    #[test]
+    fn else_and_notification_intrinsics_are_not_dynamic() {
+        let source = r#"enamldef Main(Window): main:
+    attr text: str
+    Label: button:
+        clicked ::
+            if change:
+                self.text = "yes"
+            else:
+                self.text = "no"
+"#;
+        let snapshot = DocumentSnapshot::new("file:///tmp/Intrinsics.enaml", 1, source);
+        let decoded = decode(&snapshot);
+        let legend = semantic_tokens_legend();
+        let type_index = |name: &str| {
+            legend
+                .token_types
+                .iter()
+                .position(|kind| kind.as_str() == name)
+                .unwrap() as u32
+        };
+        assert!(decoded.iter().any(|token| {
+            token.0 == 6 && token.1 == 12 && token.3 == type_index("pythonKeyword")
+        }));
+        assert!(
+            decoded.iter().any(|token| {
+                token.0 == 4 && token.1 == 15 && token.3 == type_index("parameter")
+            }),
+            "{decoded:?}"
+        );
+        assert!(decoded.iter().any(|token| {
+            token.0 == 5 && token.1 == 16 && token.3 == type_index("implicitSelf")
+        }));
+        let dynamic = type_index("unknownDynamic");
+        let unresolved = type_index("unresolvedName");
+        assert!(
+            decoded
+                .iter()
+                .all(|token| token.3 != dynamic && token.3 != unresolved)
+        );
+    }
+
+    #[test]
+    fn known_receiver_members_have_stable_attribute_use_tokens() {
+        let source = r#"enamldef Label(Window):
+    attr text: str
+
+enamldef Main(Window):
+    Label: button:
+        pass
+    one = button.text
+    two = button.text
+"#;
+        let snapshot = DocumentSnapshot::new("file:///tmp/MemberTokens.enaml", 1, source);
+        let decoded = decode(&snapshot);
+        let attribute_use = token_type_index(&ATTRIBUTE_USE);
+        assert_eq!(
+            decoded
+                .iter()
+                .filter(|token| (token.0 == 6 || token.0 == 7)
+                    && token.1 == 17
+                    && token.2 == 4
+                    && token.3 == attribute_use)
+                .count(),
+            2
         );
     }
 

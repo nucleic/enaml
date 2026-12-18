@@ -63,11 +63,14 @@ pub fn definition_for_position(
     let token_range = token_range?;
 
     let table = snapshot.analysis().symbol_table();
-    let resolved_symbol = if snapshot.analysis().is_explicit_self_member(token_range) {
-        table.resolve_explicit_self_member_in_document(snapshot, &name, offset as usize)
-    } else {
-        table.resolve(&name, offset as usize)
-    };
+    let resolved_symbol =
+        if let Some(member) = table.resolve_member_in_document(token_range, snapshot) {
+            Some(member)
+        } else if snapshot.analysis().is_explicit_self_member(token_range) {
+            table.resolve_explicit_self_member_in_document(snapshot, &name, offset as usize)
+        } else {
+            table.resolve(&name, offset as usize)
+        };
     if let Some(symbol) = resolved_symbol {
         let range = lsp_range(&index, symbol.declaration)?;
         return Some(Location { uri, range });
@@ -189,6 +192,22 @@ mod tests {
         assert_eq!(a.range.start.character, 0);
         assert_eq!(b.range.start.line, 0);
         assert_eq!(b.range.start.character, 4);
+    }
+
+    #[test]
+    fn member_definition_resolves_known_enaml_receiver() {
+        let source = r#"enamldef Label(Window):
+    attr text: str
+
+enamldef Main(Window):
+    Label: button:
+        pass
+    value = button.text
+"#;
+        let snapshot = DocumentSnapshot::new("file:///tmp/MemberDefinition.enaml", 1, source);
+        let location = definition_for_position(&snapshot, Position::new(6, 19)).unwrap();
+        assert_eq!(location.range.start.line, 1);
+        assert_eq!(location.range.start.character, 9);
     }
 
     #[test]

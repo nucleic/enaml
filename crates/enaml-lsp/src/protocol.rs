@@ -385,13 +385,33 @@ impl ProtocolServer {
         T: Send + 'static,
         F: FnOnce(&DocumentSnapshot, &AnalysisControl) -> Option<T> + Send + 'static,
     {
+        self.run_blocking_analysis_impl(uri, snapshot, generation, analysis, true)
+            .await
+    }
+
+    async fn run_blocking_analysis_impl<T, F>(
+        &self,
+        uri: &str,
+        snapshot: DocumentSnapshot,
+        generation: u64,
+        analysis: F,
+        use_request_barrier: bool,
+    ) -> Option<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&DocumentSnapshot, &AnalysisControl) -> Option<T> + Send + 'static,
+    {
         let uri = uri.to_string();
         let shutdown = Arc::clone(&self.shutdown_received);
         let documents = Arc::clone(&self.documents);
         let generations = Arc::clone(&self.document_generations);
         let control = AnalysisControl::new(generation, Arc::clone(&shutdown));
         #[cfg(test)]
-        let barrier = self.analysis_barrier.clone();
+        let barrier = use_request_barrier
+            .then(|| self.analysis_barrier.clone())
+            .flatten();
+        #[cfg(not(test))]
+        let _ = use_request_barrier;
 
         let control_for_blocking = Arc::clone(&control);
         let task = tokio::task::spawn_blocking(move || {
@@ -484,9 +504,13 @@ impl ProtocolServer {
         }
         let generation = self.document_generation(uri).await;
         let signature = self
-            .run_blocking_analysis(uri, snapshot.clone(), generation, |snapshot, _control| {
-                Some(semantic_classification_signature(snapshot))
-            })
+            .run_blocking_analysis_impl(
+                uri,
+                snapshot.clone(),
+                generation,
+                |snapshot, _control| Some(semantic_classification_signature(snapshot)),
+                false,
+            )
             .await;
         let Some(signature) = signature else {
             return;

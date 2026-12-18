@@ -193,6 +193,79 @@ async function run() {
     await waitFor(async () => !isProcessAlive(secondPid));
 
     await vscode.commands.executeCommand("enaml-lsp.openLog");
+
+    const baselineFixture = path.resolve(
+        __dirname,
+        "..",
+        "..",
+        "..",
+        "tests",
+        "lsp",
+        "manual_baseline.enaml"
+    );
+    const baselineDocument = await vscode.workspace.openTextDocument(baselineFixture);
+    await vscode.window.showTextDocument(baselineDocument);
+    const baselineClient = extensionModule._getActiveLanguageClient();
+    assert(baselineClient, "No active LanguageClient for baseline fixture");
+
+    const symbols = await vscode.commands.executeCommand(
+        "vscode.executeDocumentSymbolProvider",
+        baselineDocument.uri
+    );
+    assert(symbols && symbols.length === 1, "Enaml Outline was empty");
+    assert.strictEqual(symbols[0].name, "Main");
+    const symbolChildren = symbols[0].children || [];
+    assert(
+        symbolChildren.some(symbol => symbol.name === "direct"),
+        "Direct child was missing from Outline"
+    );
+    const hgroup = symbolChildren.find(symbol => symbol.name === "HGroup");
+    assert(hgroup, "Anonymous direct child was missing from Outline");
+    assert(
+        (hgroup.children || []).some(symbol => symbol.name === "nested"),
+        "Nested child was missing from Outline"
+    );
+
+    const folds = await vscode.commands.executeCommand(
+        "vscode.executeFoldingRangeProvider",
+        baselineDocument.uri
+    );
+    const foldLines = new Set((folds || []).map(range =>
+        `${range.start}-${range.end}`
+    ));
+    assert(foldLines.has("2-7"), "Direct child folding range was missing");
+    assert(foldLines.has("8-10"), "Anonymous child folding range was missing");
+    assert(foldLines.has("9-10"), "Nested child folding range was missing");
+
+    const baselineTokens = await baselineClient.sendRequest(
+        "textDocument/semanticTokens/full",
+        { textDocument: { uri: baselineDocument.uri.toString() } }
+    );
+    const baselineData = decodeSemanticTokens(Array.from(baselineTokens.data));
+    assert(
+        baselineData.some(token =>
+            token[0] === 6 && token[1] === 12 && token[3] === 4
+        ),
+        "else was not classified as a Python keyword"
+    );
+    assert(
+        baselineData.some(token =>
+            token[0] === 4 && token[1] === 15 && token[3] === 12
+        ),
+        "notification change was not classified as an implicit parameter"
+    );
+    assert(
+        baselineData.some(token =>
+            token[0] === 5 && token[1] === 16 && token[3] === 27
+        ),
+        "notification self was not classified with the implicitSelf token"
+    );
+    assert(
+        baselineData.some(token =>
+            token[0] === 0 && token[1] === 23 && token[2] === 4 && token[3] === 14
+        ),
+        "attached enamldef ID was not classified as an Enaml child ID"
+    );
     await extensionModule.deactivate();
     await waitFor(async () =>
         extensionModule._getActiveServerPid() === null

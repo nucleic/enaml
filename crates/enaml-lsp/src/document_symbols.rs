@@ -243,4 +243,36 @@ template Panel(item):
         assert_eq!(children.len(), 1);
         assert_eq!(children[0].name, "Label");
     }
+
+    #[test]
+    fn attached_definition_id_and_direct_child_outline_are_present() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Outline.enaml",
+            6,
+            r#"enamldef Main(Window): main:
+    attr title: str
+    Label: direct:
+        pass
+    HGroup:
+        PushButton: nested:
+            pass
+"#,
+        );
+        let symbols = document_symbols(&snapshot);
+        assert_eq!(symbols.len(), 1);
+        assert_eq!(symbols[0].name, "Main");
+        let children = symbols[0].children.as_ref().unwrap();
+        assert!(children.iter().any(|symbol| symbol.name == "direct"));
+        assert!(children.iter().any(|symbol| symbol.name == "HGroup"));
+        let hgroup = children
+            .iter()
+            .find(|symbol| symbol.name == "HGroup")
+            .unwrap();
+        assert!(
+            hgroup
+                .children
+                .as_ref()
+                .is_some_and(|nested| nested.iter().any(|symbol| symbol.name == "nested"))
+        );
+    }
 }

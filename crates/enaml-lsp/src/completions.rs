@@ -119,6 +119,17 @@ pub fn completion_items_for_position(
             }
         }
     }
+    for (name, kind) in table.intrinsic_names_at_offset(offset) {
+        let completion_kind = match kind {
+            crate::NameResolutionKind::ImplicitSelf => PythonSymbolKind::EnamlChild,
+            crate::NameResolutionKind::NotificationChange => PythonSymbolKind::Argument,
+            _ => PythonSymbolKind::Assignment,
+        };
+        names.entry(name).or_insert((
+            completion_kind,
+            Some("Enaml implicit binding name".to_string()),
+        ));
+    }
 
     let text = snapshot.text();
     let prefix = text[..offset]

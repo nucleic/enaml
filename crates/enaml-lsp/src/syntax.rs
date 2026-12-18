@@ -239,6 +239,29 @@ pub fn enaml_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
     None
 }
 
+pub fn attached_enaml_id(node: &SyntaxNode) -> Option<(String, TextRange)> {
+    if node.kind() != SyntaxKind::EnamlDef {
+        return None;
+    }
+    let mut saw_header_colon = false;
+    let mut candidates = Vec::new();
+    for element in node.children_with_tokens() {
+        if let NodeOrToken::Token(token) = element {
+            if token.kind() == SyntaxKind::Colon {
+                if saw_header_colon {
+                    break;
+                }
+                saw_header_colon = true;
+                continue;
+            }
+            if saw_header_colon && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
+                candidates.push((token.text().to_string(), token.text_range()));
+            }
+        }
+    }
+    candidates.into_iter().next()
+}
+
 pub fn enaml_base_name_ranges(node: &SyntaxNode) -> Vec<(String, TextRange)> {
     if node.kind() != SyntaxKind::EnamlDef {
         return Vec::new();

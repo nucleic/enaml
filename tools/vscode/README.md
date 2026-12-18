@@ -113,6 +113,10 @@ following are planned but not implemented:
 - workspace symbols, code lenses, inlay hints, and document links;
 - component-tree, binding-graph, preview, debugger, and packaging features.
 
+The extension-host acceptance suite specifically covers Python keyword
+highlighting, nonempty Outline hierarchies, direct and nested child folding,
+attached Enaml IDs, and implicit `self`/notification `change` names.
+
 Features which depend on runtime-generated Python state are deliberately
 conservative. The server does not execute project code.
 

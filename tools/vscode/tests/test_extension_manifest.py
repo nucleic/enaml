@@ -39,6 +39,15 @@ def test_textmate_grammar_attachment(package):
     assert grammar_path.is_file()
 
 
+def test_custom_semantic_tokens_map_to_textmate_scopes(package):
+    mappings = package["contributes"]["semanticTokenScopes"]
+    enaml = next(mapping for mapping in mappings if mapping["language"] == "enaml")
+    scopes = enaml["scopes"]
+    assert "keyword.control.python.enaml" in scopes["pythonKeyword"]
+    assert "variable.language.self.enaml" in scopes["implicitSelf"]
+    assert "variable.other.member.enaml" in scopes["attributeUse"]
+
+
 def test_conservative_language_configuration(language):
     assert language["comments"]["lineComment"] == "#"
     assert ["(", ")"] in language["brackets"]

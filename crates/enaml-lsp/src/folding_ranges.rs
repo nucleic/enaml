@@ -56,6 +56,36 @@ fn last_content_line(index: &LineIndex, range: TextRange) -> u32 {
         .unwrap_or(0)
 }
 
+fn last_meaningful_content_line(
+    index: &LineIndex,
+    node: &enaml_syntax::SyntaxNode,
+    fallback: TextRange,
+) -> u32 {
+    node.descendants_with_tokens()
+        .filter_map(|element| match element {
+            rowan::NodeOrToken::Token(token)
+                if !matches!(
+                    token.kind(),
+                    SyntaxKind::Whitespace
+                        | SyntaxKind::Newline
+                        | SyntaxKind::Nl
+                        | SyntaxKind::Indent
+                        | SyntaxKind::Dedent
+                        | SyntaxKind::Eof
+                ) && !token.text().trim().is_empty() =>
+            {
+                let end = u32::from(token.text_range().end()) as usize;
+                index
+                    .offset_to_position(end.saturating_sub(1))
+                    .ok()
+                    .map(|position| position.line)
+            }
+            _ => None,
+        })
+        .last()
+        .unwrap_or_else(|| last_content_line(index, fallback))
+}
+
 pub fn folding_ranges(snapshot: &DocumentSnapshot) -> Vec<FoldingRange> {
     folding_ranges_for_snapshot(snapshot)
 }
@@ -94,6 +124,7 @@ pub fn folding_ranges_for_snapshot(snapshot: &DocumentSnapshot) -> Vec<FoldingRa
                             | SyntaxKind::AsyncFunctionDef
                             | SyntaxKind::Binding
                             | SyntaxKind::ExBinding
+                            | SyntaxKind::PassStmt
                             | SyntaxKind::IfStmt
                             | SyntaxKind::WhileStmt
                             | SyntaxKind::ForStmt
@@ -110,7 +141,7 @@ pub fn folding_ranges_for_snapshot(snapshot: &DocumentSnapshot) -> Vec<FoldingRa
 
         let range = if is_body_kind(node.kind()) {
             node.parent()
-                .map(|parent| parent.text_range())
+                .map(|parent| TextRange::new(parent.text_range().start(), node.text_range().end()))
                 .unwrap_or_else(|| node.text_range())
         } else {
             node.text_range()
@@ -121,7 +152,7 @@ pub fn folding_ranges_for_snapshot(snapshot: &DocumentSnapshot) -> Vec<FoldingRa
         let Some(start) = index.offset_to_position(start_offset).ok() else {
             continue;
         };
-        let end_line = last_content_line(&index, range);
+        let end_line = last_meaningful_content_line(&index, &node, range);
         if end_offset <= start_offset || end_line <= start.line {
             continue;
         }
@@ -208,5 +239,43 @@ enamldef MainWindow(Window):
                 .any(|range| { range.start_line == 0 && range.end_line >= 2 })
         );
         assert!(ranges.iter().any(|range| { range.start_line == 1 }));
+    }
+
+    #[test]
+    fn folds_direct_named_anonymous_and_nested_children_exactly() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/ChildFolds.enaml",
+            4,
+            r#"enamldef Main(Window):
+    Label: direct:
+        pass
+    HGroup:
+        PushButton:
+            pass
+"#,
+        );
+        let ranges = folding_ranges(&snapshot);
+
+        assert!(
+            ranges
+                .iter()
+                .any(|range| range.start_line == 0 && range.end_line == 5)
+        );
+        assert!(
+            ranges
+                .iter()
+                .any(|range| range.start_line == 1 && range.end_line == 2),
+            "{ranges:?}"
+        );
+        assert!(
+            ranges
+                .iter()
+                .any(|range| range.start_line == 3 && range.end_line == 5)
+        );
+        assert!(
+            ranges
+                .iter()
+                .any(|range| range.start_line == 4 && range.end_line == 5)
+        );
     }
 }

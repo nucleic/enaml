@@ -86,6 +86,30 @@
         "scopeName": "source.enaml",
         "path": "./syntaxes/enaml.tmLanguage.json"
       }
+    ],
+    "semanticTokenScopes": [
+      {
+        "language": "enaml",
+        "scopes": {
+          "enamlKeyword": ["keyword.control.enaml"],
+          "pythonKeyword": ["keyword.control.python.enaml"],
+          "componentClass": ["entity.name.type.class.enaml"],
+          "childIdentifier": ["entity.name.tag.child.id.enaml"],
+          "attributeDeclaration": ["variable.other.member.declaration.enaml"],
+          "attributeUse": ["variable.other.member.enaml"],
+          "event": ["variable.other.event.enaml"],
+          "alias": ["variable.other.alias.enaml"],
+          "template": ["entity.name.function.enaml"],
+          "declarativeFunction": ["entity.name.function.enaml"],
+          "bindingOperator": ["keyword.operator.binding.enaml"],
+          "ancestorProvided": ["variable.other.member.enaml"],
+          "ancestorRequirement": ["variable.other.dynamic.enaml"],
+          "unknownDynamic": ["variable.other.dynamic.enaml"],
+          "unresolvedName": ["variable.other.enaml"],
+          "ambiguousRequirement": ["variable.other.dynamic.enaml"],
+          "implicitSelf": ["variable.language.self.enaml"]
+        }
+      }
     ]
   },
   "scripts": {
