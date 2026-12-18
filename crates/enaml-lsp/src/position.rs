@@ -32,6 +32,32 @@ impl LineIndex {
         }
     }
 
+    pub fn from_arc(text: Arc<String>) -> Self {
+        Self {
+            map: SourceMap::from_arc(text),
+        }
+    }
+
+    pub fn offset_to_line(&self, offset: usize) -> Result<u32, ConversionError> {
+        if offset > self.map.text().len() {
+            return Err(ConversionError::OffsetOutOfRange {
+                offset,
+                len: self.map.text().len(),
+            });
+        }
+        if !self.map.text().is_char_boundary(offset) {
+            return Err(ConversionError::OffsetNotCharBoundary { offset });
+        }
+        Ok(self
+            .map
+            .offset_to_line_column(offset)
+            .ok_or(ConversionError::OffsetOutOfRange {
+                offset,
+                len: self.map.text().len(),
+            })?
+            .line as u32)
+    }
+
     pub fn line_count(&self) -> u32 {
         self.map.line_count() as u32
     }
@@ -389,3 +415,4 @@ mod tests {
     }
 }
 use enaml_source::SourceMap;
+use std::sync::Arc;

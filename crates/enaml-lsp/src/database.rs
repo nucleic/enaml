@@ -47,7 +47,7 @@ pub(crate) fn line_index(
     text: Arc<String>,
     _source_marker: (),
 ) -> Arc<LineIndex> {
-    Arc::new(LineIndex::new(text.as_str()))
+    Arc::new(LineIndex::from_arc(text))
 }
 
 #[salsa::tracked(returns(clone), no_eq)]
@@ -56,11 +56,9 @@ pub(crate) fn syntax_index(
     text: Arc<String>,
     target_version: (u8, u8),
 ) -> Arc<SnapshotAnalysis> {
-    Arc::new(SnapshotAnalysis::build(&parse_document(
-        db,
-        text,
-        target_version,
-    )))
+    let parse = parse_document(db, Arc::clone(&text), target_version);
+    let index = line_index(db, Arc::clone(&text), ());
+    Arc::new(SnapshotAnalysis::build(&parse, &index))
 }
 
 pub(crate) fn source_program(text: String, target_version: (u8, u8)) -> SourceProgram {

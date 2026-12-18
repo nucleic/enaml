@@ -1,10 +1,9 @@
 use enaml_syntax::SyntaxKind;
 use rowan::TextRange;
-use std::collections::HashSet;
 use std::sync::Arc;
 use tower_lsp::lsp_types::FoldingRange;
 
-use crate::database::{line_index, parse_document};
+use crate::database::syntax_index;
 use crate::{LineIndex, snapshot::DocumentSnapshot};
 
 fn is_foldable(kind: SyntaxKind) -> bool {
@@ -52,10 +51,7 @@ fn last_content_line(index: &LineIndex, range: TextRange) -> u32 {
     if end > u32::from(range.start()) as usize {
         end = end.saturating_sub(1);
     }
-    index
-        .offset_to_position(end)
-        .map(|position| position.line)
-        .unwrap_or(0)
+    index.offset_to_line(end).unwrap_or(0)
 }
 
 fn last_meaningful_content_line(
@@ -81,8 +77,7 @@ fn last_meaningful_content_line(
         {
             let end = u32::from(current.text_range().end()) as usize;
             return index
-                .offset_to_position(end.saturating_sub(1))
-                .map(|position| position.line)
+                .offset_to_line(end.saturating_sub(1))
                 .unwrap_or_else(|_| last_content_line(index, fallback));
         }
         token = current.prev_token();
@@ -101,16 +96,17 @@ pub fn folding_ranges_for_snapshot(snapshot: &DocumentSnapshot) -> Vec<FoldingRa
     folding_ranges(snapshot)
 }
 
-fn build_folding_ranges(parse: &enaml_parser::Parse, index: &LineIndex) -> Vec<FoldingRange> {
+pub(crate) fn build_folding_ranges(
+    parse: &enaml_parser::Parse,
+    index: &LineIndex,
+) -> Vec<FoldingRange> {
     let root = parse.syntax();
     let mut ranges = Vec::new();
-    let mut seen = HashSet::new();
 
     for node in root.descendants() {
         if !is_foldable(node.kind()) {
             continue;
         }
-
         if matches!(
             node.kind(),
             SyntaxKind::EnamlDef | SyntaxKind::Template | SyntaxKind::ChildDef
@@ -160,29 +156,29 @@ fn build_folding_ranges(parse: &enaml_parser::Parse, index: &LineIndex) -> Vec<F
 
         let start_offset = u32::from(range.start()) as usize;
         let end_offset = u32::from(range.end()) as usize;
-        let Some(start) = index.offset_to_position(start_offset).ok() else {
+        let Ok(start_line) = index.offset_to_line(start_offset) else {
             continue;
         };
         let end_line = last_meaningful_content_line(&index, &node, range);
-        if end_offset <= start_offset || end_line <= start.line {
+        if end_offset <= start_offset || end_line <= start_line {
             continue;
         }
 
         let folding = FoldingRange {
-            start_line: start.line,
+            start_line,
             start_character: None,
             end_line,
             end_character: None,
             kind: None,
             collapsed_text: None,
         };
-        let key = (folding.start_line, folding.end_line);
-        if seen.insert(key) {
-            ranges.push(folding);
-        }
+        ranges.push(folding);
     }
 
     ranges.sort_by_key(|range| (range.start_line, range.end_line));
+    ranges.dedup_by(|left, right| {
+        left.start_line == right.start_line && left.end_line == right.end_line
+    });
     ranges
 }
 
@@ -192,9 +188,8 @@ fn cached_folding_ranges(
     text: Arc<String>,
     target_version: (u8, u8),
 ) -> Arc<Vec<FoldingRange>> {
-    let parse = parse_document(db, Arc::clone(&text), target_version);
-    let index = line_index(db, text, ());
-    Arc::new(build_folding_ranges(&parse, &index))
+    let analysis = syntax_index(db, Arc::clone(&text), target_version);
+    Arc::new(analysis.folding_ranges().to_vec())
 }
 
 #[cfg(test)]

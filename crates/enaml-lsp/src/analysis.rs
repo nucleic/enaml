@@ -3,6 +3,7 @@ use std::sync::{Arc, OnceLock};
 
 use enaml_parser::Parse;
 use rowan::TextRange;
+use tower_lsp::lsp_types::FoldingRange;
 
 use crate::parent_scope::{ParentScopeContract, build_parent_scope_contracts};
 use crate::symbol_table::{
@@ -68,20 +69,23 @@ pub struct SnapshotAnalysis {
     parent_scope_contracts: Vec<ParentScopeContract>,
     classification_signature: OnceLock<String>,
     semantic_tokens: OnceLock<Vec<CachedSemanticToken>>,
+    folding_ranges: Vec<FoldingRange>,
 }
 
 impl SnapshotAnalysis {
-    pub fn build(parse: &Parse) -> Self {
+    pub fn build(parse: &Parse, line_index: &crate::LineIndex) -> Self {
         let root = parse.syntax();
         let symbol_table = Arc::new(build_symbol_table_for_snapshot_root(root));
         let parent_scope_contracts = build_parent_scope_contracts(&symbol_table);
         let resolver = SymbolResolver::for_symbol_table_root(&symbol_table);
+        let folding_ranges = crate::folding_ranges::build_folding_ranges(parse, line_index);
         Self {
             resolver,
             symbol_table,
             parent_scope_contracts,
             classification_signature: OnceLock::new(),
             semantic_tokens: OnceLock::new(),
+            folding_ranges,
         }
     }
 
@@ -91,6 +95,9 @@ impl SnapshotAnalysis {
 
     pub fn symbol_table(&self) -> &SymbolTable {
         &self.symbol_table
+    }
+    pub fn folding_ranges(&self) -> &[FoldingRange] {
+        &self.folding_ranges
     }
     pub fn tokens(&self) -> &[AnalysisToken] {
         &self.symbol_table.tokens
