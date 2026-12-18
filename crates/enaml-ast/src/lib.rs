@@ -1,5 +1,6 @@
 use enaml_lexer::{Position, Span};
 use enaml_parser::{ParserDiagnostic, ParserDiagnosticKind, parse};
+use enaml_source::SourceMap;
 use enaml_syntax::{SyntaxKind, SyntaxNode};
 use pyo3::exceptions::{PySyntaxError, PySyntaxWarning};
 use pyo3::prelude::*;
@@ -8,37 +9,21 @@ use rowan::NodeOrToken;
 
 #[derive(Debug, Clone)]
 struct LineIndex {
-    source: String,
-    line_starts: Vec<usize>,
+    map: SourceMap,
 }
 
 impl LineIndex {
     fn new(source: &str) -> Self {
-        let mut line_starts = vec![0];
-        for (offset, byte) in source.bytes().enumerate() {
-            if byte == b'\n' || (byte == b'\r' && source.as_bytes().get(offset + 1) != Some(&b'\n'))
-            {
-                line_starts.push(offset + 1);
-            }
-        }
         Self {
-            source: source.to_string(),
-            line_starts,
+            map: SourceMap::new(source),
         }
     }
 
     fn position(&self, offset: usize) -> (usize, usize) {
-        let line_index = self
-            .line_starts
-            .partition_point(|&start| start <= offset)
-            .saturating_sub(1);
-        let line_start = self.line_starts[line_index];
-        let end = offset.min(self.source.len());
-        let col_offset = self.source[line_start..end]
-            .chars()
-            .map(char::len_utf8)
-            .sum();
-        (line_index + 1, col_offset)
+        match self.map.offset_to_line_column(offset) {
+            Some(position) => (position.line + 1, position.column),
+            None => (1, 0),
+        }
     }
 }
 

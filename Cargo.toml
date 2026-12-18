@@ -3,6 +3,7 @@ members = [
     "crates/enaml-python",
     "crates/enaml-lexer",
     "crates/enaml-syntax",
+    "crates/enaml-source",
     "crates/enaml-parser",
     "crates/enaml-ast",
 ]
