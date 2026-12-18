@@ -215,6 +215,24 @@ mod tests {
     use tower_lsp::lsp_types::DiagnosticSeverity;
 
     #[test]
+    fn advanced_template_example_has_no_dynamic_diagnostic_for_autoform() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/advanced.enaml",
+            1,
+            include_str!("../../../examples/templates/advanced.enaml"),
+        );
+        let mut diagnostics = super::diagnostics_for_snapshot(&snapshot);
+        diagnostics.extend(super::dynamic_diagnostics_for_snapshot(&snapshot, true));
+        diagnostics.extend(super::instantiation_diagnostics_for_snapshot(&snapshot));
+        assert!(
+            !diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("AutoForm")),
+            "{diagnostics:?}"
+        );
+    }
+
+    #[test]
     fn valid_document_has_no_diagnostics() {
         let snapshot = DocumentSnapshot::new(
             "file:///tmp/Main.enaml",

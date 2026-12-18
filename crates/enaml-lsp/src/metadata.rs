@@ -45,6 +45,8 @@ fn tracked_metadata(
                 }
             }
             OwnedSyntaxKind::Function | OwnedSyntaxKind::Template => Some(("callable", false)),
+            OwnedSyntaxKind::EnamlDef => Some(("Enaml component", false)),
+            OwnedSyntaxKind::Class => Some(("Python class", false)),
             _ => None,
         };
         let Some((kind, read_only)) = kind else {
@@ -92,6 +94,22 @@ fn tracked_metadata(
         if !joined_default.is_empty() {
             default = Some(joined_default);
         }
+        let documentation = table
+            .tokens
+            .iter()
+            .filter(|token| {
+                token.range.start() >= record.range.start()
+                    && token.range.end() <= record.range.end()
+            })
+            .skip_while(|token| !matches!(token.kind, SyntaxKind::Indent | SyntaxKind::Colon))
+            .find(|token| {
+                matches!(
+                    token.kind,
+                    SyntaxKind::String | SyntaxKind::PlainString | SyntaxKind::FString
+                )
+            })
+            .map(|token| clean_docstring(&token.text))
+            .or_else(|| Some(format!("Enaml {kind} declaration")));
         let mut parameters = Vec::new();
         if matches!(
             record.kind,
@@ -141,11 +159,39 @@ fn tracked_metadata(
             type_name,
             default,
             read_only,
-            documentation: Some(format!("Enaml {kind} declaration")),
+            documentation,
             declaration: name_range,
             owner: record.parent_range,
             parameters,
         });
+    }
+
+    fn clean_docstring(text: &str) -> String {
+        let text = text.trim();
+        let text = text
+            .strip_prefix("r\"\"\"")
+            .or_else(|| text.strip_prefix("\"\"\""))
+            .or_else(|| text.strip_prefix("r'''"))
+            .or_else(|| text.strip_prefix("'''"))
+            .unwrap_or(text);
+        let text = text
+            .strip_suffix("\"\"\"")
+            .or_else(|| text.strip_suffix("'''"))
+            .unwrap_or(text);
+        let lines = text.lines().collect::<Vec<_>>();
+        let margin = lines
+            .iter()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| line.chars().take_while(|ch| ch.is_whitespace()).count())
+            .min()
+            .unwrap_or(0);
+        lines
+            .iter()
+            .map(|line| line.chars().skip(margin).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim()
+            .to_string()
     }
     result.sort_by_key(|metadata| metadata.declaration.start());
     Arc::new(result)

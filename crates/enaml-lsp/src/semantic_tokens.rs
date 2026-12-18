@@ -64,6 +64,7 @@ pub fn semantic_tokens_legend() -> SemanticTokensLegend {
             UNRESOLVED_NAME,
             AMBIGUOUS_REQUIREMENT,
             IMPLICIT_SELF,
+            SemanticTokenType::METHOD,
         ],
         token_modifiers: vec![
             SemanticTokenModifier::DECLARATION,
@@ -200,6 +201,9 @@ struct SemanticSubtypeContext<'a> {
     ancestor_provided_ranges: HashSet<TextRange>,
     unknown_dynamic_ranges: HashSet<TextRange>,
     unresolved_ranges: HashSet<TextRange>,
+    decorator_ranges: HashSet<TextRange>,
+    unknown_member_ranges: HashSet<TextRange>,
+    method_call_ranges: HashSet<TextRange>,
 }
 
 fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext<'_> {
@@ -245,8 +249,51 @@ fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext<'_> {
     let mut unresolved_ranges = HashSet::new();
     let mut implicit_member_ranges = HashMap::new();
     let mut explicit_self_member_ranges = HashMap::new();
+    let mut decorator_ranges = HashSet::new();
+    let mut unknown_member_ranges = HashSet::new();
+    let mut method_call_ranges = HashSet::new();
     let table = snapshot.analysis().symbol_table();
+    let mut previous_was_dot = false;
+    let mut pending_member = None;
+    for token in &table.tokens {
+        if matches!(
+            token.kind,
+            SyntaxKind::Whitespace | SyntaxKind::Nl | SyntaxKind::Newline
+        ) {
+            continue;
+        }
+        if previous_was_dot && matches!(token.kind, SyntaxKind::Ident | SyntaxKind::Keyword) {
+            unknown_member_ranges.insert(token.range);
+            pending_member = Some(token.range);
+        } else if token.kind == SyntaxKind::LParen {
+            if let Some(range) = pending_member.take() {
+                method_call_ranges.insert(range);
+            }
+        } else {
+            pending_member = None;
+        }
+        previous_was_dot = token.kind == SyntaxKind::Dot;
+    }
     for node in snapshot.parse().syntax().descendants() {
+        if node.kind() == SyntaxKind::Decorator {
+            let last_name = node
+                .descendants_with_tokens()
+                .take_while(|element| {
+                    !matches!(element, NodeOrToken::Token(token) if token.kind() == SyntaxKind::LParen)
+                })
+                .filter_map(|element| match element {
+                    NodeOrToken::Token(token)
+                        if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+                    {
+                        Some(token.text_range())
+                    }
+                    _ => None,
+                })
+                .last();
+            if let Some(range) = last_name {
+                decorator_ranges.insert(range);
+            }
+        }
         if node.kind() != SyntaxKind::NameExpr {
             continue;
         }
@@ -313,7 +360,8 @@ fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext<'_> {
                         };
                         implicit_member_ranges.insert(token.text_range(), kind);
                     } else if token.text() == "self" {
-                        implicit_member_ranges.insert(token.text_range(), IMPLICIT_SELF);
+                        implicit_member_ranges
+                            .insert(token.text_range(), SemanticTokenType::VARIABLE);
                     }
                 }
                 NameResolutionKind::NotificationChange => {
@@ -339,6 +387,9 @@ fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext<'_> {
         ancestor_provided_ranges,
         unknown_dynamic_ranges,
         unresolved_ranges,
+        decorator_ranges,
+        unknown_member_ranges,
+        method_call_ranges,
     }
 }
 
@@ -361,6 +412,9 @@ fn classification(
             }
         }
         SyntaxKind::Keyword | SyntaxKind::Ident => {
+            if context.method_call_ranges.contains(&range) {
+                return Some((SemanticTokenType::METHOD, 0));
+            }
             if context.ancestor_provided_ranges.contains(&range) {
                 return Some((ANCESTOR_PROVIDED, 0));
             }
@@ -368,27 +422,46 @@ fn classification(
                 return Some((AMBIGUOUS_REQUIREMENT, 0));
             }
             if context.ancestor_requirement_ranges.contains(&range) {
+                if context.analysis.scope_kind_for_range(range)
+                    == Some(crate::ScopeKind::DeclarativeFunction)
+                {
+                    return Some((SemanticTokenType::VARIABLE, 0));
+                }
                 return Some((ANCESTOR_REQUIREMENT, 0));
             }
             if let Some(kind) = context.explicit_self_member_ranges.get(&range) {
                 return Some((kind.clone(), 0));
             }
+            if context.unknown_member_ranges.contains(&range) {
+                return Some((SemanticTokenType::VARIABLE, 0));
+            }
             if let Some(kind) = context.implicit_member_ranges.get(&range) {
                 return Some((kind.clone(), 0));
+            }
+            if context.decorator_ranges.contains(&range) {
+                return Some((SemanticTokenType::FUNCTION, 0));
+            }
+            if context
+                .analysis
+                .symbol_table()
+                .member_access_by_range
+                .contains_key(&range)
+            {
+                return Some((SemanticTokenType::VARIABLE, 0));
             }
             if let Some(declaration) = context.analysis.resolver().identity_for_range(range) {
                 let kind = match declaration.kind {
                     SymbolKind::EnamlDef => COMPONENT_CLASS,
-                    SymbolKind::Template => TEMPLATE_SUBTYPE,
+                    SymbolKind::Template => COMPONENT_CLASS,
                     SymbolKind::Attribute => ATTRIBUTE_DECLARATION,
                     SymbolKind::Event => EVENT_SUBTYPE,
                     SymbolKind::Const => SemanticTokenType::PROPERTY,
                     SymbolKind::Alias => ALIAS_SUBTYPE,
                     SymbolKind::Child => CHILD_IDENTIFIER,
                     SymbolKind::DeclarativeFunction => DECLARATIVE_FUNCTION,
-                    SymbolKind::TemplateParameter | SymbolKind::PythonParameter => {
-                        SemanticTokenType::PARAMETER
-                    }
+                    SymbolKind::TemplateParameter => SemanticTokenType::PARAMETER,
+                    SymbolKind::PythonParameter if text == "self" => SemanticTokenType::VARIABLE,
+                    SymbolKind::PythonParameter => SemanticTokenType::PARAMETER,
                     SymbolKind::PythonFunction => SemanticTokenType::FUNCTION,
                     SymbolKind::PythonClass => SemanticTokenType::CLASS,
                     SymbolKind::PythonLocal => SemanticTokenType::VARIABLE,
@@ -411,9 +484,9 @@ fn classification(
                     SymbolKind::Alias => ALIAS_SUBTYPE,
                     SymbolKind::Child => CHILD_IDENTIFIER,
                     SymbolKind::DeclarativeFunction => DECLARATIVE_FUNCTION,
-                    SymbolKind::TemplateParameter | SymbolKind::PythonParameter => {
-                        SemanticTokenType::PARAMETER
-                    }
+                    SymbolKind::TemplateParameter => SemanticTokenType::PARAMETER,
+                    SymbolKind::PythonParameter if text == "self" => SemanticTokenType::VARIABLE,
+                    SymbolKind::PythonParameter => SemanticTokenType::PARAMETER,
                     SymbolKind::PythonFunction => SemanticTokenType::FUNCTION,
                     SymbolKind::PythonClass => SemanticTokenType::CLASS,
                     SymbolKind::PythonLocal => SemanticTokenType::VARIABLE,
@@ -428,10 +501,10 @@ fn classification(
                 return Some((PYTHON_KEYWORD, 0));
             }
             if context.unknown_dynamic_ranges.contains(&range) {
-                return Some((UNKNOWN_DYNAMIC, 0));
+                return Some((SemanticTokenType::VARIABLE, 0));
             }
             if context.unresolved_ranges.contains(&range) {
-                return Some((UNRESOLVED_NAME, 0));
+                return Some((SemanticTokenType::VARIABLE, 0));
             }
             if context.analysis.is_child_type(range) {
                 return Some((SemanticTokenType::CLASS, 0));
@@ -439,7 +512,7 @@ fn classification(
             if context.analysis.is_enaml_base(range) {
                 return Some((SemanticTokenType::CLASS, 0));
             }
-            None
+            Some((SemanticTokenType::VARIABLE, 0))
         }
         SyntaxKind::TrueKw | SyntaxKind::FalseKw | SyntaxKind::NoneKw => Some((PYTHON_KEYWORD, 0)),
         _ => None,
@@ -749,6 +822,72 @@ mod tests {
     }
 
     #[test]
+    fn autoform_instantiation_in_advanced_example_resolves_as_component() {
+        let source = include_str!("../../../examples/templates/advanced.enaml");
+        let snapshot = DocumentSnapshot::new("file:///tmp/advanced.enaml", 1, source);
+        let offset = source.rfind("AutoForm:").unwrap();
+        let position = snapshot.line_index().offset_to_position(offset).unwrap();
+        let target = decode(&snapshot)
+            .into_iter()
+            .find(|(line, start, _, _, _)| *line == position.line && *start == position.character)
+            .expect("AutoForm semantic token");
+        assert_eq!(target.3, token_type_index(&super::COMPONENT_CLASS));
+    }
+
+    fn token_at(snapshot: &DocumentSnapshot, needle: &str, occurrence: usize) -> (u32, u32) {
+        let mut search = 0;
+        let mut offset = 0;
+        for _ in 0..=occurrence {
+            let relative = snapshot.text()[search..].find(needle).unwrap();
+            offset = search + relative;
+            search = offset + needle.len();
+        }
+        let position = snapshot.line_index().offset_to_position(offset).unwrap();
+        let token = decode(snapshot)
+            .into_iter()
+            .find(|(line, start, length, _, _)| {
+                *line == position.line
+                    && *start == position.character
+                    && *length == needle.encode_utf16().count() as u32
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "semantic token at source occurrence for {needle:?} #{occurrence}, position={position:?}"
+                )
+            });
+        (token.3, token.4)
+    }
+
+    #[test]
+    fn python_compatible_token_colors_for_template_self_decorators_and_declarative_body() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/PythonStyle.enaml",
+            1,
+            r#"@decorate
+def function(self):
+    self.show()
+
+template Panel():
+    func refresh():
+        self.show()
+        editor.refresh()
+"#,
+        );
+        let variable = token_type_index(&tower_lsp::lsp_types::SemanticTokenType::VARIABLE);
+        let function = token_type_index(&tower_lsp::lsp_types::SemanticTokenType::FUNCTION);
+        let method = token_type_index(&tower_lsp::lsp_types::SemanticTokenType::METHOD);
+        let component = token_type_index(&super::COMPONENT_CLASS);
+
+        assert_eq!(token_at(&snapshot, "decorate", 0).0, function);
+        assert_eq!(token_at(&snapshot, "self", 0).0, variable);
+        assert_eq!(token_at(&snapshot, "self", 1).0, variable);
+        assert_eq!(token_at(&snapshot, "show", 0).0, method);
+        assert_eq!(token_at(&snapshot, "Panel", 0).0, component);
+        assert_eq!(token_at(&snapshot, "editor", 0).0, variable);
+        assert_eq!(token_at(&snapshot, "refresh", 1).0, method);
+    }
+
+    #[test]
     fn legend_contains_only_advertised_roles() {
         let legend = semantic_tokens_legend();
         assert!(legend.token_types.len() >= 13);
@@ -782,7 +921,9 @@ mod tests {
                 (0, 20, 6, 7, 0),
                 (1, 4, 4, 3, 0),
                 (1, 9, 5, 15, 1),
+                (1, 16, 3, 10, 0),
                 (2, 4, 5, 7, 0),
+                (3, 8, 4, 10, 0),
                 (3, 13, 2, 21, 0),
                 (3, 16, 7, 1, 0),
             ]
@@ -819,9 +960,11 @@ mod tests {
             }),
             "{decoded:?}"
         );
-        assert!(decoded.iter().any(|token| {
-            token.0 == 5 && token.1 == 16 && token.3 == type_index("implicitSelf")
-        }));
+        assert!(
+            decoded.iter().any(|token| {
+                token.0 == 5 && token.1 == 16 && token.3 == type_index("variable")
+            })
+        );
         let dynamic = type_index("unknownDynamic");
         let unresolved = type_index("unresolvedName");
         assert!(

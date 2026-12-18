@@ -184,7 +184,9 @@ pub fn hover_for_position(snapshot: &DocumentSnapshot, position: LspPosition) ->
         });
         if let Some(metadata) = metadata_for_snapshot(snapshot)
             .into_iter()
-            .find(|metadata| metadata.name == symbol.name)
+            .find(|metadata| {
+                metadata.name == symbol.name && metadata.declaration == symbol.declaration
+            })
         {
             if let Some(current) = text.as_mut() {
                 if let Some(type_name) = metadata.type_name {
@@ -195,6 +197,9 @@ pub fn hover_for_position(snapshot: &DocumentSnapshot, position: LspPosition) ->
                 }
                 if metadata.read_only {
                     current.push_str("\n\nRead-only");
+                }
+                if let Some(documentation) = metadata.documentation {
+                    current.push_str(&format!("\n\n{documentation}"));
                 }
             }
         }
@@ -402,6 +407,45 @@ enamldef Main(Window):
             _ => String::new(),
         };
         assert!(text.contains("One-way binding"));
+    }
+
+    #[test]
+    fn hover_includes_python_and_enaml_object_docstrings() {
+        let source = r#"def calculate(value):
+    """Compute the value from an input."""
+    return value
+
+enamldef Main(Window):
+    """The main application window."""
+    pass
+"#;
+        let snapshot = DocumentSnapshot::new("file:///tmp/Docs.enaml", 99, source);
+        for (position, expected) in [
+            (Position::new(0, 5), "Compute the value from an input."),
+            (Position::new(4, 10), "The main application window."),
+        ] {
+            let hover = hover_for_position(&snapshot, position).unwrap();
+            let text = match hover.contents {
+                tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
+                _ => String::new(),
+            };
+            assert!(text.contains(expected), "{text}");
+        }
+    }
+
+    #[test]
+    fn advanced_template_autoform_instantiation_has_component_hover() {
+        let source = include_str!("../../../examples/templates/advanced.enaml");
+        let snapshot = DocumentSnapshot::new("file:///tmp/advanced.enaml", 1, source);
+        let offset = source.rfind("AutoForm:").unwrap();
+        let position = snapshot.line_index().offset_to_position(offset).unwrap();
+        let hover = hover_for_position(&snapshot, Position::new(position.line, position.character))
+            .expect("AutoForm should resolve in Main");
+        let text = match hover.contents {
+            tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
+            _ => String::new(),
+        };
+        assert!(text.contains("Enaml component"), "{text}");
     }
 
     #[test]

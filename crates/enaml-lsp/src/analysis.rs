@@ -5,7 +5,9 @@ use enaml_parser::Parse;
 use rowan::TextRange;
 
 use crate::parent_scope::{ParentScopeContract, build_parent_scope_contracts};
-use crate::symbol_table::{IndexedToken, SymbolTable, build_symbol_table_for_snapshot_root};
+use crate::symbol_table::{
+    IndexedToken, ScopeKind, SymbolTable, build_symbol_table_for_snapshot_root,
+};
 use crate::symbols::SymbolResolver;
 use crate::syntax::OwnedSyntaxRecord;
 
@@ -112,6 +114,14 @@ impl SnapshotAnalysis {
             .get(&range)
             .and_then(|scope| self.symbol_table.scopes.get(*scope))
             .map(|scope| scope.range)
+    }
+
+    pub fn scope_kind_for_range(&self, range: TextRange) -> Option<ScopeKind> {
+        self.symbol_table
+            .token_scope_by_range
+            .get(&range)
+            .and_then(|scope| self.symbol_table.scopes.get(*scope))
+            .map(|scope| scope.kind)
     }
 
     pub fn is_explicit_self_member(&self, range: TextRange) -> bool {
