@@ -12,6 +12,13 @@ use crate::{
     symbol_table::build_symbol_table,
 };
 
+fn explicit_self_member_at(snapshot: &DocumentSnapshot, offset: usize) -> bool {
+    let Some(prefix) = snapshot.text().get(..offset) else {
+        return false;
+    };
+    prefix.ends_with("self.")
+}
+
 fn lsp_range(index: &LineIndex, range: TextRange) -> Option<LspRange> {
     let start = u32::from(range.start()) as usize;
     let end = u32::from(range.end()) as usize;
@@ -85,7 +92,28 @@ pub fn hover_for_position(snapshot: &DocumentSnapshot, position: LspPosition) ->
     let name = name?;
     let range = lsp_range(&index, token_range)?;
     let table = build_symbol_table(snapshot);
-    let resolution = table.resolve_name(&name, offset as usize);
+    let resolution = if explicit_self_member_at(snapshot, offset as usize) {
+        if table
+            .resolve_explicit_self_member_in_document(snapshot, &name, offset as usize)
+            .is_some()
+        {
+            crate::NameResolution {
+                kind: crate::NameResolutionKind::ImplicitSelf,
+                declaration: table
+                    .resolve_explicit_self_member_in_document(snapshot, &name, offset as usize)
+                    .map(|symbol| symbol.declaration),
+                requirement_owner: None,
+            }
+        } else {
+            crate::NameResolution {
+                kind: crate::NameResolutionKind::Unresolved,
+                declaration: None,
+                requirement_owner: None,
+            }
+        }
+    } else {
+        table.resolve_name(&name, offset as usize)
+    };
 
     let mut text = match resolution.kind {
         crate::NameResolutionKind::ImplicitSelf => "`{name}` is an implicit `self` member.\n\n\
@@ -112,7 +140,13 @@ Declared as an Enaml attribute or event in the enclosing definition."
         }
     };
 
-    if let Some(symbol) = table.resolve(&name, offset as usize) {
+    let explicit_self_member = explicit_self_member_at(snapshot, offset as usize);
+    let resolved_symbol = if explicit_self_member {
+        table.resolve_explicit_self_member_in_document(snapshot, &name, offset as usize)
+    } else {
+        table.resolve(&name, offset as usize)
+    };
+    if let Some(symbol) = resolved_symbol {
         text = format!(
             "{}\n\nKind: {}",
             text,
@@ -220,6 +254,27 @@ mod tests {
     use super::hover_for_position;
     use crate::snapshot::DocumentSnapshot;
     use tower_lsp::lsp_types::Position;
+
+    #[test]
+    fn hover_explicit_self_member_is_not_shadowed_by_local() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Self.enaml",
+            6,
+            r#"enamldef MainView(Window):
+    attr title: str
+    func update(self):
+        title = "local"
+        text << self.title
+"#,
+        );
+        let hover = hover_for_position(&snapshot, Position::new(4, 21)).unwrap();
+        let value = match hover.contents {
+            tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
+            _ => String::new(),
+        };
+        assert!(value.contains("implicit `self` member"));
+        assert!(value.contains("Enaml attribute"));
+    }
 
     #[test]
     fn hover_for_local_and_enaml_attributes() {

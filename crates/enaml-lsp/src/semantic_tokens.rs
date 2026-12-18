@@ -190,6 +190,7 @@ fn is_string(kind: SyntaxKind) -> bool {
 struct SemanticSubtypeContext<'a> {
     analysis: &'a SnapshotAnalysis,
     implicit_member_ranges: HashMap<TextRange, SemanticTokenType>,
+    explicit_self_member_ranges: HashMap<TextRange, SemanticTokenType>,
     ancestor_requirement_ranges: HashSet<TextRange>,
     ancestor_provided_ranges: HashSet<TextRange>,
     unknown_dynamic_ranges: HashSet<TextRange>,
@@ -219,6 +220,7 @@ fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext<'_> {
     let mut unknown_dynamic_ranges = HashSet::new();
     let mut unresolved_ranges = HashSet::new();
     let mut implicit_member_ranges = HashMap::new();
+    let mut explicit_self_member_ranges = HashMap::new();
     let table = build_symbol_table(snapshot);
     for node in snapshot.parse().syntax().descendants() {
         if node.kind() != SyntaxKind::NameExpr {
@@ -241,6 +243,26 @@ fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext<'_> {
                 continue;
             }
             let offset = u32::from(token.text_range().start()) as usize;
+            let explicit_self = snapshot
+                .text()
+                .get(..offset)
+                .is_some_and(|prefix| prefix.ends_with("self."));
+            if explicit_self
+                && let Some(symbol) =
+                    table.resolve_explicit_self_member_in_document(snapshot, token.text(), offset)
+            {
+                let kind = match symbol.kind {
+                    crate::PythonSymbolKind::EnamlAttr => ATTRIBUTE_USE,
+                    crate::PythonSymbolKind::EnamlEvent => EVENT_SUBTYPE,
+                    crate::PythonSymbolKind::EnamlConst => SemanticTokenType::PROPERTY,
+                    crate::PythonSymbolKind::EnamlAlias => ALIAS_SUBTYPE,
+                    crate::PythonSymbolKind::EnamlChild => CHILD_IDENTIFIER,
+                    crate::PythonSymbolKind::EnamlFunction => DECLARATIVE_FUNCTION,
+                    _ => SemanticTokenType::VARIABLE,
+                };
+                explicit_self_member_ranges.insert(token.text_range(), kind);
+                continue;
+            }
             let resolution = table.resolve_name(token.text(), offset);
             match resolution.kind {
                 NameResolutionKind::ImplicitSelf => {
@@ -270,6 +292,7 @@ fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext<'_> {
     SemanticSubtypeContext {
         analysis: snapshot.analysis(),
         implicit_member_ranges,
+        explicit_self_member_ranges,
         ancestor_requirement_ranges,
         ancestor_provided_ranges,
         unknown_dynamic_ranges,
@@ -301,6 +324,9 @@ fn classification(
             }
             if context.ancestor_requirement_ranges.contains(&range) {
                 return Some((ANCESTOR_REQUIREMENT, 0));
+            }
+            if let Some(kind) = context.explicit_self_member_ranges.get(&range) {
+                return Some((kind.clone(), 0));
             }
             if let Some(kind) = context.implicit_member_ranges.get(&range) {
                 return Some((kind.clone(), 0));
@@ -1033,6 +1059,34 @@ def python_shift(left, right):
                         && *length == 5
                         && *kind == type_index("event")
                         && *modifiers == 0
+                })
+        );
+    }
+
+    #[test]
+    fn explicit_self_member_token_is_not_shadowed_by_local() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Self.enaml",
+            20,
+            r#"enamldef MainView(Window):
+    attr title: str
+    func update(self):
+        title = "local"
+        text << self.title
+"#,
+        );
+        let legend = semantic_tokens_legend();
+        let decoded = decode(&snapshot);
+        let attribute_use = legend
+            .token_types
+            .iter()
+            .position(|kind| kind.as_str() == "attributeUse")
+            .unwrap() as u32;
+        assert!(
+            decoded
+                .iter()
+                .any(|(line, _start, length, kind, modifiers)| {
+                    *line == 4 && *length == 5 && *kind == attribute_use && *modifiers == 0
                 })
         );
     }

@@ -9,6 +9,13 @@ use crate::{
 use rowan::NodeOrToken;
 use std::str::FromStr;
 
+fn explicit_self_member_at(snapshot: &DocumentSnapshot, offset: usize) -> bool {
+    let Some(prefix) = snapshot.text().get(..offset) else {
+        return false;
+    };
+    prefix.ends_with("self.")
+}
+
 fn lsp_range(index: &LineIndex, range: TextRange) -> Option<LspRange> {
     let start = u32::from(range.start()) as usize;
     let end = u32::from(range.end()) as usize;
@@ -42,7 +49,6 @@ pub fn definition_for_position(
     let root = snapshot.parse().syntax();
 
     let mut name = None;
-    let mut token_range = None;
     for element in root.descendants_with_tokens() {
         let token = match element {
             NodeOrToken::Token(token) => token,
@@ -54,15 +60,18 @@ pub fn definition_for_position(
         let range = token.text_range();
         if u32::from(range.start()) <= offset && offset <= u32::from(range.end()) {
             name = Some(token.text().to_string());
-            token_range = Some(range);
             break;
         }
     }
     let name = name?;
-    let _ = token_range?;
 
     let table = build_symbol_table(snapshot);
-    if let Some(symbol) = table.resolve(&name, offset as usize) {
+    let resolved_symbol = if explicit_self_member_at(snapshot, offset as usize) {
+        table.resolve_explicit_self_member_in_document(snapshot, &name, offset as usize)
+    } else {
+        table.resolve(&name, offset as usize)
+    };
+    if let Some(symbol) = resolved_symbol {
         let range = lsp_range(&index, symbol.declaration)?;
         return Some(Location { uri, range });
     }
@@ -94,6 +103,23 @@ mod tests {
     use super::definition_for_position;
     use crate::snapshot::DocumentSnapshot;
     use tower_lsp::lsp_types::Position;
+
+    #[test]
+    fn explicit_self_definition_is_not_redirected_to_lexical_local() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Self.enaml",
+            6,
+            r#"enamldef MainView(Window):
+    attr title: str
+    func update(self):
+        title = "local"
+        text << self.title
+"#,
+        );
+        let location = definition_for_position(&snapshot, Position::new(4, 21)).unwrap();
+        assert_eq!(location.range.start.line, 1);
+        assert_eq!(location.range.start.character, 9);
+    }
 
     #[test]
     fn local_definition_links_to_declaration() {

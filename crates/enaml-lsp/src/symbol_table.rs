@@ -140,6 +140,108 @@ impl SymbolTable {
         self.resolve(member, offset)
     }
 
+    pub fn resolve_explicit_self_member(
+        &self,
+        member: &str,
+        offset: usize,
+    ) -> Option<&SymbolTableSymbol> {
+        let offset = u32::try_from(offset).ok()?;
+        let mut scope = self.scope_at(rowan::TextSize::from(offset))?;
+        loop {
+            if let Some(symbol_indexes) =
+                self.symbols_by_scope_name.get(&(scope, member.to_string()))
+                && let Some(symbol_index) = symbol_indexes.iter().rev().find(|symbol_index| {
+                    let symbol = &self.symbols[**symbol_index];
+                    u32::from(symbol.declaration.start()) <= offset
+                        && matches!(
+                            symbol.kind,
+                            PythonSymbolKind::EnamlAttr
+                                | PythonSymbolKind::EnamlEvent
+                                | PythonSymbolKind::EnamlConst
+                                | PythonSymbolKind::EnamlAlias
+                                | PythonSymbolKind::EnamlChild
+                                | PythonSymbolKind::EnamlFunction
+                        )
+                })
+            {
+                return Some(&self.symbols[*symbol_index]);
+            }
+            let parent = self.scopes[scope].parent?;
+            scope = parent;
+        }
+    }
+
+    pub fn resolve_explicit_self_member_in_document(
+        &self,
+        snapshot: &DocumentSnapshot,
+        member: &str,
+        offset: usize,
+    ) -> Option<&SymbolTableSymbol> {
+        if let Some(symbol) = self.resolve_explicit_self_member(member, offset) {
+            return Some(symbol);
+        }
+        let offset_size = u32::try_from(offset).ok()?;
+        let root = snapshot.parse().syntax();
+        let mut current = root
+            .descendants()
+            .filter(|node| node.kind() == SyntaxKind::EnamlDef)
+            .find(|node| {
+                node.text_range()
+                    .contains(rowan::TextSize::from(offset_size))
+            })?;
+        loop {
+            let mut base_name = None;
+            let mut saw_name = false;
+            let mut header_done = false;
+            for element in current.children_with_tokens() {
+                let token = match element {
+                    NodeOrToken::Token(token) => token,
+                    NodeOrToken::Node(_) => continue,
+                };
+                if token.text() == "enamldef" {
+                    saw_name = true;
+                    continue;
+                }
+                if saw_name
+                    && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+                    && !header_done
+                {
+                    header_done = true;
+                    continue;
+                }
+                if header_done && token.kind() == SyntaxKind::LParen {
+                    continue;
+                }
+                if header_done && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
+                    base_name = Some(token.text().to_string());
+                    break;
+                }
+            }
+            let base_name = base_name?;
+            let base = root
+                .descendants()
+                .filter(|node| node.kind() == SyntaxKind::EnamlDef)
+                .find(|node| direct_name(node).is_some_and(|(name, _)| name == base_name))?;
+            for symbol in &self.symbols {
+                if symbol.name == member
+                    && matches!(
+                        symbol.kind,
+                        PythonSymbolKind::EnamlAttr
+                            | PythonSymbolKind::EnamlEvent
+                            | PythonSymbolKind::EnamlConst
+                            | PythonSymbolKind::EnamlAlias
+                            | PythonSymbolKind::EnamlChild
+                            | PythonSymbolKind::EnamlFunction
+                    )
+                    && base.text_range().contains_range(symbol.declaration)
+                {
+                    return Some(symbol);
+                }
+            }
+            current = base;
+        }
+    }
+
     pub fn resolve_name(&self, name: &str, offset: usize) -> NameResolution {
         if let Some(symbol) = self.resolve(name, offset) {
             let kind = match symbol.kind {
@@ -1231,6 +1333,55 @@ enamldef MainWindow(Window):
                 .filter(|symbol| { symbol.kind == PythonSymbolKind::GeneratedId })
                 .count()
                 == 1
+        );
+    }
+
+    #[test]
+    fn explicit_self_member_resolves_inherited_enaml_member() {
+        let source = r#"enamldef BaseWindow(Window):
+    attr inherited_title: str
+
+enamldef ChildWindow(BaseWindow):
+    func update(self):
+        print(self.inherited_title)
+"#;
+        let snapshot = DocumentSnapshot::new("file:///tmp/M23Inherited.enaml", 1, source);
+        let table = build_symbol_table(&snapshot);
+        let offset = source.find("self.inherited_title").unwrap() + "self.".len();
+        let member =
+            table.resolve_explicit_self_member_in_document(&snapshot, "inherited_title", offset);
+        assert!(member.is_some());
+        assert_eq!(member.unwrap().kind, PythonSymbolKind::EnamlAttr);
+    }
+
+    #[test]
+    fn explicit_self_member_is_not_shadowed_by_lexical_local() {
+        let source = r#"enamldef MainView(Window):
+    attr title: str
+    func update(self):
+        title = "local"
+        print(self.title)
+        print(title)
+        print(self.missing)
+"#;
+        let snapshot = DocumentSnapshot::new("file:///tmp/M23.enaml", 1, source);
+        let table = build_symbol_table(&snapshot);
+
+        let explicit_offset = source.find("self.title").unwrap() + "self.".len();
+        let explicit = table
+            .resolve_explicit_self_member("title", explicit_offset)
+            .unwrap();
+        assert_eq!(explicit.kind, PythonSymbolKind::EnamlAttr);
+
+        let implicit_offset = source.rfind("print(title)").unwrap() + "print(".len();
+        let implicit = table.resolve("title", implicit_offset).unwrap();
+        assert_eq!(implicit.kind, PythonSymbolKind::Assignment);
+
+        let missing_offset = source.find("self.missing").unwrap() + "self.".len();
+        assert!(
+            table
+                .resolve_explicit_self_member("missing", missing_offset)
+                .is_none()
         );
     }
 
