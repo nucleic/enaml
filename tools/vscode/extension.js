@@ -45,6 +45,12 @@ async function stopCurrentClient(generation) {
     lifecycle.beginStop(generation);
     try {
         await client.stop();
+    } catch (error) {
+        logMessage(`Failed to stop enaml-lsp cleanly: ${String(error)}`);
+        try {
+            client.dispose();
+        } catch (_) {
+        }
     } finally {
         if (languageClient === client) {
             languageClient = null;
