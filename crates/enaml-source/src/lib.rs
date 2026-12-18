@@ -1,5 +1,6 @@
 use enaml_syntax::{SyntaxKind, SyntaxNode};
 use rowan::{NodeOrToken, TextRange, TextSize};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LineColumn {
@@ -21,13 +22,17 @@ pub struct Utf16Range {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceMap {
-    text: String,
+    text: Arc<String>,
     line_starts: Vec<usize>,
 }
 
 impl SourceMap {
     pub fn new(text: impl Into<String>) -> Self {
-        let text = text.into();
+        let text = Arc::new(text.into());
+        Self::from_arc(text)
+    }
+
+    pub fn from_arc(text: Arc<String>) -> Self {
         let mut line_starts = vec![0];
         let mut offset = 0usize;
         let bytes = text.as_bytes();
@@ -62,7 +67,7 @@ impl SourceMap {
     }
 
     pub fn text(&self) -> &str {
-        &self.text
+        self.text.as_str()
     }
 
     pub fn line_count(&self) -> usize {
