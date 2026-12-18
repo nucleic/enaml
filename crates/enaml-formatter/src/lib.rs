@@ -1,5 +1,6 @@
 mod error;
 mod options;
+mod printer;
 
 pub use error::FormatError;
 pub use options::FormatOptions;
@@ -21,16 +22,28 @@ impl FormattedSource {
 
 pub fn format_source(
     source: &str,
-    _options: &FormatOptions,
+    options: &FormatOptions,
 ) -> Result<FormattedSource, FormatError> {
     let parsed = enaml_parser::parse(source);
     if parsed.has_errors() {
         return Err(FormatError::syntax(parsed.diagnostics()));
     }
 
+    let mut printer = printer::TokenPrinter::new(options);
+    for token in parsed
+        .syntax()
+        .descendants_with_tokens()
+        .filter_map(rowan_token)
+    {
+        printer.token(token);
+    }
     Ok(FormattedSource {
-        text: parsed.text(),
+        text: printer.finish(),
     })
+}
+
+fn rowan_token(element: enaml_syntax::SyntaxElement) -> Option<enaml_syntax::SyntaxToken> {
+    element.into_token()
 }
 
 pub fn format(source: &str) -> Result<String, FormatError> {
@@ -42,9 +55,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn valid_source_is_lossless_without_layout_rules() {
+    fn spaces_are_normalized() {
         let source = "value=1\n";
-        assert_eq!(format(source).unwrap(), source);
+        assert_eq!(format(source).unwrap(), "value = 1\n");
     }
 
     #[test]
@@ -52,5 +65,14 @@ mod tests {
         let error = format("if value\n    pass\n").unwrap_err();
         assert!(!error.diagnostics().is_empty());
         assert!(!error.to_string().is_empty());
+    }
+
+    #[test]
+    fn python_expressions_are_normalized() {
+        let source = "result = values[index:limit]+func(a=1,*args)\n";
+        assert_eq!(
+            format(source).unwrap(),
+            "result = values[index:limit] + func(a=1, *args)\n"
+        );
     }
 }
