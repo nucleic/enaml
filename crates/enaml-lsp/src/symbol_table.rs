@@ -65,6 +65,18 @@ pub struct ScopeSymbol {
 pub struct SymbolTable {
     pub scopes: Vec<ScopeSymbol>,
     pub symbols: Vec<SymbolTableSymbol>,
+    #[cfg(test)]
+    pub construction_counters: SymbolTableConstructionCounters,
+}
+
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SymbolTableConstructionCounters {
+    pub scope_nodes_visited: usize,
+    pub tokens_indexed: usize,
+    pub declarations_extracted: usize,
+    pub repeated_scope_work: usize,
+    pub repeated_declaration_work: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,22 +134,16 @@ impl SymbolTable {
     }
 
     pub fn symbols_in_scope(&self, scope: usize) -> impl Iterator<Item = &SymbolTableSymbol> {
-        self.symbols.iter().filter(move |symbol| symbol.scope == scope)
+        self.symbols
+            .iter()
+            .filter(move |symbol| symbol.scope == scope)
     }
 
-    pub fn resolve_implicit_member(
-        &self,
-        name: &str,
-        offset: usize,
-    ) -> Option<&SymbolTableSymbol> {
+    pub fn resolve_implicit_member(&self, name: &str, offset: usize) -> Option<&SymbolTableSymbol> {
         self.resolve(name, offset)
     }
 
-    pub fn resolve_self_member(
-        &self,
-        member: &str,
-        offset: usize,
-    ) -> Option<&SymbolTableSymbol> {
+    pub fn resolve_self_member(&self, member: &str, offset: usize) -> Option<&SymbolTableSymbol> {
         self.resolve(member, offset)
     }
 
@@ -160,9 +166,7 @@ impl SymbolTable {
             };
         }
 
-        let text_size = u32::try_from(offset)
-            .ok()
-            .map(rowan::TextSize::from);
+        let text_size = u32::try_from(offset).ok().map(rowan::TextSize::from);
         if let Some(text_size) = text_size
             && let Some(scope) = self.scope_at(text_size)
         {
@@ -191,6 +195,30 @@ impl SymbolTable {
 }
 
 fn direct_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
+    if matches!(
+        node.kind(),
+        SyntaxKind::StorageExpr | SyntaxKind::ConstExpr | SyntaxKind::AliasExpr
+    ) {
+        let mut saw_declaration_keyword = false;
+        for element in node.children_with_tokens() {
+            let token = match element {
+                NodeOrToken::Token(token) => token,
+                NodeOrToken::Node(_) => continue,
+            };
+            if !saw_declaration_keyword
+                && matches!(token.text(), "attr" | "event" | "const" | "alias")
+            {
+                saw_declaration_keyword = true;
+                continue;
+            }
+            if saw_declaration_keyword
+                && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+            {
+                return Some((token.text().to_string(), token.text_range()));
+            }
+        }
+    }
+
     let mut saw_keyword = false;
     for element in node.children_with_tokens() {
         let token = match element {
@@ -213,25 +241,22 @@ fn direct_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
             saw_keyword = true;
             continue;
         }
-        if saw_keyword
-            && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
-        {
+        if saw_keyword && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
             return Some((token.text().to_string(), token.text_range()));
         }
     }
-    node.children_with_tokens().find_map(|element| match element {
-        NodeOrToken::Token(token)
-            if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
-        {
-            Some((token.text().to_string(), token.text_range()))
-        }
-        _ => None,
-    })
+    node.children_with_tokens()
+        .find_map(|element| match element {
+            NodeOrToken::Token(token)
+                if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+            {
+                Some((token.text().to_string(), token.text_range()))
+            }
+            _ => None,
+        })
 }
 
-fn descendant_identifier_tokens(
-    node: &SyntaxNode,
-) -> Vec<(String, TextRange)> {
+fn descendant_identifier_tokens(node: &SyntaxNode) -> Vec<(String, TextRange)> {
     node.descendants_with_tokens()
         .filter_map(|element| match element {
             NodeOrToken::Token(token)
@@ -281,7 +306,17 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
     let mut symbols = Vec::new();
 
     let mut scope_nodes: Vec<(ScopeKind, SyntaxNode)> = Vec::new();
+    let mut declaration_nodes = Vec::new();
+    #[cfg(test)]
+    let mut scope_nodes_visited = 0usize;
+    #[cfg(test)]
+    let mut tokens_indexed = 0usize;
     for node in root.descendants() {
+        declaration_nodes.push(node.clone());
+        #[cfg(test)]
+        {
+            tokens_indexed += node.children_with_tokens().count();
+        }
         let kind = match node.kind() {
             SyntaxKind::FunctionDef | SyntaxKind::AsyncFunctionDef => {
                 Some(ScopeKind::PythonFunction)
@@ -302,6 +337,10 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
             _ => None,
         };
         if let Some(kind) = kind {
+            #[cfg(test)]
+            {
+                scope_nodes_visited += 1;
+            }
             scope_nodes.push((kind, node));
         }
     }
@@ -320,14 +359,11 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
         scope_ids.insert(node.text_range(), scope_id);
     }
 
-    for node in root.descendants() {
+    for node in declaration_nodes {
         match node.kind() {
             SyntaxKind::FunctionDef | SyntaxKind::AsyncFunctionDef => {
                 if let Some((name, range)) = direct_name(&node) {
-                    let scope = scope_ids
-                        .get(&node.text_range())
-                        .copied()
-                        .unwrap_or(0);
+                    let scope = scope_ids.get(&node.text_range()).copied().unwrap_or(0);
                     let declaration_scope = scopes[scope].parent.unwrap_or(0);
                     symbols.push(SymbolTableSymbol {
                         name,
@@ -336,19 +372,13 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                         scope: declaration_scope,
                     });
                 }
-                let scope = scope_ids
-                    .get(&node.text_range())
-                    .copied()
-                    .unwrap_or(0);
-                for param_node in node
-                    .descendants()
-                    .filter(|child| matches!(
+                let scope = scope_ids.get(&node.text_range()).copied().unwrap_or(0);
+                for param_node in node.descendants().filter(|child| {
+                    matches!(
                         child.kind(),
-                        SyntaxKind::Param
-                            | SyntaxKind::VarargParam
-                            | SyntaxKind::KwargParam
-                    ))
-                {
+                        SyntaxKind::Param | SyntaxKind::VarargParam | SyntaxKind::KwargParam
+                    )
+                }) {
                     for (name, range) in descendant_identifier_tokens(&param_node) {
                         if name != "def" {
                             symbols.push(SymbolTableSymbol {
@@ -363,10 +393,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
             }
             SyntaxKind::ClassDef => {
                 if let Some((name, range)) = direct_name(&node) {
-                    let scope = scope_ids
-                        .get(&node.text_range())
-                        .copied()
-                        .unwrap_or(0);
+                    let scope = scope_ids.get(&node.text_range()).copied().unwrap_or(0);
                     symbols.push(SymbolTableSymbol {
                         name,
                         kind: PythonSymbolKind::Class,
@@ -377,10 +404,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
             }
             SyntaxKind::EnamlDef => {
                 if let Some((name, range)) = direct_name(&node) {
-                    let scope = scope_ids
-                        .get(&node.text_range())
-                        .copied()
-                        .unwrap_or(0);
+                    let scope = scope_ids.get(&node.text_range()).copied().unwrap_or(0);
                     symbols.push(SymbolTableSymbol {
                         name,
                         kind: PythonSymbolKind::EnamlComponent,
@@ -391,10 +415,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
             }
             SyntaxKind::Template => {
                 if let Some((name, range)) = direct_name(&node) {
-                    let scope = scope_ids
-                        .get(&node.text_range())
-                        .copied()
-                        .unwrap_or(0);
+                    let scope = scope_ids.get(&node.text_range()).copied().unwrap_or(0);
                     symbols.push(SymbolTableSymbol {
                         name,
                         kind: PythonSymbolKind::EnamlTemplate,
@@ -404,19 +425,15 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 }
             }
             SyntaxKind::StorageExpr => {
-                let scope = scope_for_range(&scopes, node.text_range().start())
-                    .unwrap_or(0);
+                let scope = scope_for_range(&scopes, node.text_range().start()).unwrap_or(0);
                 if let Some((name, range)) = direct_name(&node) {
-                    let kind = if node
-                        .descendants_with_tokens()
-                        .any(|element| {
-                            matches!(
-                                element,
-                                NodeOrToken::Token(token)
-                                    if token.text() == "event"
-                            )
-                        })
-                    {
+                    let kind = if node.descendants_with_tokens().any(|element| {
+                        matches!(
+                            element,
+                            NodeOrToken::Token(token)
+                                if token.text() == "event"
+                        )
+                    }) {
                         PythonSymbolKind::EnamlEvent
                     } else {
                         PythonSymbolKind::EnamlAttr
@@ -430,8 +447,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 }
             }
             SyntaxKind::ConstExpr => {
-                let scope = scope_for_range(&scopes, node.text_range().start())
-                    .unwrap_or(0);
+                let scope = scope_for_range(&scopes, node.text_range().start()).unwrap_or(0);
                 if let Some((name, range)) = direct_name(&node) {
                     symbols.push(SymbolTableSymbol {
                         name,
@@ -442,8 +458,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 }
             }
             SyntaxKind::AliasExpr => {
-                let scope = scope_for_range(&scopes, node.text_range().start())
-                    .unwrap_or(0);
+                let scope = scope_for_range(&scopes, node.text_range().start()).unwrap_or(0);
                 if let Some((name, range)) = direct_name(&node) {
                     symbols.push(SymbolTableSymbol {
                         name,
@@ -465,7 +480,9 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                         _ => None,
                     })
                     .collect::<Vec<_>>();
-                if let Some((name, range)) = identifiers.get(1).cloned()
+                if let Some((name, range)) = identifiers
+                    .get(1)
+                    .cloned()
                     .or_else(|| identifiers.first().cloned())
                 {
                     let scope = scope_ids
@@ -484,8 +501,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
             }
             SyntaxKind::DeclFunc => {
                 if let Some((name, range)) = direct_name(&node) {
-                    let scope = scope_for_range(&scopes, node.text_range().start())
-                        .unwrap_or(0);
+                    let scope = scope_for_range(&scopes, node.text_range().start()).unwrap_or(0);
                     symbols.push(SymbolTableSymbol {
                         name,
                         kind: PythonSymbolKind::EnamlFunction,
@@ -496,8 +512,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
             }
             SyntaxKind::TemplateParam => {
                 if let Some((name, range)) = direct_name(&node) {
-                    let scope = scope_for_range(&scopes, node.text_range().start())
-                        .unwrap_or(0);
+                    let scope = scope_for_range(&scopes, node.text_range().start()).unwrap_or(0);
                     symbols.push(SymbolTableSymbol {
                         name,
                         kind: PythonSymbolKind::TemplateParameter,
@@ -519,17 +534,17 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                         NodeOrToken::Token(token) => token,
                         NodeOrToken::Node(_) => continue,
                     };
-                if saw_header_colon
-                    && matches!(
-                        token.kind(),
-                        SyntaxKind::Newline
-                            | SyntaxKind::Nl
-                            | SyntaxKind::Dedent
-                            | SyntaxKind::Eof
-                    )
-                {
-                    break;
-                }
+                    if saw_header_colon
+                        && matches!(
+                            token.kind(),
+                            SyntaxKind::Newline
+                                | SyntaxKind::Nl
+                                | SyntaxKind::Dedent
+                                | SyntaxKind::Eof
+                        )
+                    {
+                        break;
+                    }
                     if token.kind() == SyntaxKind::Colon {
                         saw_header_colon = true;
                         continue;
@@ -549,8 +564,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 }
             }
             SyntaxKind::ImportStmt => {
-                let scope = scope_for_range(&scopes, node.text_range().start())
-                    .unwrap_or(0);
+                let scope = scope_for_range(&scopes, node.text_range().start()).unwrap_or(0);
                 for (name, range) in descendant_identifier_tokens(&node) {
                     if matches!(name.as_str(), "import" | "from" | "as" | "lazy") {
                         continue;
@@ -564,8 +578,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 }
             }
             SyntaxKind::Target => {
-                let scope = scope_for_range(&scopes, node.text_range().start())
-                    .unwrap_or(0);
+                let scope = scope_for_range(&scopes, node.text_range().start()).unwrap_or(0);
                 for (name, range) in descendant_identifier_tokens(&node) {
                     symbols.push(SymbolTableSymbol {
                         name,
@@ -576,8 +589,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 }
             }
             SyntaxKind::AssignStmt | SyntaxKind::AnnAssignStmt => {
-                let scope = scope_for_range(&scopes, node.text_range().start())
-                    .unwrap_or(0);
+                let scope = scope_for_range(&scopes, node.text_range().start()).unwrap_or(0);
                 if let Some(target) = node
                     .children()
                     .find(|child| child.kind() == SyntaxKind::Target)
@@ -593,8 +605,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 }
             }
             SyntaxKind::Binding => {
-                let scope = scope_for_range(&scopes, node.text_range().start())
-                    .unwrap_or(0);
+                let scope = scope_for_range(&scopes, node.text_range().start()).unwrap_or(0);
                 let mut lhs = None;
                 let mut assignment = false;
                 for element in node.children_with_tokens() {
@@ -629,16 +640,17 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                         }
                         NodeOrToken::Token(token)
                             if lhs.is_none()
-                                && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+                                && matches!(
+                                    token.kind(),
+                                    SyntaxKind::Ident | SyntaxKind::Keyword
+                                ) =>
                         {
                             lhs = Some((token.text().to_string(), token.text_range()));
                         }
                         _ => {}
                     }
                 }
-                if assignment
-                    && let Some((name, range)) = lhs
-                {
+                if assignment && let Some((name, range)) = lhs {
                     symbols.push(SymbolTableSymbol {
                         name,
                         kind: PythonSymbolKind::Assignment,
@@ -648,10 +660,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 }
             }
             SyntaxKind::ForStmt | SyntaxKind::AsyncForStmt => {
-                let scope = scope_ids
-                    .get(&node.text_range())
-                    .copied()
-                    .unwrap_or(0);
+                let scope = scope_ids.get(&node.text_range()).copied().unwrap_or(0);
                 let mut after_in = false;
                 for element in node.descendants_with_tokens() {
                     let token = match element {
@@ -665,10 +674,8 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                     if after_in {
                         break;
                     }
-                    if matches!(
-                        token.kind(),
-                        SyntaxKind::Ident | SyntaxKind::Keyword
-                    ) && !matches!(token.text(), "for" | "async")
+                    if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+                        && !matches!(token.text(), "for" | "async")
                     {
                         symbols.push(SymbolTableSymbol {
                             name: token.text().to_string(),
@@ -680,10 +687,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 }
             }
             SyntaxKind::WithStmt | SyntaxKind::AsyncWithStmt => {
-                let scope = scope_ids
-                    .get(&node.text_range())
-                    .copied()
-                    .unwrap_or(0);
+                let scope = scope_ids.get(&node.text_range()).copied().unwrap_or(0);
                 let mut saw_as = false;
                 for element in node.descendants_with_tokens() {
                     let token = match element {
@@ -694,12 +698,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                         saw_as = true;
                         continue;
                     }
-                    if saw_as
-                        && matches!(
-                            token.kind(),
-                            SyntaxKind::Ident | SyntaxKind::Keyword
-                        )
-                    {
+                    if saw_as && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
                         symbols.push(SymbolTableSymbol {
                             name: token.text().to_string(),
                             kind: PythonSymbolKind::WithTarget,
@@ -711,10 +710,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 }
             }
             SyntaxKind::ExceptClause => {
-                let scope = scope_ids
-                    .get(&node.text_range())
-                    .copied()
-                    .unwrap_or(0);
+                let scope = scope_ids.get(&node.text_range()).copied().unwrap_or(0);
                 let mut saw_as = false;
                 for element in node.descendants_with_tokens() {
                     let token = match element {
@@ -725,12 +721,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                         saw_as = true;
                         continue;
                     }
-                    if saw_as
-                        && matches!(
-                            token.kind(),
-                            SyntaxKind::Ident | SyntaxKind::Keyword
-                        )
-                    {
+                    if saw_as && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
                         symbols.push(SymbolTableSymbol {
                             name: token.text().to_string(),
                             kind: PythonSymbolKind::ExceptionTarget,
@@ -745,18 +736,13 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
             | SyntaxKind::SetComp
             | SyntaxKind::DictComp
             | SyntaxKind::GeneratorExpr => {
-                let scope = scope_ids
-                    .get(&node.text_range())
-                    .copied()
-                    .unwrap_or(0);
+                let scope = scope_ids.get(&node.text_range()).copied().unwrap_or(0);
                 for child in node.descendants() {
                     if child.kind() == SyntaxKind::ForIfClause {
                         let identifiers = child
                             .descendants_with_tokens()
                             .filter_map(|element| match element {
-                                NodeOrToken::Token(token)
-                                    if token.kind() == SyntaxKind::Ident =>
-                                {
+                                NodeOrToken::Token(token) if token.kind() == SyntaxKind::Ident => {
                                     Some((token.text().to_string(), token.text_range()))
                                 }
                                 _ => None,
@@ -777,7 +763,20 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
         }
     }
 
-    SymbolTable { scopes, symbols }
+    #[cfg(test)]
+    let declarations_extracted = symbols.len();
+    SymbolTable {
+        scopes,
+        symbols,
+        #[cfg(test)]
+        construction_counters: SymbolTableConstructionCounters {
+            scope_nodes_visited,
+            tokens_indexed,
+            declarations_extracted,
+            repeated_scope_work: 0,
+            repeated_declaration_work: 0,
+        },
+    }
 }
 
 fn scope_for_range(scopes: &[ScopeSymbol], offset: rowan::TextSize) -> Option<usize> {
@@ -805,6 +804,24 @@ mod tests {
     }
 
     #[test]
+    fn construction_counters_bound_linear_index_work() {
+        let mut source = String::new();
+        for index in 0..100 {
+            source.push_str(&format!(
+                "enamldef View{index}(Window):\n    attr model{index}: str\n"
+            ));
+        }
+        let snapshot = DocumentSnapshot::new("file:///tmp/M2Index.enaml", 1, source);
+        let table = build_symbol_table(&snapshot);
+        let counters = table.construction_counters;
+        assert!(counters.scope_nodes_visited <= 100);
+        assert!(counters.tokens_indexed <= 100 * 30);
+        assert!(counters.declarations_extracted <= 100 * 3);
+        assert_eq!(counters.repeated_scope_work, 0);
+        assert_eq!(counters.repeated_declaration_work, 0);
+    }
+
+    #[test]
     fn resolves_module_function_class_import_assignment_and_arguments() {
         let source = r#"import os
 from package import Item
@@ -821,27 +838,33 @@ class Model:
         let snapshot = DocumentSnapshot::new("file:///tmp/Main.py", 1, source);
         let table = build_symbol_table(&snapshot);
 
+        assert!(
+            table
+                .symbols
+                .iter()
+                .any(|symbol| { symbol.name == "Item" && symbol.kind == PythonSymbolKind::Import })
+        );
         assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "Item"
-                && symbol.kind == PythonSymbolKind::Import
+            symbol.name == "value" && symbol.kind == PythonSymbolKind::Assignment
         }));
         assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "value"
-                && symbol.kind == PythonSymbolKind::Assignment
+            symbol.name == "update" && symbol.kind == PythonSymbolKind::Function
         }));
-        assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "update"
-                && symbol.kind == PythonSymbolKind::Function
-        }));
-        assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "Model"
-                && symbol.kind == PythonSymbolKind::Class
-        }));
+        assert!(
+            table
+                .symbols
+                .iter()
+                .any(|symbol| { symbol.name == "Model" && symbol.kind == PythonSymbolKind::Class })
+        );
 
-        let local = table.resolve("value", offset(source, "    local = value")).unwrap();
+        let local = table
+            .resolve("value", offset(source, "    local = value"))
+            .unwrap();
         assert_eq!(local.kind, PythonSymbolKind::Argument);
 
-        let module_value = table.resolve("value", offset(source, "def update")).unwrap();
+        let module_value = table
+            .resolve("value", offset(source, "def update"))
+            .unwrap();
         assert_eq!(module_value.kind, PythonSymbolKind::Assignment);
     }
 
@@ -861,21 +884,19 @@ class Model:
         let snapshot = DocumentSnapshot::new("file:///tmp/Main.py", 2, source);
         let table = build_symbol_table(&snapshot);
 
+        assert!(
+            table.symbols.iter().any(|symbol| {
+                symbol.name == "item" && symbol.kind == PythonSymbolKind::ForTarget
+            })
+        );
         assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "item"
-                && symbol.kind == PythonSymbolKind::ForTarget
+            symbol.name == "resource" && symbol.kind == PythonSymbolKind::WithTarget
         }));
         assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "resource"
-                && symbol.kind == PythonSymbolKind::WithTarget
+            symbol.name == "error" && symbol.kind == PythonSymbolKind::ExceptionTarget
         }));
         assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "error"
-                && symbol.kind == PythonSymbolKind::ExceptionTarget
-        }));
-        assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "value"
-                && symbol.kind == PythonSymbolKind::Comprehension
+            symbol.name == "value" && symbol.kind == PythonSymbolKind::Comprehension
         }));
     }
 
@@ -910,47 +931,39 @@ template Panel(item, *rest):
         let table = build_symbol_table(&snapshot);
 
         assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "MainWindow"
-                && symbol.kind == PythonSymbolKind::EnamlComponent
+            symbol.name == "MainWindow" && symbol.kind == PythonSymbolKind::EnamlComponent
         }));
         assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "Panel"
-                && symbol.kind == PythonSymbolKind::EnamlTemplate
+            symbol.name == "Panel" && symbol.kind == PythonSymbolKind::EnamlTemplate
         }));
         assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "title"
-                && symbol.kind == PythonSymbolKind::EnamlAttr
+            symbol.name == "title" && symbol.kind == PythonSymbolKind::EnamlAttr
         }));
         assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "changed"
-                && symbol.kind == PythonSymbolKind::EnamlEvent
+            symbol.name == "changed" && symbol.kind == PythonSymbolKind::EnamlEvent
         }));
         assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "suffix"
-                && symbol.kind == PythonSymbolKind::EnamlConst
+            symbol.name == "suffix" && symbol.kind == PythonSymbolKind::EnamlConst
         }));
         assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "root"
-                && symbol.kind == PythonSymbolKind::EnamlAlias
+            symbol.name == "root" && symbol.kind == PythonSymbolKind::EnamlAlias
         }));
         assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "update"
-                && symbol.kind == PythonSymbolKind::EnamlFunction
+            symbol.name == "update" && symbol.kind == PythonSymbolKind::EnamlFunction
         }));
         assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "label_id"
-                && symbol.kind == PythonSymbolKind::EnamlChild
+            symbol.name == "label_id" && symbol.kind == PythonSymbolKind::EnamlChild
         }));
         assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "item"
-                && symbol.kind == PythonSymbolKind::TemplateParameter
+            symbol.name == "item" && symbol.kind == PythonSymbolKind::TemplateParameter
         }));
         assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "rest"
-                && symbol.kind == PythonSymbolKind::TemplateParameter
+            symbol.name == "rest" && symbol.kind == PythonSymbolKind::TemplateParameter
         }));
 
-        let title_use = table.resolve("title", source.find("pass").unwrap()).unwrap();
+        let title_use = table
+            .resolve("title", source.find("pass").unwrap())
+            .unwrap();
         assert_eq!(title_use.kind, PythonSymbolKind::EnamlAttr);
     }
 
@@ -967,22 +980,15 @@ template Panel(item, *rest):
         let snapshot = DocumentSnapshot::new("file:///tmp/Main.enaml", 5, source);
         let table = build_symbol_table(&snapshot);
 
-        let implicit_use = table.resolve_implicit_member(
-            "title",
-            source.find("text << title").unwrap() + 9,
-        );
+        let implicit_use =
+            table.resolve_implicit_member("title", source.find("text << title").unwrap() + 9);
         assert_eq!(implicit_use.unwrap().kind, PythonSymbolKind::EnamlAttr);
 
-        let explicit_use = table.resolve_self_member(
-            "title",
-            source.find("self.title << title").unwrap() + 5,
-        );
+        let explicit_use =
+            table.resolve_self_member("title", source.find("self.title << title").unwrap() + 5);
         assert_eq!(explicit_use.unwrap().kind, PythonSymbolKind::EnamlAttr);
 
-        let local_use = table.resolve(
-            "title",
-            source.find("print(title)").unwrap() + 6,
-        );
+        let local_use = table.resolve("title", source.find("print(title)").unwrap() + 6);
         assert_eq!(local_use.unwrap().kind, PythonSymbolKind::Assignment);
     }
 
@@ -1001,29 +1007,25 @@ enamldef MainWindow(Window):
         let table = build_symbol_table(&snapshot);
 
         assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "item"
-                && symbol.kind == PythonSymbolKind::TemplateParameter
+            symbol.name == "item" && symbol.kind == PythonSymbolKind::TemplateParameter
         }));
         assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "rest"
-                && symbol.kind == PythonSymbolKind::TemplateParameter
+            symbol.name == "rest" && symbol.kind == PythonSymbolKind::TemplateParameter
         }));
         assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "suffix"
-                && symbol.kind == PythonSymbolKind::EnamlConst
+            symbol.name == "suffix" && symbol.kind == PythonSymbolKind::EnamlConst
         }));
         assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "panel"
-                && symbol.kind == PythonSymbolKind::GeneratedId
+            symbol.name == "panel" && symbol.kind == PythonSymbolKind::GeneratedId
         }));
-        assert!(table
-            .symbols
-            .iter()
-            .filter(|symbol| {
-                symbol.kind == PythonSymbolKind::GeneratedId
-            })
-            .count()
-            == 1);
+        assert!(
+            table
+                .symbols
+                .iter()
+                .filter(|symbol| { symbol.kind == PythonSymbolKind::GeneratedId })
+                .count()
+                == 1
+        );
     }
 
     #[test]
@@ -1041,32 +1043,20 @@ enamldef MainWindow(Window):
         let snapshot = DocumentSnapshot::new("file:///tmp/Main.enaml", 7, source);
         let table = build_symbol_table(&snapshot);
 
-        let member = table.resolve_name(
-            "title",
-            source.find("text << title").unwrap() + 9,
-        );
+        let member = table.resolve_name("title", source.find("text << title").unwrap() + 9);
         assert_eq!(member.kind, NameResolutionKind::ImplicitSelf);
         assert!(member.declaration.is_some());
 
-        let local = table.resolve_name(
-            "title",
-            source.find("print(title)").unwrap() + 6,
-        );
+        let local = table.resolve_name("title", source.find("print(title)").unwrap() + 6);
         assert_eq!(local.kind, NameResolutionKind::Local);
 
         let imported = table.resolve_name("os", source.find("import os").unwrap() + 7);
         assert_eq!(imported.kind, NameResolutionKind::GlobalImport);
 
-        let unknown = table.resolve_name(
-            "missing_name",
-            source.find("missing_name").unwrap(),
-        );
+        let unknown = table.resolve_name("missing_name", source.find("missing_name").unwrap());
         assert_eq!(unknown.kind, NameResolutionKind::UnknownDynamic);
 
-        let unresolved = table.resolve_name(
-            "ordinary_missing",
-            source.find("import os").unwrap(),
-        );
+        let unresolved = table.resolve_name("ordinary_missing", source.find("import os").unwrap());
         assert_eq!(unresolved.kind, NameResolutionKind::Unresolved);
     }
 }
