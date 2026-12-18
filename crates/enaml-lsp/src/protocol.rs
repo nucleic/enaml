@@ -448,4 +448,43 @@ mod tests {
             .unwrap();
         assert!(!tokens.data.is_empty());
     }
+
+    #[test]
+    fn milestone0_fixture_diagnostics_and_tokens_recover_after_repair() {
+        let fixture = include_str!("../../../tests/lsp/milestone0.enaml");
+        let mut server = ProtocolServer::new();
+
+        assert!(server.did_open(did_open(1, fixture)));
+        let before = server
+            .publish_diagnostics("file:///tmp/Main.enaml")
+            .unwrap();
+        assert!(!before.diagnostics.is_empty());
+        assert!(!server
+            .full_semantic_tokens("file:///tmp/Main.enaml")
+            .unwrap()
+            .data
+            .is_empty());
+
+        let repaired = r#"enamldef MainWindow(Window):
+    attr title: str
+    Label:
+        text := "hello"
+    HGroup:
+        pass
+"#;
+        assert!(server.did_change(did_change(2, repaired)).unwrap());
+        let after = server
+            .publish_diagnostics("file:///tmp/Main.enaml")
+            .unwrap();
+        assert!(
+            after.diagnostics.is_empty(),
+            "{:?}",
+            after.diagnostics
+        );
+        assert!(!server
+            .full_semantic_tokens("file:///tmp/Main.enaml")
+            .unwrap()
+            .data
+            .is_empty());
+    }
 }
