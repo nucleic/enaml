@@ -170,7 +170,6 @@ async function startServer(context, executable, extraEnvironment, trace) {
             return;
         }
         lastChildExitCode = typeof params.code === "number" ? params.code : null;
-        activeChildPid = null;
         recordLifecycleTransition(
             generation,
             "processExit",
