@@ -134,6 +134,8 @@ impl<'py> AstConversion<'py> {
             SyntaxKind::NameExpr => self.lower_name(node),
             SyntaxKind::LiteralExpr => self.lower_literal(node),
             SyntaxKind::StringExpr => self.lower_string(node),
+            SyntaxKind::FString => self.lower_fstring(node),
+            SyntaxKind::TString => self.lower_tstring(node),
             SyntaxKind::BinaryExpr => self.lower_binary(node),
             SyntaxKind::UnaryExpr => self.lower_unary(node),
             SyntaxKind::NotExpr => self.lower_not(node),
@@ -149,6 +151,7 @@ impl<'py> AstConversion<'py> {
             SyntaxKind::GeneratorExpr => self.lower_generator_exp(node),
             SyntaxKind::YieldExpr => self.lower_yield(node, false),
             SyntaxKind::YieldFromExpr => self.lower_yield(node, true),
+            SyntaxKind::AwaitExpr => self.lower_await(node),
             SyntaxKind::GroupExpr => self.lower_group(node),
             SyntaxKind::TupleExpr => self.lower_tuple(node),
             SyntaxKind::ListExpr => self.lower_list(node),
@@ -233,6 +236,197 @@ impl<'py> AstConversion<'py> {
         }
         let value = segment.ok_or_else(|| PySyntaxError::new_err("missing string token"))?;
         self.constructor("Constant", &[("value", value)], self.semantic_range(node))
+    }
+
+    fn lower_fstring(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let mut values = Vec::new();
+        for element in node.children_with_tokens() {
+            match element {
+                NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::FStringMiddle) => {
+                    let middle = token.text();
+                    let constant = self.constructor(
+                        "Constant",
+                        &[("value", middle.into_pyobject(self.py)?.into_any())],
+                        self.token_range(token.text_range()),
+                    )?;
+                    values.push(constant);
+                }
+                NodeOrToken::Node(field) if field.kind() == SyntaxKind::FStringField => {
+                    values.push(self.lower_fstring_field(&field, Some(self.semantic_range(node)))?);
+                }
+                _ => {}
+            }
+        }
+        let values = PyList::new(self.py, values)?;
+        self.constructor(
+            "JoinedStr",
+            &[("values", values.into_any())],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_fstring_field(
+        &mut self,
+        node: &SyntaxNode,
+        range_override: Option<SourceRange>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let value_node = node
+            .children()
+            .find(|child| is_expression_kind(child.kind()))
+            .ok_or_else(|| PySyntaxError::new_err("missing f-string replacement expression"))?;
+        let value = self.lower_expression(&value_node)?;
+
+        let mut conversion = -1i32;
+        let mut format_spec = None;
+        for element in node.children_with_tokens() {
+            match element {
+                NodeOrToken::Node(child) if child.kind() == SyntaxKind::FormatConversion => {
+                    if let Some(token) =
+                        child
+                            .descendants_with_tokens()
+                            .find_map(|element| match element {
+                                NodeOrToken::Token(token)
+                                    if matches!(token.kind(), SyntaxKind::Ident) =>
+                                {
+                                    Some(token.text().to_string())
+                                }
+                                _ => None,
+                            })
+                    {
+                        conversion = match token.as_str() {
+                            "s" => 115,
+                            "r" => 114,
+                            "a" => 97,
+                            _ => -1,
+                        };
+                    }
+                }
+                NodeOrToken::Node(child) if child.kind() == SyntaxKind::FormatSpec => {
+                    let mut spec_values = Vec::new();
+                    let mut literal = String::new();
+                    for spec_element in child.descendants_with_tokens() {
+                        match spec_element {
+                            NodeOrToken::Token(token)
+                                if !matches!(
+                                    token.kind(),
+                                    SyntaxKind::Colon
+                                        | SyntaxKind::LBrace
+                                        | SyntaxKind::RBrace
+                                        | SyntaxKind::Whitespace
+                                ) =>
+                            {
+                                literal.push_str(token.text());
+                            }
+                            NodeOrToken::Node(field)
+                                if field.kind() == SyntaxKind::FStringField =>
+                            {
+                                if !literal.is_empty() {
+                                    let constant = self.constructor(
+                                        "Constant",
+                                        &[(
+                                            "value",
+                                            literal.clone().into_pyobject(self.py)?.into_any(),
+                                        )],
+                                        range_override.unwrap_or_else(|| self.semantic_range(node)),
+                                    )?;
+                                    spec_values.push(constant);
+                                    literal.clear();
+                                }
+                                spec_values.push(self.lower_fstring_field(
+                                    &field,
+                                    Some(self.semantic_range(&child)),
+                                )?);
+                            }
+                            _ => {}
+                        }
+                    }
+                    if !literal.is_empty() {
+                        let constant = self.constructor(
+                            "Constant",
+                            &[("value", literal.into_pyobject(self.py)?.into_any())],
+                            range_override.unwrap_or_else(|| self.semantic_range(node)),
+                        )?;
+                        spec_values.push(constant);
+                    }
+                    let spec_values = PyList::new(self.py, spec_values)?;
+                    format_spec = Some(self.constructor(
+                        "JoinedStr",
+                        &[("values", spec_values.into_any())],
+                        range_override.unwrap_or_else(|| self.semantic_range(node)),
+                    )?);
+                }
+                _ => {}
+            }
+        }
+
+        let format_spec = match format_spec {
+            Some(spec) => spec,
+            None => self.py.None().into_bound(self.py),
+        };
+        let field_range = range_override.unwrap_or_else(|| self.semantic_range(node));
+        self.constructor(
+            "FormattedValue",
+            &[
+                ("value", value),
+                ("conversion", conversion.into_pyobject(self.py)?.into_any()),
+                ("format_spec", format_spec),
+            ],
+            field_range,
+        )
+    }
+
+    fn lower_tstring(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let template_str = match self.ast.getattr("TemplateStr") {
+            Ok(constructor) => constructor,
+            Err(_) => {
+                return Err(PySyntaxError::new_err(
+                    "TemplateStr is unavailable in this Python runtime",
+                ));
+            }
+        };
+
+        let mut values = Vec::new();
+        for element in node.children_with_tokens() {
+            match element {
+                NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::TStringMiddle) => {
+                    let literal = self.constructor(
+                        "Constant",
+                        &[("value", token.text().into_pyobject(self.py)?.into_any())],
+                        self.token_range(token.text_range()),
+                    )?;
+                    values.push(literal);
+                }
+                NodeOrToken::Node(field) if field.kind() == SyntaxKind::TStringField => {
+                    values.push(self.lower_tstring_field(&field)?);
+                }
+                _ => {}
+            }
+        }
+        let values = PyList::new(self.py, values)?;
+        let kwargs = PyDict::new(self.py);
+        kwargs.set_item("values", values)?;
+        template_str.call((), Some(&kwargs))
+    }
+
+    fn lower_tstring_field(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let value_node = node
+            .children()
+            .find(|child| is_expression_kind(child.kind()))
+            .ok_or_else(|| PySyntaxError::new_err("missing t-string interpolation expression"))?;
+        let value = self.lower_expression(&value_node)?;
+        let conversion = -1i32;
+        let format_spec = self.constructor(
+            "JoinedStr",
+            &[("values", PyList::empty(self.py).into_any())],
+            self.semantic_range(node),
+        )?;
+        let interpolation = self.ast.getattr("Interpolation")?;
+        let kwargs = PyDict::new(self.py);
+        kwargs.set_item("value", value)?;
+        kwargs.set_item("str", "")?;
+        kwargs.set_item("conversion", conversion)?;
+        kwargs.set_item("format_spec", format_spec)?;
+        interpolation.call((), Some(&kwargs))
     }
 
     fn lower_unary(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
@@ -530,6 +724,15 @@ impl<'py> AstConversion<'py> {
             None => self.py.None().into_bound(self.py),
         };
         self.constructor(name, &[("value", value)], self.semantic_range(node))
+    }
+
+    fn lower_await(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let value_node = node
+            .children()
+            .find(|child| is_expression_kind(child.kind()))
+            .ok_or_else(|| PySyntaxError::new_err("await requires an expression"))?;
+        let value = self.lower_expression(&value_node)?;
+        self.constructor("Await", &[("value", value)], self.semantic_range(node))
     }
 
     fn lower_starred(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
@@ -1105,6 +1308,8 @@ fn is_expression_kind(kind: SyntaxKind) -> bool {
         SyntaxKind::NameExpr
             | SyntaxKind::LiteralExpr
             | SyntaxKind::StringExpr
+            | SyntaxKind::FString
+            | SyntaxKind::TString
             | SyntaxKind::GroupExpr
             | SyntaxKind::TupleExpr
             | SyntaxKind::ListExpr
@@ -1125,6 +1330,7 @@ fn is_expression_kind(kind: SyntaxKind) -> bool {
             | SyntaxKind::GeneratorExpr
             | SyntaxKind::YieldExpr
             | SyntaxKind::YieldFromExpr
+            | SyntaxKind::AwaitExpr
             | SyntaxKind::CallExpr
             | SyntaxKind::AttrExpr
             | SyntaxKind::IndexExpr

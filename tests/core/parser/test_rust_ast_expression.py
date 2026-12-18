@@ -34,6 +34,8 @@ SUPPORTED_EXPRESSIONS = [
     "{k for k in g}",
     "{k: k for k in g}",
     "(k for k in g)",
+    "f'{a * x()}'",
+    "f'{expr:.3}'",
     "f()",
     "f(a, b=1)",
     "f(*a, c=1)",
@@ -71,6 +73,23 @@ def test_rust_expression_ast_matches_existing_enaml_parser(source):
 
     assert ast.dump(rust_ast, include_attributes=False) == ast.dump(
         existing_ast, include_attributes=False
+    )
+
+
+def test_rust_await_ast_matches_ast_parse_and_existing_parser():
+    source = "async def f():\n    await b\n"
+    expected = ast.parse(source).body[0].body[0].value
+    rust_ast = lower_expression_ast("await b")
+
+    assert ast.dump(rust_ast.body, include_attributes=False) == ast.dump(
+        expected, include_attributes=False
+    )
+
+    enaml_module = parse(source)
+    python_module = enaml_module.body[0]
+    existing_await = python_module.ast.body[0].body[0].value
+    assert ast.dump(rust_ast.body, include_attributes=False) == ast.dump(
+        existing_await, include_attributes=False
     )
 
 

@@ -637,6 +637,7 @@ impl<'a> Parser<'a> {
                 self.finish_node();
                 true
             }
+
             Some(SyntaxKind::Keyword) => {
                 let is_yield = self
                     .current()
@@ -691,7 +692,7 @@ impl<'a> Parser<'a> {
                 } else if is_await {
                     let checkpoint = self.builder.checkpoint();
                     self.bump();
-                    self.start_node_at(checkpoint, SyntaxKind::UnaryExpr);
+                    self.start_node_at(checkpoint, SyntaxKind::AwaitExpr);
                     if !self.parse_expression(FACTOR_BINDING_POWER) {
                         let span = current_span(self.current());
                         self.error(
@@ -776,8 +777,12 @@ impl<'a> Parser<'a> {
                 self.finish_node();
                 true
             }
-            Some(SyntaxKind::FStringStart) => self.parse_formatted_string(SyntaxKind::FStringEnd),
-            Some(SyntaxKind::TStringStart) => self.parse_formatted_string(SyntaxKind::TStringEnd),
+            Some(SyntaxKind::FStringStart) => {
+                self.parse_formatted_string(SyntaxKind::FStringEnd, SyntaxKind::FString)
+            }
+            Some(SyntaxKind::TStringStart) => {
+                self.parse_formatted_string(SyntaxKind::TStringEnd, SyntaxKind::TString)
+            }
             Some(SyntaxKind::LParen) => self.parse_parenthesized(checkpoint),
             Some(SyntaxKind::LBracket) => self.parse_list(checkpoint),
             Some(SyntaxKind::LBrace) => self.parse_braced(checkpoint),
@@ -890,14 +895,18 @@ impl<'a> Parser<'a> {
         self.expect(SyntaxKind::RParen, "expected closing parenthesis");
     }
 
-    fn parse_formatted_string(&mut self, end_kind: SyntaxKind) -> bool {
-        self.start_node(SyntaxKind::StringExpr);
+    fn parse_formatted_string(&mut self, end_kind: SyntaxKind, kind: SyntaxKind) -> bool {
+        self.start_node(kind);
         self.bump();
 
         while !matches!(self.current_kind(), Some(SyntaxKind::Eof) | None) {
             if self.current_kind() == Some(end_kind) {
                 self.bump();
                 break;
+            }
+            if matches!(self.current_kind(), Some(SyntaxKind::LBrace)) {
+                self.parse_fstring_field(kind);
+                continue;
             }
             self.bump();
         }
@@ -916,6 +925,67 @@ impl<'a> Parser<'a> {
         }
         self.finish_node();
         true
+    }
+
+    fn parse_fstring_field(&mut self, kind: SyntaxKind) {
+        let field_kind = if kind == SyntaxKind::FString {
+            SyntaxKind::FStringField
+        } else {
+            SyntaxKind::TStringField
+        };
+        self.start_node(field_kind);
+        self.bump();
+
+        if !matches!(
+            self.current_kind(),
+            Some(SyntaxKind::RBrace)
+                | Some(SyntaxKind::Colon)
+                | Some(SyntaxKind::Bang)
+                | Some(SyntaxKind::Eof)
+        ) {
+            let _ = self.parse_expression(0);
+        }
+
+        let mut brace_depth = 1usize;
+        while brace_depth > 0 && !matches!(self.current_kind(), Some(SyntaxKind::Eof) | None) {
+            match self.current_kind() {
+                Some(SyntaxKind::LBrace) => {
+                    brace_depth += 1;
+                    self.bump();
+                }
+                Some(SyntaxKind::RBrace) => {
+                    brace_depth -= 1;
+                    self.bump();
+                }
+                Some(SyntaxKind::Colon) => {
+                    self.start_node(SyntaxKind::FormatSpec);
+                    self.bump();
+                    while !matches!(
+                        self.current_kind(),
+                        Some(SyntaxKind::RBrace) | Some(SyntaxKind::Eof)
+                    ) {
+                        if matches!(self.current_kind(), Some(SyntaxKind::LBrace)) {
+                            self.parse_fstring_field(kind);
+                        } else {
+                            self.bump();
+                        }
+                    }
+                    self.finish_node();
+                }
+                Some(SyntaxKind::Bang) => {
+                    self.start_node(SyntaxKind::FormatConversion);
+                    self.bump();
+                    if matches!(self.current_kind(), Some(SyntaxKind::Ident)) {
+                        self.bump();
+                    }
+                    self.finish_node();
+                }
+                _ => {
+                    self.bump();
+                }
+            }
+        }
+        self.finish_node();
     }
 
     fn parse_parenthesized(&mut self, checkpoint: rowan::Checkpoint) -> bool {
@@ -1312,6 +1382,7 @@ fn map_token_kind(kind: TokenKind<'_>) -> SyntaxKind {
             "," => SyntaxKind::Comma,
             ":" => SyntaxKind::Colon,
             ";" => SyntaxKind::Semicolon,
+            "!" => SyntaxKind::Bang,
             "..." => SyntaxKind::Ellipsis,
             _ => SyntaxKind::Unknown,
         },

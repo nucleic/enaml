@@ -39,6 +39,9 @@ fn expression_roots_round_trip() {
         "obj.attr",
         "items[0]",
         "items[1:3]",
+        "f'{a * x()}'",
+        "f'{expr:.3}'",
+        "t'{a * x()}'",
     ] {
         assert_lossless(source);
     }
@@ -160,5 +163,21 @@ fn existing_expression_fixture_files_round_trip() {
             "fixture {} did not round trip",
             relative
         );
+    }
+}
+
+#[test]
+fn yield_and_fstring_rowan_shapes() {
+    use enaml_parser::parse_expression;
+
+    for source in [
+        "yield a",
+        "yield",
+        "yield from a",
+        "f'{a * x()}'",
+        "f'{expr:.3}'",
+    ] {
+        let parsed = parse_expression(source);
+        println!("{source:?}\n{}", parsed.dump());
     }
 }

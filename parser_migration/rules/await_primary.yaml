@@ -27,34 +27,39 @@ evidence:
   version_gates:
     - "3.5"
 migration:
-  status: "needs-review"
+  status: "implemented"
   classification:
     suggested: "pratt-prefix"
-    confirmed: null
+    confirmed: "pratt-prefix"
   parser:
-    entry: null
+    entry: "parse_prefix"
     strategy: "pratt-prefix"
-    binding_power: null
+    binding_power: 15
     associativity: null
     expression_context: null
   syntax:
     nodes:
       - "AWAIT_EXPR"
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "AWAIT"
+    follow_tokens:
+      - "PRIMARY"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
     route: "direct-python-ast"
-    reviewed: false
+    reviewed: true
   tests:
-    valid_fixtures: []
-    invalid_fixtures: []
-    round_trip: false
-    precedence: false
-    version_gate: false
+    valid_fixtures:
+      - "tests/core/parser/valid/python/async/await_expression.py"
+      - "tests/core/parser/test_rust_ast_expression.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/general/missing_comma_after_first_expression.py"
+    round_trip: true
+    precedence: true
+    version_gate: true
   review:
     owner: null
     notes: []
