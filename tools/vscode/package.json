@@ -1,0 +1,43 @@
+{
+  "name": "enaml",
+  "displayName": "Enaml",
+  "description": "VS Code support for Enaml source files",
+  "version": "0.0.1",
+  "publisher": "nucleic",
+  "license": "BSD-3-Clause",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:enaml"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "enaml",
+        "aliases": [
+          "Enaml",
+          "enaml"
+        ],
+        "extensions": [
+          ".enaml"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "enaml",
+        "scopeName": "source.enaml",
+        "path": "./syntaxes/enaml.tmLanguage.json"
+      }
+    ]
+  },
+  "scripts": {
+    "test": "python -m unittest discover -s tests -p \"test_*.py\""
+  }
+}
