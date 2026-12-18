@@ -13,6 +13,8 @@ pub enum DeclarationKind {
     Child,
     DeclarativeFunction,
     TemplateParameter,
+    PythonParameter,
+    Import,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,26 +53,56 @@ pub struct RowanQueries {
 fn direct_name(
     node: &rowan::SyntaxNode<enaml_syntax::EnamlLanguage>,
 ) -> Option<(String, TextRange)> {
-    node.children_with_tokens()
-        .find_map(|element| match element {
+    let mut saw_header_keyword = false;
+    for element in node.children_with_tokens() {
+        let token = match element {
+            NodeOrToken::Token(token) => token,
+            NodeOrToken::Node(_) => continue,
+        };
+        if matches!(
+            token.text(),
+            "enamldef"
+                | "template"
+                | "attr"
+                | "event"
+                | "const"
+                | "alias"
+                | "func"
+                | "def"
+                | "class"
+                | "async"
+        ) {
+            saw_header_keyword = true;
+            continue;
+        }
+        if saw_header_keyword && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
+            return Some((token.text().to_string(), token.text_range()));
+        }
+    }
+    None
+}
+
+fn direct_parameter_name(
+    node: &rowan::SyntaxNode<enaml_syntax::EnamlLanguage>,
+) -> Option<(String, TextRange)> {
+    for element in node.children_with_tokens() {
+        match element {
+            NodeOrToken::Token(token)
+                if matches!(token.kind(), SyntaxKind::Colon | SyntaxKind::Equal) =>
+            {
+                break;
+            }
+            NodeOrToken::Node(_) => continue,
             NodeOrToken::Token(token)
                 if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
-                    && !matches!(
-                        token.text(),
-                        "enamldef"
-                            | "template"
-                            | "attr"
-                            | "event"
-                            | "const"
-                            | "alias"
-                            | "func"
-                            | "async"
-                    ) =>
+                    && !matches!(token.text(), "def" | "func" | "async") =>
             {
-                Some((token.text().to_string(), token.text_range()))
+                return Some((token.text().to_string(), token.text_range()));
             }
-            _ => None,
-        })
+            _ => {}
+        }
+    }
+    None
 }
 
 fn direct_keyword(node: &rowan::SyntaxNode<enaml_syntax::EnamlLanguage>) -> Option<String> {
@@ -82,6 +114,59 @@ fn direct_keyword(node: &rowan::SyntaxNode<enaml_syntax::EnamlLanguage>) -> Opti
             },
             _ => None,
         })
+}
+
+fn import_names(node: &rowan::SyntaxNode<enaml_syntax::EnamlLanguage>) -> Vec<(String, TextRange)> {
+    let tokens = node
+        .descendants_with_tokens()
+        .filter_map(|element| match element {
+            NodeOrToken::Token(token) => Some((token.text().to_string(), token.text_range())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+
+    let import_index = match tokens.iter().position(|(name, _)| name == "import") {
+        Some(index) => index,
+        None => return Vec::new(),
+    };
+    let start = import_index + 1;
+    let mut result = Vec::new();
+    let mut segment: Vec<(String, TextRange)> = Vec::new();
+    let mut segments = Vec::new();
+    for token in tokens.iter().skip(start) {
+        if token.0 == "," {
+            segments.push(segment);
+            segment = Vec::new();
+        } else {
+            segment.push(token.clone());
+        }
+    }
+    segments.push(segment);
+
+    for segment in segments {
+        if let Some(as_index) = segment.iter().position(|(name, _)| name == "as")
+            && let Some((name, range)) = segment.iter().skip(as_index + 1).find(|(name, _)| {
+                name.chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_alphabetic() || ch == '_')
+            })
+        {
+            result.push((name.clone(), *range));
+            continue;
+        }
+        if let Some((name, range)) = segment.iter().find(|(name, _)| {
+            name.chars()
+                .next()
+                .is_some_and(|ch| ch.is_alphabetic() || ch == '_')
+                && !matches!(name.as_str(), "lazy" | "from" | "import" | "as")
+        }) {
+            result.push((name.clone(), *range));
+        }
+    }
+    result
 }
 
 fn binding_parts(node: &rowan::SyntaxNode<enaml_syntax::EnamlLanguage>) -> BindingQuery {
@@ -284,6 +369,26 @@ pub fn query_rowan(parse: &Parse) -> RowanQueries {
                     node_range: node.text_range(),
                 });
             }
+            SyntaxKind::Param | SyntaxKind::VarargParam | SyntaxKind::KwargParam => {
+                if let Some((name, range)) = direct_parameter_name(&node) {
+                    declarations.push(DeclarationQuery {
+                        kind: DeclarationKind::PythonParameter,
+                        name: Some(name),
+                        name_range: Some(range),
+                        node_range: node.text_range(),
+                    });
+                }
+            }
+            SyntaxKind::ImportStmt => {
+                for (name, range) in import_names(&node) {
+                    declarations.push(DeclarationQuery {
+                        kind: DeclarationKind::Import,
+                        name: Some(name),
+                        name_range: Some(range),
+                        node_range: node.text_range(),
+                    });
+                }
+            }
             SyntaxKind::Binding | SyntaxKind::ExBinding | SyntaxKind::TemplateInstBinding => {
                 bindings.push(binding_parts(&node));
             }
@@ -388,5 +493,58 @@ template Panel(item, *rest):
                 .iter()
                 .any(|query| { query.kind == DeclarationKind::Child })
         );
+    }
+
+    #[test]
+    fn parameters_imports_and_explicit_child_ids_are_typed_declarations() {
+        let source = r#"import os.path as osp
+from package.module import Item as Renamed
+
+def update(value: Renamed, default=osp):
+    return value
+
+enamldef Main(Window):
+    Label:
+        pass
+    Label: explicit_id:
+        pass
+"#;
+        let queries = query_rowan(&parse(source));
+
+        assert!(queries.declarations.iter().any(|query| {
+            query.kind == DeclarationKind::Import && query.name.as_deref() == Some("osp")
+        }));
+        assert!(queries.declarations.iter().any(|query| {
+            query.kind == DeclarationKind::Import && query.name.as_deref() == Some("Renamed")
+                || query.kind == DeclarationKind::Import && query.name.as_deref() == Some("Renamed")
+        }));
+        assert!(queries.declarations.iter().any(|query| {
+            query.kind == DeclarationKind::PythonParameter && query.name.as_deref() == Some("value")
+        }));
+        assert!(!queries.declarations.iter().any(|query| {
+            query.kind == DeclarationKind::PythonParameter
+                && matches!(query.name.as_deref(), Some("Renamed") | Some("osp"))
+        }));
+        assert!(queries.declarations.iter().any(|query| {
+            query.kind == DeclarationKind::Child && query.name.as_deref() == Some("explicit_id")
+        }));
+        assert!(!queries.declarations.iter().any(|query| {
+            query.kind == DeclarationKind::Child && query.name.as_deref() == Some("Label")
+        }));
+    }
+
+    #[test]
+    fn annotation_and_default_names_are_not_parameters() {
+        let source = "def update(annotation: Renamed, default=osp):\n    return annotation\n";
+        let queries = query_rowan(&parse(source));
+        let parameter_names = queries
+            .declarations
+            .iter()
+            .filter(|query| query.kind == DeclarationKind::PythonParameter)
+            .filter_map(|query| query.name.as_deref())
+            .collect::<Vec<_>>();
+        assert_eq!(parameter_names, vec!["annotation", "default"]);
+        assert!(!parameter_names.contains(&"Renamed"));
+        assert!(!parameter_names.contains(&"osp"));
     }
 }

@@ -321,6 +321,7 @@ fn classification(
                     SymbolKind::PythonFunction => SemanticTokenType::FUNCTION,
                     SymbolKind::PythonClass => SemanticTokenType::CLASS,
                     SymbolKind::PythonLocal => SemanticTokenType::VARIABLE,
+                    SymbolKind::PythonImport => SemanticTokenType::VARIABLE,
                 };
                 return Some((kind, 1u32 << 0));
             }
@@ -345,6 +346,7 @@ fn classification(
                     SymbolKind::PythonFunction => SemanticTokenType::FUNCTION,
                     SymbolKind::PythonClass => SemanticTokenType::CLASS,
                     SymbolKind::PythonLocal => SemanticTokenType::VARIABLE,
+                    SymbolKind::PythonImport => SemanticTokenType::VARIABLE,
                 };
                 return Some((kind, 0));
             }

@@ -261,6 +261,75 @@ fn descendant_identifier_tokens(node: &SyntaxNode) -> Vec<(String, TextRange)> {
         .collect()
 }
 
+fn direct_parameter_names(node: &SyntaxNode) -> Vec<(String, TextRange)> {
+    let mut result = Vec::new();
+    for element in node.children_with_tokens() {
+        match element {
+            NodeOrToken::Token(token)
+                if matches!(token.kind(), SyntaxKind::Colon | SyntaxKind::Equal) =>
+            {
+                break;
+            }
+            NodeOrToken::Node(_) => continue,
+            NodeOrToken::Token(token)
+                if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+                    && !matches!(token.text(), "def" | "func" | "async") =>
+            {
+                result.push((token.text().to_string(), token.text_range()));
+            }
+            _ => {}
+        }
+    }
+    result
+}
+
+fn exposed_import_names(node: &SyntaxNode) -> Vec<(String, TextRange)> {
+    let tokens = node
+        .descendants_with_tokens()
+        .filter_map(|element| match element {
+            NodeOrToken::Token(token) => Some((token.text().to_string(), token.text_range())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let Some(import_index) = tokens.iter().position(|(name, _)| name == "import") else {
+        return Vec::new();
+    };
+    let mut segments = Vec::new();
+    let mut segment = Vec::new();
+    for token in tokens.iter().skip(import_index + 1) {
+        if token.0 == "," {
+            segments.push(segment);
+            segment = Vec::new();
+        } else {
+            segment.push(token.clone());
+        }
+    }
+    segments.push(segment);
+
+    let mut result = Vec::new();
+    for segment in segments {
+        if let Some(as_index) = segment.iter().position(|(name, _)| name == "as")
+            && let Some((name, range)) = segment.iter().skip(as_index + 1).find(|(name, _)| {
+                name.chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_alphabetic() || ch == '_')
+            })
+        {
+            result.push((name.clone(), *range));
+            continue;
+        }
+        if let Some((name, range)) = segment.iter().find(|(name, _)| {
+            name.chars()
+                .next()
+                .is_some_and(|ch| ch.is_alphabetic() || ch == '_')
+                && !matches!(name.as_str(), "lazy" | "from" | "import" | "as")
+        }) {
+            result.push((name.clone(), *range));
+        }
+    }
+    result
+}
+
 fn scope_parent(
     offset: rowan::TextSize,
     node_range: TextRange,
@@ -371,15 +440,13 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                         SyntaxKind::Param | SyntaxKind::VarargParam | SyntaxKind::KwargParam
                     )
                 }) {
-                    for (name, range) in descendant_identifier_tokens(&param_node) {
-                        if name != "def" {
-                            symbols.push(SymbolTableSymbol {
-                                name,
-                                kind: PythonSymbolKind::Argument,
-                                declaration: range,
-                                scope,
-                            });
-                        }
+                    for (name, range) in direct_parameter_names(&param_node) {
+                        symbols.push(SymbolTableSymbol {
+                            name,
+                            kind: PythonSymbolKind::Argument,
+                            declaration: range,
+                            scope,
+                        });
                     }
                 }
             }
@@ -461,22 +528,23 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 }
             }
             SyntaxKind::ChildDef => {
-                let identifiers = node
-                    .children_with_tokens()
-                    .filter_map(|element| match element {
-                        NodeOrToken::Token(token)
-                            if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
-                        {
-                            Some((token.text().to_string(), token.text_range()))
-                        }
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>();
-                if let Some((name, range)) = identifiers
-                    .get(1)
-                    .cloned()
-                    .or_else(|| identifiers.first().cloned())
-                {
+                let mut saw_colon = false;
+                let mut explicit_id = None;
+                for element in node.children_with_tokens() {
+                    let NodeOrToken::Token(token) = element else {
+                        continue;
+                    };
+                    if token.kind() == SyntaxKind::Colon {
+                        saw_colon = true;
+                        continue;
+                    }
+                    if saw_colon && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+                    {
+                        explicit_id = Some((token.text().to_string(), token.text_range()));
+                        break;
+                    }
+                }
+                if let Some((name, range)) = explicit_id {
                     let scope = scope_ids
                         .get(&node.text_range())
                         .copied()
@@ -558,10 +626,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
             }
             SyntaxKind::ImportStmt => {
                 let scope = scope_for_text_offset(&scopes, node.text_range().start()).unwrap_or(0);
-                for (name, range) in descendant_identifier_tokens(&node) {
-                    if matches!(name.as_str(), "import" | "from" | "as" | "lazy") {
-                        continue;
-                    }
+                for (name, range) in exposed_import_names(&node) {
                     symbols.push(SymbolTableSymbol {
                         name,
                         kind: PythonSymbolKind::Import,
@@ -822,6 +887,54 @@ mod tests {
 
     fn offset(source: &str, needle: &str) -> usize {
         source.find(needle).unwrap()
+    }
+
+    #[test]
+    fn imports_parameters_and_child_ids_use_exact_declaration_ranges() {
+        let source = r#"import os.path as osp
+from package import Item as Renamed
+
+def update(value: Renamed, default=osp):
+    return value
+
+enamldef Main(Window):
+    Label:
+        pass
+    Label: explicit_id:
+        pass
+"#;
+        let snapshot = DocumentSnapshot::new("file:///tmp/M21.enaml", 1, source);
+        let table = build_symbol_table(&snapshot);
+
+        assert!(
+            table
+                .symbols
+                .iter()
+                .any(|symbol| { symbol.name == "osp" && symbol.kind == PythonSymbolKind::Import })
+        );
+        assert!(
+            table.symbols.iter().any(|symbol| {
+                symbol.name == "Renamed" && symbol.kind == PythonSymbolKind::Import
+            })
+        );
+        assert!(
+            table.symbols.iter().any(|symbol| {
+                symbol.name == "value" && symbol.kind == PythonSymbolKind::Argument
+            })
+        );
+        assert!(table.symbols.iter().any(|symbol| {
+            symbol.name == "default" && symbol.kind == PythonSymbolKind::Argument
+        }));
+        assert!(!table.symbols.iter().any(|symbol| {
+            matches!(symbol.name.as_str(), "osp" | "os" | "package" | "Item")
+                && symbol.kind == PythonSymbolKind::Argument
+        }));
+        assert!(table.symbols.iter().any(|symbol| {
+            symbol.name == "explicit_id" && symbol.kind == PythonSymbolKind::EnamlChild
+        }));
+        assert!(!table.symbols.iter().any(|symbol| {
+            symbol.name == "Label" && symbol.kind == PythonSymbolKind::EnamlChild
+        }));
     }
 
     #[test]

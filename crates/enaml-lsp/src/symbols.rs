@@ -22,6 +22,7 @@ pub enum SymbolKind {
     PythonClass,
     PythonParameter,
     PythonLocal,
+    PythonImport,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -153,6 +154,8 @@ impl SymbolResolver {
                 DeclarationKind::Child => SymbolKind::Child,
                 DeclarationKind::DeclarativeFunction => SymbolKind::DeclarativeFunction,
                 DeclarationKind::TemplateParameter => SymbolKind::TemplateParameter,
+                DeclarationKind::PythonParameter => SymbolKind::PythonParameter,
+                DeclarationKind::Import => SymbolKind::PythonImport,
             };
             let scope_range = if matches!(kind, SymbolKind::Child) {
                 root.descendants()
