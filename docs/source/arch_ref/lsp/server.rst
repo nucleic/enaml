@@ -4,8 +4,9 @@ LSP server architecture
 =======================
 
 ``crates/enaml-lsp`` implements the Language Server Protocol over standard
-input/output.  It uses ``tower-lsp`` as the JSON-RPC/transport adapter and
-``enaml-parser`` as the sole syntax source.
+input/output.  It uses ``tower-lsp`` as the JSON-RPC/transport adapter,
+``enaml-parser`` as the sole syntax source, and the shared typed CST facade in
+``enaml-syntax`` for structural queries.
 
 .. code-block:: text
 
@@ -122,9 +123,51 @@ diagnostics and feature uses.
 resolution information used by providers.  The cached parse and analysis are
 shared until the document text or target version changes.
 
+Typed CST consumption
+---------------------
+
+Providers should consume ``enaml-syntax`` typed wrappers instead of rescanning
+raw child and token lists for known constructs.  Examples include:
+
+* ``EnamlDef`` for type name and attached identifier;
+* ``ChildDef`` for child type and identifier;
+* ``ParamList`` and parameter wrappers for signatures;
+* ``TargetList`` and target wrappers for assignment and loop targets;
+* ``StringExpr``, ``FString``, ``TString``, and format wrappers;
+* ``Binding`` and declarative function wrappers.
+
+Typed wrappers own no extra syntax model.  They are views over the same Rowan
+red node used by parsing and AST lowering.  This keeps LSP, PyO3 conversion,
+and formatter work aligned on the same structural contract.
+
+For investigation and review, use ``enaml-cst`` from the repository root:
+
+.. code-block:: console
+
+   cargo run -p enaml-parser --bin enaml-cst -- --typed --ranges sample.enaml
+   cargo run -p enaml-parser --bin enaml-cst -- --typed --kind Binding sample.enaml
+   cargo run -p enaml-parser --bin enaml-cst -- --comments sample.enaml
+
+The tool reconstructs the source-lossless dump and exposes typed wrappers
+through the same crate used by LSP and AST code.  It is especially useful for
+malformed documents, inline comments, incomplete children, and suite boundaries
+because diagnostics and recovery are visible together with raw ranges.
+
 For an active target version below a parsed feature's minimum, parser diagnostics
 must describe the feature use.  The LSP must not translate a parser diagnostic
 into a Python AST error.
+
+Formatter integration
+---------------------
+
+Formatting is a standalone library and executable.  It consumes the same lossless
+Rowan CST, typed syntax wrappers, and source infrastructure used by the parser
+and LSP, but it owns no document snapshot or protocol state.
+
+The dedicated :doc:`../formatter/index` document defines the formatter API,
+layout pipeline, Enaml rules, CLI behavior, Ruff differential testing, and shared
+integration boundaries.  The LSP may invoke the formatter library for document
+or range formatting, but the formatter must remain usable outside the server.
 
 Project indexing
 ----------------
@@ -310,6 +353,8 @@ Before changing the server:
 
 * keep parser and AST conversion separate;
 * keep protocol handlers thin;
+* consume typed ``enaml-syntax`` wrappers for known CST constructs;
+* inspect ambiguous or incomplete syntax through ``enaml-cst``;
 * keep all source-derived work read-only;
 * use snapshot and generation checks;
 * reuse symbol identity and line-index helpers;
