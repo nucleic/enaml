@@ -1,0 +1,174 @@
+use enaml_syntax::SyntaxKind;
+use tower_lsp::lsp_types::FoldingRange;
+use rowan::TextRange;
+
+use crate::{LineIndex, snapshot::DocumentSnapshot};
+
+fn is_foldable(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::Suite
+            | SyntaxKind::EnamlDef
+            | SyntaxKind::EnamlDefBody
+            | SyntaxKind::Template
+            | SyntaxKind::TemplateBody
+            | SyntaxKind::TemplateInst
+            | SyntaxKind::TemplateInstBody
+            | SyntaxKind::ChildDef
+            | SyntaxKind::ChildDefBody
+            | SyntaxKind::OperatorBlock
+            | SyntaxKind::OperatorExpr
+            | SyntaxKind::FunctionDef
+            | SyntaxKind::AsyncFunctionDef
+            | SyntaxKind::ClassDef
+            | SyntaxKind::IfStmt
+            | SyntaxKind::WhileStmt
+            | SyntaxKind::ForStmt
+            | SyntaxKind::AsyncForStmt
+            | SyntaxKind::WithStmt
+            | SyntaxKind::AsyncWithStmt
+            | SyntaxKind::TryStmt
+            | SyntaxKind::MatchStmt
+    )
+}
+
+fn is_body_kind(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::Suite
+            | SyntaxKind::EnamlDefBody
+            | SyntaxKind::TemplateBody
+            | SyntaxKind::TemplateInstBody
+            | SyntaxKind::ChildDefBody
+            | SyntaxKind::OperatorBlock
+    )
+}
+
+fn last_content_line(index: &LineIndex, range: TextRange) -> u32 {
+    let mut end = u32::from(range.end()) as usize;
+    if end > u32::from(range.start()) as usize {
+        end = end.saturating_sub(1);
+    }
+    index
+        .offset_to_position(end)
+        .map(|position| position.line)
+        .unwrap_or(0)
+}
+
+pub fn folding_ranges(snapshot: &DocumentSnapshot) -> Vec<FoldingRange> {
+    folding_ranges_for_snapshot(snapshot)
+}
+
+pub fn folding_ranges_for_snapshot(
+    snapshot: &DocumentSnapshot,
+) -> Vec<FoldingRange> {
+    let index = LineIndex::new(snapshot.text());
+    let root = snapshot.parse().syntax();
+    let mut ranges = Vec::new();
+
+    for node in root.descendants() {
+        if !is_foldable(node.kind()) {
+            continue;
+        }
+
+        let range = if is_body_kind(node.kind()) {
+            node.parent()
+                .map(|parent| parent.text_range())
+                .unwrap_or_else(|| node.text_range())
+        } else {
+            node.text_range()
+        };
+
+        let start_offset = u32::from(range.start()) as usize;
+        let end_offset = u32::from(range.end()) as usize;
+        let Some(start) = index.offset_to_position(start_offset).ok() else {
+            continue;
+        };
+        let end_line = last_content_line(&index, range);
+        if end_offset <= start_offset || end_line <= start.line {
+            continue;
+        }
+
+        let folding = FoldingRange {
+            start_line: start.line,
+            start_character: None,
+            end_line,
+            end_character: None,
+            kind: None,
+            collapsed_text: None,
+        };
+        if !ranges.contains(&folding) {
+            ranges.push(folding);
+        }
+    }
+
+    ranges.sort_by_key(|range| (range.start_line, range.end_line));
+    ranges
+}
+
+#[cfg(test)]
+mod tests {
+    use super::folding_ranges;
+    use crate::snapshot::DocumentSnapshot;
+
+    #[test]
+    fn folds_python_and_enaml_blocks() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            1,
+            r#"def outer():
+    return 1
+
+enamldef MainWindow(Window):
+    attr title: str
+    Label:
+        text = "hello"
+"#,
+        );
+        let ranges = folding_ranges(&snapshot);
+
+        assert!(ranges.iter().any(|range| {
+            range.start_line == 0 && range.end_line >= 1
+        }));
+        assert!(ranges.iter().any(|range| {
+            range.start_line == 3
+        }));
+        assert!(ranges.iter().any(|range| {
+            range.start_line == 5
+        }));
+    }
+
+    #[test]
+    fn missing_dedent_folds_to_end_of_file() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            2,
+            r#"def outer():
+    if True:
+        pass
+"#,
+        );
+        let ranges = folding_ranges(&snapshot);
+
+        assert!(ranges.iter().any(|range| {
+            range.start_line == 0 && range.end_line == 2
+        }));
+    }
+
+    #[test]
+    fn incomplete_enaml_body_still_folds_to_eof() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            3,
+            "enamldef Main(Window):\n    Label:\n        text <<\n",
+        );
+        let ranges = folding_ranges(&snapshot);
+
+        assert!(ranges.iter().any(|range| {
+            range.start_line == 0 && range.end_line >= 2
+        }));
+        assert!(ranges.iter().any(|range| {
+            range.start_line == 1
+        }));
+    }
+}

@@ -10,6 +10,7 @@ use tower_lsp::lsp_types::notification::Notification;
 use tower_lsp::lsp_types::{
     ClientCapabilities, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
     DidOpenTextDocumentParams, DocumentSymbolParams, DocumentSymbolResponse,
+    FoldingRange, FoldingRangeParams, FoldingRangeProviderCapability,
     InitializeParams, InitializeResult, InitializedParams, OneOf,
     SelectionRange, SelectionRangeParams, SelectionRangeProviderCapability,
     SemanticTokensFullOptions, SemanticTokensOptions, SemanticTokensParams, SemanticTokensResult,
@@ -21,6 +22,7 @@ use tower_lsp::{Client, LanguageServer};
 use crate::diagnostics::diagnostics_for_snapshot;
 use crate::document::DocumentStore;
 use crate::document_symbols::document_symbols;
+use crate::folding_ranges::folding_ranges;
 use crate::selection_ranges::selection_ranges;
 use crate::semantic_tokens::{full_semantic_tokens, semantic_tokens_legend};
 use crate::snapshot::DocumentSnapshot;
@@ -376,6 +378,7 @@ impl LanguageServer for ProtocolServer {
                     TextDocumentSyncKind::FULL,
                 )),
                 document_symbol_provider: Some(OneOf::Left(true)),
+                folding_range_provider: Some(FoldingRangeProviderCapability::Simple(true)),
                 selection_range_provider: Some(SelectionRangeProviderCapability::Simple(true)),
                 semantic_tokens_provider: Some(
                     SemanticTokensServerCapabilities::SemanticTokensOptions(
@@ -524,6 +527,18 @@ impl LanguageServer for ProtocolServer {
             return Ok(None);
         };
         Ok(Some(selection_ranges(&snapshot, &params.positions)))
+    }
+
+    async fn folding_range(
+        &self,
+        params: FoldingRangeParams,
+    ) -> Result<Option<Vec<FoldingRange>>> {
+        let uri = params.text_document.uri;
+        let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
+        let Some(snapshot) = snapshot else {
+            return Ok(None);
+        };
+        Ok(Some(folding_ranges(&snapshot)))
     }
 
     async fn semantic_tokens_full(
