@@ -722,7 +722,10 @@ impl<'a> Parser<'a> {
     fn parse_match_stmt(&mut self) {
         self.start_node(SyntaxKind::MatchStmt);
         self.bump();
+        let subject_checkpoint = self.builder.checkpoint();
         let _ = self.parse_expression(0);
+        self.start_node_at(subject_checkpoint, SyntaxKind::SubjectExpr);
+        self.finish_node();
         self.expect(SyntaxKind::Colon, "expected ':' after match subject");
         if matches!(self.current_kind(), Some(SyntaxKind::Newline)) {
             self.bump();
@@ -741,11 +744,46 @@ impl<'a> Parser<'a> {
                 if self.word_text() == Some("case") {
                     self.start_node(SyntaxKind::MatchCase);
                     self.bump();
+                    self.start_node(SyntaxKind::Pattern);
+                    let mut round_depth = 0usize;
+                    let mut bracket_depth = 0usize;
+                    let mut brace_depth = 0usize;
+                    let mut guard_started = false;
                     while !matches!(
                         self.current_kind(),
-                        Some(SyntaxKind::Colon) | Some(SyntaxKind::Newline) | Some(SyntaxKind::Eof)
+                        Some(SyntaxKind::Newline) | Some(SyntaxKind::Eof)
                     ) {
+                        match self.current_kind() {
+                            Some(SyntaxKind::LParen) => round_depth += 1,
+                            Some(SyntaxKind::RParen) if round_depth > 0 => round_depth -= 1,
+                            Some(SyntaxKind::LBracket) => bracket_depth += 1,
+                            Some(SyntaxKind::RBracket) if bracket_depth > 0 => bracket_depth -= 1,
+                            Some(SyntaxKind::LBrace) => brace_depth += 1,
+                            Some(SyntaxKind::RBrace) if brace_depth > 0 => brace_depth -= 1,
+                            Some(SyntaxKind::Colon)
+                                if round_depth == 0 && bracket_depth == 0 && brace_depth == 0 =>
+                            {
+                                break;
+                            }
+                            Some(SyntaxKind::Keyword)
+                                if self.keyword_text() == Some("if")
+                                    && round_depth == 0
+                                    && bracket_depth == 0
+                                    && brace_depth == 0 =>
+                            {
+                                guard_started = true;
+                                break;
+                            }
+                            _ => {}
+                        }
                         self.bump();
+                    }
+                    self.finish_node();
+                    if guard_started {
+                        self.start_node(SyntaxKind::Guard);
+                        self.bump();
+                        let _ = self.parse_expression(0);
+                        self.finish_node();
                     }
                     self.expect(SyntaxKind::Colon, "expected ':' after case pattern");
                     self.parse_suite();

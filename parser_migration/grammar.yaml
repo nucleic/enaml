@@ -5,5 +5,5 @@ grammar:
   rule_count: 285
   spec_directory: "parser_migration/rules"
 inventory:
-  reviewed: 56
+  reviewed: 57
   implemented: 43

@@ -108,6 +108,7 @@ impl<'py> AstConversion<'py> {
             SyntaxKind::FunctionDef => self.lower_function(node, false, None),
             SyntaxKind::AsyncFunctionDef => self.lower_function(node, true, None),
             SyntaxKind::ClassDef => self.lower_class(node, None),
+            SyntaxKind::MatchStmt => self.lower_match(node),
             other => Err(PySyntaxError::new_err(format!(
                 "unsupported compound statement: {other:?}"
             ))),
@@ -133,7 +134,8 @@ impl<'py> AstConversion<'py> {
                 | SyntaxKind::AsyncForStmt
                 | SyntaxKind::WithStmt
                 | SyntaxKind::AsyncWithStmt
-                | SyntaxKind::TryStmt => {
+                | SyntaxKind::TryStmt
+                | SyntaxKind::MatchStmt => {
                     body.push(self.lower_compound_statement(&child)?);
                 }
                 SyntaxKind::FunctionDef => {
@@ -357,6 +359,515 @@ impl<'py> AstConversion<'py> {
                 ("handlers", handlers.into_any()),
                 ("orelse", orelse.into_any()),
                 ("finalbody", finalbody.into_any()),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
+    fn pattern_slice_range(&self, range: SourceRange, whole: &str, slice: &str) -> SourceRange {
+        let whole = whole.trim();
+        let slice = slice.trim();
+        let Some(relative) = whole.find(slice) else {
+            return range;
+        };
+        if range.start.0 != range.end.0 {
+            return range;
+        }
+        SourceRange {
+            start: (range.start.0, range.start.1 + relative),
+            end: (range.end.0, range.start.1 + relative + slice.len()),
+        }
+    }
+
+    fn pattern_text(&self, node: &SyntaxNode) -> String {
+        let mut text = String::new();
+        for element in node.descendants_with_tokens() {
+            if let NodeOrToken::Token(token) = element {
+                if token.kind() == SyntaxKind::Whitespace {
+                    text.push(' ');
+                } else if !matches!(
+                    token.kind(),
+                    SyntaxKind::Comment
+                        | SyntaxKind::Nl
+                        | SyntaxKind::Newline
+                        | SyntaxKind::Indent
+                        | SyntaxKind::Dedent
+                ) {
+                    text.push_str(token.text());
+                }
+            }
+        }
+        text.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .trim()
+            .to_string()
+    }
+
+    fn lower_dotted_name(&mut self, text: &str, range: SourceRange) -> PyResult<Bound<'py, PyAny>> {
+        let parts: Vec<_> = text.split('.').filter(|part| !part.is_empty()).collect();
+        if parts.is_empty() {
+            return Err(PySyntaxError::new_err("missing dotted name"));
+        }
+        let first_range = SourceRange {
+            start: range.start,
+            end: (range.start.0, range.start.1 + parts[0].len()),
+        };
+        let mut value = self.constructor(
+            "Name",
+            &[
+                ("id", parts[0].into_pyobject(self.py)?.into_any()),
+                ("ctx", self.ast.getattr("Load")?.call0()?),
+            ],
+            first_range,
+        )?;
+        let mut offset = parts[0].len();
+        for part in &parts[1..] {
+            offset += 1;
+            let attr_range = SourceRange {
+                start: (range.start.0, range.start.1 + offset),
+                end: (range.start.0, range.start.1 + offset + part.len()),
+            };
+            value = self.constructor(
+                "Attribute",
+                &[
+                    ("value", value),
+                    ("attr", part.into_pyobject(self.py)?.into_any()),
+                    ("ctx", self.ast.getattr("Load")?.call0()?),
+                ],
+                attr_range,
+            )?;
+            offset += part.len();
+        }
+        Ok(value)
+    }
+
+    fn lower_literal_value(
+        &mut self,
+        text: &str,
+        range: SourceRange,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        match text {
+            "None" => {
+                let value = self.ast.call_method1("literal_eval", ("None",))?;
+                self.constructor("Constant", &[("value", value)], range)
+            }
+            "True" => {
+                let value = self.ast.call_method1("literal_eval", ("True",))?;
+                self.constructor("Constant", &[("value", value)], range)
+            }
+            "False" => {
+                let value = self.ast.call_method1("literal_eval", ("False",))?;
+                self.constructor("Constant", &[("value", value)], range)
+            }
+            _ => {
+                let value = self.ast.call_method1("literal_eval", (text,))?;
+                self.constructor("Constant", &[("value", value)], range)
+            }
+        }
+    }
+
+    fn lower_pattern_mapping_key(
+        &mut self,
+        text: &str,
+        range: SourceRange,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        if text.contains('.')
+            && text
+                .chars()
+                .all(|ch| ch.is_alphanumeric() || matches!(ch, '.' | '_'))
+        {
+            self.lower_dotted_name(text, range)
+        } else if text.starts_with('"')
+            || text.starts_with('\'')
+            || text.chars().next().is_some_and(|ch| ch.is_ascii_digit())
+            || text.starts_with('-')
+        {
+            self.lower_literal_value(text, range)
+        } else {
+            self.lower_dotted_name(text, range)
+        }
+    }
+
+    fn lower_pattern_text(
+        &mut self,
+        text: &str,
+        range: SourceRange,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(PySyntaxError::new_err("missing pattern"));
+        }
+
+        if let Some(index) = find_top_level_word(text, "as") {
+            let left = text[..index].trim();
+            let right = text[index..].trim();
+            let right = right.strip_prefix("as").unwrap_or(right).trim();
+            let left_range = self.pattern_slice_range(range, text, left);
+            let pattern = self.lower_pattern_text(left, left_range)?;
+            let name = if right == "_" {
+                self.py.None().into_bound(self.py)
+            } else {
+                right.into_pyobject(self.py)?.into_any()
+            };
+            return self.constructor(
+                "MatchAs",
+                &[
+                    (
+                        "pattern",
+                        if left == "_" {
+                            self.py.None().into_bound(self.py)
+                        } else {
+                            pattern
+                        },
+                    ),
+                    ("name", name),
+                ],
+                range,
+            );
+        }
+
+        let alternatives = split_top_level(text, '|');
+        if alternatives.len() > 1 {
+            let mut patterns = Vec::new();
+            for alternative in alternatives {
+                let alternative_range = self.pattern_slice_range(range, text, &alternative);
+                patterns.push(self.lower_pattern_text(&alternative, alternative_range)?);
+            }
+            return self.constructor(
+                "MatchOr",
+                &[("patterns", PyList::new(self.py, patterns)?.into_any())],
+                range,
+            );
+        }
+
+        if let Some(open) = text.find('(')
+            && text.ends_with(')')
+        {
+            let class_name = text[..open].trim();
+            if !class_name.is_empty()
+                && class_name
+                    .chars()
+                    .all(|ch| ch.is_alphanumeric() || matches!(ch, '.' | '_'))
+            {
+                let inner = text[open + 1..text.len() - 1].trim();
+                let class_range = self.pattern_slice_range(range, text, class_name);
+                let cls = self.lower_dotted_name(class_name, class_range)?;
+                let mut positional = Vec::new();
+                let mut kwd_attrs = Vec::new();
+                let mut kwd_patterns = Vec::new();
+                for part in split_top_level(inner, ',') {
+                    let part = part.trim();
+                    if let Some((name, pattern)) = part.split_once('=') {
+                        kwd_attrs.push(name.trim().into_pyobject(self.py)?.into_any());
+                        let pattern_range = self.pattern_slice_range(range, text, pattern.trim());
+                        kwd_patterns.push(self.lower_pattern_text(pattern.trim(), pattern_range)?);
+                    } else if !part.is_empty() {
+                        let part_range = self.pattern_slice_range(range, text, part);
+                        positional.push(self.lower_pattern_text(part, part_range)?);
+                    }
+                }
+                return self.constructor(
+                    "MatchClass",
+                    &[
+                        ("cls", cls),
+                        ("patterns", PyList::new(self.py, positional)?.into_any()),
+                        ("kwd_attrs", PyList::new(self.py, kwd_attrs)?.into_any()),
+                        (
+                            "kwd_patterns",
+                            PyList::new(self.py, kwd_patterns)?.into_any(),
+                        ),
+                    ],
+                    range,
+                );
+            }
+        }
+
+        let sequence_parts = split_top_level(text, ',');
+        if sequence_parts.len() > 1
+            && !text.starts_with('[')
+            && !text.starts_with('{')
+            && !text.starts_with("class ")
+        {
+            let mut patterns = Vec::new();
+            for part in sequence_parts {
+                let part = part.trim();
+                if let Some(star_name) = part.strip_prefix('*') {
+                    patterns.push(self.constructor(
+                        "MatchStar",
+                        &[(
+                            "name",
+                            if star_name == "_" {
+                                self.py.None().into_bound(self.py)
+                            } else {
+                                star_name.into_pyobject(self.py)?.into_any()
+                            },
+                        )],
+                        range,
+                    )?);
+                } else if !part.is_empty() {
+                    let part_range = self.pattern_slice_range(range, text, part);
+                    patterns.push(self.lower_pattern_text(part, part_range)?);
+                }
+            }
+            return self.constructor(
+                "MatchSequence",
+                &[("patterns", PyList::new(self.py, patterns)?.into_any())],
+                range,
+            );
+        }
+
+        if text == "_" {
+            return self.constructor(
+                "MatchAs",
+                &[
+                    ("pattern", self.py.None().into_bound(self.py)),
+                    ("name", self.py.None().into_bound(self.py)),
+                ],
+                range,
+            );
+        }
+        if text == "None" {
+            return self.constructor(
+                "MatchSingleton",
+                &[("value", self.py.None().into_bound(self.py))],
+                range,
+            );
+        }
+        if text == "True" || text == "False" {
+            let value = self.ast.call_method1("literal_eval", (text,))?;
+            return self.constructor("MatchSingleton", &[("value", value)], range);
+        }
+        if text == "..." {
+            let value = self.ast.call_method1("literal_eval", ("Ellipsis",))?;
+            let constant = self.constructor("Constant", &[("value", value)], range)?;
+            return self.constructor("MatchValue", &[("value", constant)], range);
+        }
+
+        if let Some(inner) = strip_outer(text, '{', '}') {
+            let mut patterns = Vec::new();
+            let mut keys = Vec::new();
+            let mut rest = None;
+            for entry in split_top_level(inner, ',') {
+                let entry = entry.trim();
+                if let Some(rest_name) = entry.strip_prefix("**") {
+                    rest = Some(rest_name.trim().to_string());
+                    continue;
+                }
+                let parts = split_top_level(entry, ':');
+                if parts.len() < 2 {
+                    continue;
+                }
+                let key_text = parts[0].trim();
+                let value_text = parts[1..].join(":").trim().to_string();
+                let key_range = self.pattern_slice_range(range, inner, key_text);
+                let value_range = self.pattern_slice_range(range, inner, &value_text);
+                keys.push(self.lower_pattern_mapping_key(key_text, key_range)?);
+                patterns.push(self.lower_pattern_text(&value_text, value_range)?);
+            }
+            let mut fields = vec![
+                ("keys", PyList::new(self.py, keys)?.into_any()),
+                ("patterns", PyList::new(self.py, patterns)?.into_any()),
+            ];
+            if let Some(rest) = rest {
+                fields.push(("rest", rest.into_pyobject(self.py)?.into_any()));
+            } else {
+                fields.push(("rest", self.py.None().into_bound(self.py)));
+            }
+            return self.constructor("MatchMapping", &fields, range);
+        }
+
+        if let Some(inner) = strip_outer(text, '[', ']') {
+            let mut patterns = Vec::new();
+            for part in split_top_level(inner, ',') {
+                let part = part.trim();
+                if let Some(star_name) = part.strip_prefix('*') {
+                    let name = if star_name == "_" {
+                        None
+                    } else {
+                        Some(star_name)
+                    };
+                    patterns.push(self.constructor(
+                        "MatchStar",
+                        &[(
+                            "name",
+                            match name {
+                                Some(name) => name.into_pyobject(self.py)?.into_any(),
+                                None => self.py.None().into_bound(self.py),
+                            },
+                        )],
+                        range,
+                    )?);
+                } else if !part.is_empty() {
+                    let part_range = self.pattern_slice_range(range, inner, part);
+                    patterns.push(self.lower_pattern_text(part, part_range)?);
+                }
+            }
+            return self.constructor(
+                "MatchSequence",
+                &[("patterns", PyList::new(self.py, patterns)?.into_any())],
+                range,
+            );
+        }
+
+        if let Some(inner) = strip_outer(text, '(', ')') {
+            if let Some(open) = text.find('(') {
+                let class_name = text[..open].trim();
+                if !class_name.is_empty()
+                    && class_name
+                        .chars()
+                        .all(|ch| ch.is_alphanumeric() || matches!(ch, '.' | '_'))
+                {
+                    let class_range = self.pattern_slice_range(range, text, class_name);
+                    let cls = self.lower_dotted_name(class_name, class_range)?;
+                    let mut positional = Vec::new();
+                    let mut kwd_attrs = Vec::new();
+                    let mut kwd_patterns = Vec::new();
+                    for part in split_top_level(inner, ',') {
+                        let part = part.trim();
+                        if let Some((name, pattern)) = part.split_once('=') {
+                            kwd_attrs.push(name.trim().into_pyobject(self.py)?.into_any());
+                            let pattern_range =
+                                self.pattern_slice_range(range, text, pattern.trim());
+                            kwd_patterns
+                                .push(self.lower_pattern_text(pattern.trim(), pattern_range)?);
+                        } else if !part.is_empty() {
+                            let part_range = self.pattern_slice_range(range, text, part);
+                            positional.push(self.lower_pattern_text(part, part_range)?);
+                        }
+                    }
+                    return self.constructor(
+                        "MatchClass",
+                        &[
+                            ("cls", cls),
+                            ("patterns", PyList::new(self.py, positional)?.into_any()),
+                            ("kwd_attrs", PyList::new(self.py, kwd_attrs)?.into_any()),
+                            (
+                                "kwd_patterns",
+                                PyList::new(self.py, kwd_patterns)?.into_any(),
+                            ),
+                        ],
+                        range,
+                    );
+                }
+            }
+            let mut patterns = Vec::new();
+            for part in split_top_level(inner, ',') {
+                let part = part.trim();
+                if let Some(star_name) = part.strip_prefix('*') {
+                    patterns.push(self.constructor(
+                        "MatchStar",
+                        &[("name", star_name.into_pyobject(self.py)?.into_any())],
+                        range,
+                    )?);
+                } else if !part.is_empty() {
+                    patterns.push(self.lower_pattern_text(part, range)?);
+                }
+            }
+            if patterns.len() == 1 && !inner.trim().ends_with(',') {
+                return Ok(patterns.remove(0));
+            }
+            return self.constructor(
+                "MatchSequence",
+                &[("patterns", PyList::new(self.py, patterns)?.into_any())],
+                range,
+            );
+        }
+
+        if text.starts_with('-') || text.starts_with('+') {
+            let operand_text = text[1..].trim();
+            let operand = self.lower_literal_value(operand_text, range)?;
+            let op = if text.starts_with('-') {
+                self.ast.getattr("USub")?.call0()?
+            } else {
+                self.ast.getattr("UAdd")?.call0()?
+            };
+            let unary = self.constructor("UnaryOp", &[("op", op), ("operand", operand)], range)?;
+            return self.constructor("MatchValue", &[("value", unary)], range);
+        }
+
+        if text.chars().next().is_some_and(|ch| ch.is_ascii_digit())
+            || text.starts_with('"')
+            || text.starts_with('\'')
+            || text.contains("j")
+        {
+            let constant = self.lower_literal_value(text, range)?;
+            return self.constructor("MatchValue", &[("value", constant)], range);
+        }
+
+        if text.contains('.') {
+            let value = self.lower_dotted_name(text, range)?;
+            return self.constructor("MatchValue", &[("value", value)], range);
+        }
+
+        let name = text
+            .split_whitespace()
+            .next()
+            .unwrap_or(text)
+            .trim()
+            .to_string();
+        self.constructor(
+            "MatchAs",
+            &[
+                ("pattern", self.py.None().into_bound(self.py)),
+                ("name", name.into_pyobject(self.py)?.into_any()),
+            ],
+            range,
+        )
+    }
+
+    fn lower_match(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let subject = node
+            .children()
+            .find(|child| {
+                is_expression_kind(child.kind()) || child.kind() == SyntaxKind::SubjectExpr
+            })
+            .ok_or_else(|| PySyntaxError::new_err("match requires a subject"))?;
+        let subject = if subject.kind() == SyntaxKind::SubjectExpr {
+            subject
+                .children()
+                .find(|child| is_expression_kind(child.kind()))
+                .ok_or_else(|| PySyntaxError::new_err("match subject is missing"))
+                .and_then(|child| self.lower_expression(&child))?
+        } else {
+            self.lower_expression(&subject)?
+        };
+
+        let mut cases = Vec::new();
+        for case in node
+            .descendants()
+            .filter(|child| child.kind() == SyntaxKind::MatchCase)
+        {
+            let pattern_node = case
+                .children()
+                .find(|child| child.kind() == SyntaxKind::Pattern)
+                .ok_or_else(|| PySyntaxError::new_err("match case requires a pattern"))?;
+            let pattern_text = self.pattern_text(&pattern_node);
+            let pattern =
+                self.lower_pattern_text(&pattern_text, self.semantic_range(&pattern_node))?;
+            let guard = case
+                .children()
+                .find(|child| child.kind() == SyntaxKind::Guard)
+                .and_then(|guard| {
+                    guard
+                        .children()
+                        .find(|child| is_expression_kind(child.kind()))
+                })
+                .map(|guard| self.lower_expression(&guard))
+                .transpose()?
+                .unwrap_or_else(|| self.py.None().into_bound(self.py));
+            let body = self.lower_suite(&case)?;
+            cases.push(self.constructor(
+                "match_case",
+                &[("pattern", pattern), ("guard", guard), ("body", body)],
+                self.semantic_range(&case),
+            )?);
+        }
+        self.constructor(
+            "Match",
+            &[
+                ("subject", subject),
+                ("cases", PyList::new(self.py, cases)?.into_any()),
             ],
             self.semantic_range(node),
         )
@@ -2676,6 +3187,140 @@ fn comparison_operator_name(operator: &str) -> Option<&'static str> {
     }
 }
 
+fn split_top_level(text: &str, separator: char) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    let mut round = 0i32;
+    let mut bracket = 0i32;
+    let mut brace = 0i32;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (index, ch) in text.char_indices() {
+        if let Some(active) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == active {
+                quote = None;
+            }
+            continue;
+        }
+        if matches!(ch, '"' | '\'') {
+            quote = Some(ch);
+            continue;
+        }
+        match ch {
+            '(' => round += 1,
+            ')' => round -= 1,
+            '[' => bracket += 1,
+            ']' => bracket -= 1,
+            '{' => brace += 1,
+            '}' => brace -= 1,
+            _ => {}
+        }
+        if ch == separator && round == 0 && bracket == 0 && brace == 0 {
+            parts.push(text[start..index].trim().to_string());
+            start = index + ch.len_utf8();
+        }
+    }
+    parts.push(text[start..].trim().to_string());
+    parts
+}
+
+fn find_top_level_word(text: &str, word: &str) -> Option<usize> {
+    let mut round = 0i32;
+    let mut bracket = 0i32;
+    let mut brace = 0i32;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let chars: Vec<char> = text.chars().collect();
+    let mut index = 0usize;
+    while index < chars.len() {
+        let ch = chars[index];
+        if let Some(active) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == active {
+                quote = None;
+            }
+            index += 1;
+            continue;
+        }
+        if matches!(ch, '"' | '\'') {
+            quote = Some(ch);
+            index += 1;
+            continue;
+        }
+        match ch {
+            '(' => round += 1,
+            ')' => round -= 1,
+            '[' => bracket += 1,
+            ']' => bracket -= 1,
+            '{' => brace += 1,
+            '}' => brace -= 1,
+            _ => {}
+        }
+        if round == 0 && bracket == 0 && brace == 0 {
+            let rest: String = chars[index..].iter().collect();
+            if rest == word
+                || rest.starts_with(&format!("{word} "))
+                || rest.starts_with(&format!("{word}\t"))
+            {
+                let before = chars.get(index.wrapping_sub(1)).copied();
+                if before.is_none_or(|ch| !ch.is_alphanumeric() && ch != '_') {
+                    return Some(index);
+                }
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
+fn strip_outer(text: &str, open: char, close: char) -> Option<&str> {
+    let text = text.trim();
+    if !text.starts_with(open) || !text.ends_with(close) {
+        return None;
+    }
+    let inner = &text[open.len_utf8()..text.len() - close.len_utf8()];
+    let mut round = 0i32;
+    let mut bracket = 0i32;
+    let mut brace = 0i32;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for ch in inner.chars() {
+        if let Some(active) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == active {
+                quote = None;
+            }
+            continue;
+        }
+        if matches!(ch, '"' | '\'') {
+            quote = Some(ch);
+        }
+        match ch {
+            '(' => round += 1,
+            ')' => round -= 1,
+            '[' => bracket += 1,
+            ']' => bracket -= 1,
+            '{' => brace += 1,
+            '}' => brace -= 1,
+            _ => {}
+        }
+        if round < 0 || bracket < 0 || brace < 0 {
+            return None;
+        }
+    }
+    Some(inner.trim())
+}
+
 fn is_expression_kind(kind: SyntaxKind) -> bool {
     matches!(
         kind,
@@ -2935,6 +3580,7 @@ pub fn lower_compound_statement_ast(py: Python<'_>, source: &str) -> PyResult<Py
                 | SyntaxKind::FunctionDef
                 | SyntaxKind::AsyncFunctionDef
                 | SyntaxKind::ClassDef
+                | SyntaxKind::MatchStmt
         ) {
             let nested = node.parent().is_some_and(|parent| {
                 matches!(
