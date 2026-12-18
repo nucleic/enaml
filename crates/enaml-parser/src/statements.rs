@@ -1,6 +1,7 @@
 use super::Parser;
-use enaml_lexer::TokenKind;
+use enaml_lexer::{Position, Span, TokenKind};
 use enaml_syntax::SyntaxKind;
+use crate::{current_span, current_text};
 
 impl<'a> Parser<'a> {
     pub(super) fn parse_module_items(&mut self) {
@@ -463,6 +464,16 @@ impl<'a> Parser<'a> {
         if self.keyword_text() == Some("lazy") {
             self.bump();
         }
+        let is_from_import = self
+            .lex
+            .tokens
+            .get(self.index)
+            .is_some_and(|token| token.text == "from");
+        let trailing_comma = is_from_import
+            && self.lex.tokens[self.index..].windows(2).any(|window| {
+                matches!(window[0].kind, TokenKind::Punctuation(","))
+                    && matches!(window[1].kind, TokenKind::Newline | TokenKind::Eof)
+            });
         if matches!(
             self.current_kind(),
             Some(SyntaxKind::Keyword) | Some(SyntaxKind::Ident)
@@ -486,6 +497,22 @@ impl<'a> Parser<'a> {
             } else {
                 break;
             }
+        }
+        if trailing_comma {
+            let span = current_span(self.current());
+            let span = Span {
+                start: span.start,
+                end: Position {
+                    line: span.start.line,
+                    column: span.start.column + 1,
+                    offset: span.start.offset + 1,
+                },
+            };
+            self.error(
+                "trailing comma not allowed without surrounding parentheses",
+                span,
+                current_text(self.current()),
+            );
         }
         self.finish_node();
     }
@@ -985,6 +1012,9 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_call_parameters(&mut self) {
         self.bump();
         let mut guard = 0usize;
+        let mut saw_star = false;
+        let mut saw_var_keyword = false;
+        let mut saw_slash = false;
         while !matches!(
             self.current_kind(),
             Some(SyntaxKind::RParen) | Some(SyntaxKind::Newline) | Some(SyntaxKind::Eof)
@@ -1003,10 +1033,24 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if matches!(self.current_kind(), Some(SyntaxKind::Slash)) {
+                if saw_var_keyword {
+                    let span = super::current_span(self.current());
+                    self.error("parameters cannot follow var-keyword parameter", span, "/".to_string());
+                }
+                if saw_slash {
+                    let span = super::current_span(self.current());
+                    self.error("/ may appear only once", span, "/".to_string());
+                }
+                saw_slash = true;
                 self.bump();
                 continue;
             }
             if matches!(self.current_kind(), Some(SyntaxKind::StarStar)) {
+                if saw_var_keyword {
+                    let span = super::current_span(self.current());
+                    self.error("arguments cannot follow var-keyword parameter", span, "**".to_string());
+                }
+                saw_var_keyword = true;
                 self.start_node(SyntaxKind::KwargParam);
                 self.bump();
                 if matches!(
@@ -1025,8 +1069,24 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if matches!(self.current_kind(), Some(SyntaxKind::Star)) {
+                if saw_star {
+                    let span = super::current_span(self.current());
+                    self.error("* may appear only once", span, "*".to_string());
+                }
+                saw_star = true;
                 self.bump();
                 if matches!(self.current_kind(), Some(SyntaxKind::Comma)) {
+                    if matches!(
+                        self.lex.tokens.get(self.index + 1).map(|token| token.kind),
+                        Some(TokenKind::Punctuation(")") | TokenKind::Punctuation(","))
+                    ) {
+                        let span = super::current_span(self.current());
+                        self.error(
+                            "named parameters must follow bare *",
+                            span,
+                            super::current_text(self.current()),
+                        );
+                    }
                     continue;
                 }
                 self.start_node(SyntaxKind::VarargParam);
@@ -1046,6 +1106,14 @@ impl<'a> Parser<'a> {
                 continue;
             }
             self.start_node(SyntaxKind::Param);
+            if saw_var_keyword {
+                let span = super::current_span(self.current());
+                self.error(
+                    "parameters cannot follow var-keyword parameter",
+                    span,
+                    super::current_text(self.current()),
+                );
+            }
             self.bump();
             if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
                 self.start_node(SyntaxKind::Annotation);

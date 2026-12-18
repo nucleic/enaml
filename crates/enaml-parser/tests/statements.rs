@@ -256,6 +256,20 @@ fn all_existing_valid_fixture_files_round_trip() {
 }
 
 #[test]
+fn trailing_comma_from_import_is_rejected() {
+    let parsed = parse("from a import b,");
+    assert!(parsed.has_errors(), "{}", parsed.dump());
+    assert!(
+        parsed.diagnostics().iter().any(|diagnostic| {
+            diagnostic.message
+                == "trailing comma not allowed without surrounding parentheses"
+        }),
+        "{:?}",
+        parsed.diagnostics()
+    );
+}
+
+#[test]
 fn invalid_operator_adjacency_diagnostics_are_bounded() {
     for (source, message) in [
         (

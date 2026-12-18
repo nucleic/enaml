@@ -1,5 +1,5 @@
 use enaml_lexer::{
-    LexResult, Span, Token, TokenKind, TriviaKind, decode_source_bytes,
+    LexResult, Position, Span, Token, TokenKind, TriviaKind, decode_source_bytes,
     decode_source_file, lex,
 };
 use enaml_syntax::{SyntaxKind, SyntaxNode};
@@ -322,8 +322,30 @@ impl<'a> Parser<'a> {
         let mut square_depth = 0usize;
         let mut brace_depth = 0usize;
         let mut round_depth = 0usize;
+        let mut in_except = false;
 
         for (index, token) in self.lex.tokens.iter().enumerate() {
+            if matches!(token.kind, TokenKind::Identifier("except") | TokenKind::Keyword("except")) {
+                in_except = true;
+            }
+            if in_except
+                && matches!(token.kind, TokenKind::Punctuation(":"))
+                && round_depth == 0
+            {
+                in_except = false;
+            }
+            if in_except
+                && matches!(token.kind, TokenKind::Punctuation(","))
+                && round_depth == 0
+                && self.options.target_version < (3, 14)
+            {
+                self.diagnostics.push(ParserDiagnostic {
+                    kind: ParserDiagnosticKind::TargetVersion,
+                    message: "multiple exception types must be parenthesized".to_string(),
+                    span: token.span,
+                    offending: ",".to_string(),
+                });
+            }
             match token.kind {
                 TokenKind::Punctuation("[") => square_depth += 1,
                 TokenKind::Punctuation("]") if square_depth > 0 => square_depth -= 1,
@@ -332,6 +354,35 @@ impl<'a> Parser<'a> {
                 TokenKind::Punctuation("(") => round_depth += 1,
                 TokenKind::Punctuation(")") if round_depth > 0 => round_depth -= 1,
                 _ => {}
+            }
+
+            if token.text == "except"
+                && self.lex.tokens.get(index + 1).is_some_and(|next| next.text == "*")
+            {
+                let span = token.span;
+                let minimum_version = (3, 11);
+                if self.options.target_version < minimum_version {
+                    self.diagnostics.push(ParserDiagnostic {
+                        kind: ParserDiagnosticKind::TargetVersion,
+                        message: "Exception groups are not supported before Python 3.11".to_string(),
+                        span,
+                        offending: "except*".to_string(),
+                    });
+                }
+            }
+
+            if matches!(token.kind, TokenKind::Punctuation("["))
+                && self.lex.tokens[..index].iter().rev().take(12).any(|prior| {
+                    matches!(prior.text, "def" | "class" | "type")
+                })
+                && self.options.target_version < (3, 12)
+            {
+                self.diagnostics.push(ParserDiagnostic {
+                    kind: ParserDiagnosticKind::TargetVersion,
+                    message: "TypeParameters requires Python 3.12, target is {}.{}".to_string(),
+                    span: token.span,
+                    offending: "[".to_string(),
+                });
             }
 
             let (kind, minimum_version) = match token.kind {
@@ -1043,11 +1094,19 @@ impl<'a> Parser<'a> {
             return;
         }
 
+        let mut saw_keyword = false;
         loop {
             if matches!(
                 self.current_kind(),
                 Some(SyntaxKind::Star | SyntaxKind::StarStar)
             ) {
+                if matches!(self.current_kind(), Some(SyntaxKind::Star))
+                    && matches!(self.lex.tokens.get(self.index + 1).map(|token| token.kind),
+                        Some(TokenKind::Punctuation(")") | TokenKind::Punctuation(",")))
+                {
+                    let span = current_span(self.current());
+                    self.error("Invalid star expression", span, "*".to_string());
+                }
                 self.bump();
             }
 
@@ -1056,12 +1115,21 @@ impl<'a> Parser<'a> {
             if self.word_text_at_current() == Some("for")
                 || self.word_text_at_current() == Some("async")
             {
+                if saw_keyword {
+                    let span = current_span(self.current());
+                    self.error(
+                        "Generator expression must be parenthesized",
+                        span,
+                        current_text(self.current()),
+                    );
+                }
                 self.start_node_at(arg_checkpoint, SyntaxKind::GeneratorExpr);
                 self.parse_comprehension_clauses(SyntaxKind::RParen);
                 self.finish_node();
             }
 
             if matches!(self.current_kind(), Some(SyntaxKind::Equal)) {
+                saw_keyword = true;
                 self.bump();
                 if !self.parse_expression(0) {
                     let span = current_span(self.current());
@@ -1477,8 +1545,22 @@ impl<'a> Parser<'a> {
             return;
         }
 
-        let span = current_span(self.current());
-        self.error(message, span, current_text(self.current()));
+        let mut span = current_span(self.current());
+        let mut offending = current_text(self.current());
+        if kind == SyntaxKind::Colon
+            && matches!(self.current_kind(), Some(SyntaxKind::Newline | SyntaxKind::Nl))
+        {
+            span = Span {
+                start: span.start,
+                end: Position {
+                    line: span.start.line,
+                    column: span.start.column + 1,
+                    offset: span.start.offset + 1,
+                },
+            };
+            offending = String::new();
+        }
+        self.error(message, span, offending);
     }
 
     fn current_infix(&self) -> Option<(u8, Associativity)> {

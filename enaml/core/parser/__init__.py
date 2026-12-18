@@ -99,7 +99,7 @@ def parse(
     )
     if use_rust:
         from enaml._rust import parse_enaml_source
-        return parse_enaml_source(source.encode("utf-8"))
+        return parse_enaml_source(source.encode("utf-8"), filename, py_version)
 
     return _parse(
         io.StringIO(source),
@@ -123,7 +123,7 @@ def parse_bytes(
     )
     if use_rust:
         from enaml._rust import parse_enaml_source
-        return parse_enaml_source(source)
+        return parse_enaml_source(source, filename, py_version)
     encoding, _ = tokenize.detect_encoding(io.BytesIO(source).readline)
     text = source.decode(encoding)
     text = text.replace("\r\n", "\n").replace("\r", "\n")

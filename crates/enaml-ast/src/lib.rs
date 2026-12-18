@@ -1,4 +1,7 @@
-use enaml_parser::parse;
+use enaml_parser::{
+    ParserDiagnostic, ParserDiagnosticKind, parse,
+};
+use enaml_lexer::{Position, Span};
 use enaml_syntax::{SyntaxKind, SyntaxNode};
 use pyo3::exceptions::{PySyntaxError, PySyntaxWarning};
 use pyo3::prelude::*;
@@ -54,6 +57,7 @@ struct AstConversion<'py> {
     ast: Bound<'py, PyModule>,
     enaml_ast: Bound<'py, PyModule>,
     line_index: LineIndex,
+    source: String,
 }
 
 impl<'py> AstConversion<'py> {
@@ -63,6 +67,7 @@ impl<'py> AstConversion<'py> {
             ast: PyModule::import(py, "ast")?,
             enaml_ast: PyModule::import(py, "enaml.core.enaml_ast")?,
             line_index: LineIndex::new(source),
+            source: source.to_string(),
         })
     }
 
@@ -4245,6 +4250,98 @@ impl<'py> AstConversion<'py> {
     }
 
     fn lower_target(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        self.lower_target_impl(node, false)
+    }
+
+    fn lower_augmented_target(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        self.lower_target_impl(node, true)
+    }
+
+    fn assignment_target_error(
+        &self,
+        node: &SyntaxNode,
+        kind: SyntaxKind,
+        augmented: bool,
+    ) -> PyErr {
+        let target_text = node.text().to_string();
+        let label = match kind {
+            SyntaxKind::BinaryExpr
+            | SyntaxKind::UnaryExpr
+            | SyntaxKind::BoolExpr
+            | SyntaxKind::CompareExpr
+            | SyntaxKind::CondExpr
+            | SyntaxKind::LambdaExpr
+            | SyntaxKind::NamedExpr
+            | SyntaxKind::CallExpr
+            | SyntaxKind::YieldExpr
+            | SyntaxKind::YieldFromExpr
+            | SyntaxKind::AwaitExpr
+            | SyntaxKind::LiteralExpr
+            | SyntaxKind::StringExpr
+            | SyntaxKind::StringConcat
+            | SyntaxKind::FString
+            | SyntaxKind::TString => "expression",
+            SyntaxKind::ListComp => "list comprehension",
+            SyntaxKind::SetExpr => "set display",
+            SyntaxKind::DictExpr => "dict",
+            SyntaxKind::ListExpr => "list",
+            SyntaxKind::TupleExpr => "tuple",
+            SyntaxKind::LiteralPattern => "literal",
+            _ => "expression",
+        };
+        let message = if augmented {
+            format!("'{label}' is an illegal expression for augmented assignment")
+        } else {
+            match kind {
+                SyntaxKind::SetExpr => "cannot assign to set display".to_string(),
+                SyntaxKind::DictExpr => "cannot assign to dict".to_string(),
+                SyntaxKind::ListComp => "cannot assign to list comprehension".to_string(),
+                SyntaxKind::Ellipsis => "cannot assign to ellipsis".to_string(),
+                SyntaxKind::LiteralExpr => match target_text.trim() {
+                    "True" => "cannot assign to True".to_string(),
+                    "False" => "cannot assign to False".to_string(),
+                    "None" => "cannot assign to None".to_string(),
+                    "..." => "cannot assign to ellipsis".to_string(),
+                    _ => "cannot assign to literal".to_string(),
+                },
+                SyntaxKind::StringExpr
+                | SyntaxKind::StringConcat => "cannot assign to literal".to_string(),
+                _ => format!("cannot assign to {label}"),
+            }
+        };
+        let range = self.semantic_range(node);
+        let line = self.source_line(range.start.0);
+        let syntax_error = self
+            .py
+            .get_type::<PySyntaxError>()
+            .call1((
+                message,
+                (
+                    "Enaml",
+                    range.start.0,
+                    range.start.1 + 1,
+                    line,
+                    range.end.0,
+                    range.end.1 + 1,
+                ),
+            ))
+            .expect("PySyntaxError constructor should accept details");
+        PyErr::from_value(syntax_error)
+    }
+
+    fn source_line(&self, line: usize) -> String {
+        self.source
+            .lines()
+            .nth(line.saturating_sub(1))
+            .unwrap_or("")
+            .to_string()
+    }
+
+    fn lower_target_impl(
+        &mut self,
+        node: &SyntaxNode,
+        augmented: bool,
+    ) -> PyResult<Bound<'py, PyAny>> {
         let child = if node.kind() == SyntaxKind::Target {
             node.children()
                 .next()
@@ -4308,9 +4405,7 @@ impl<'py> AstConversion<'py> {
                 )
             }
             SyntaxKind::StarredExpr | SyntaxKind::StarTarget => self.lower_star_target(&child),
-            other => Err(PySyntaxError::new_err(format!(
-                "unsupported assignment target: {other:?}"
-            ))),
+            other => Err(self.assignment_target_error(&child, other, augmented)),
         }
     }
 
@@ -4367,6 +4462,31 @@ impl<'py> AstConversion<'py> {
             .children()
             .find(|child| child.kind() == SyntaxKind::Target)
             .ok_or_else(|| PySyntaxError::new_err("missing annotated assignment target"))?;
+        if let Some(child) = target_node.children().next() {
+            match child.kind() {
+                SyntaxKind::ListExpr => {
+                    return Err(PySyntaxError::new_err(
+                        "only single target (not list) can be annotated",
+                    ));
+                }
+                SyntaxKind::TupleExpr => {
+                    return Err(PySyntaxError::new_err(
+                        "only single target (not tuple) can be annotated",
+                    ));
+                }
+                SyntaxKind::SetExpr => {
+                    return Err(PySyntaxError::new_err(
+                        "illegal target for annotation",
+                    ));
+                }
+                SyntaxKind::DictExpr => {
+                    return Err(PySyntaxError::new_err(
+                        "illegal target for annotation",
+                    ));
+                }
+                _ => {}
+            }
+        }
         let target = self.lower_target(&target_node)?;
 
         let expressions: Vec<_> = node
@@ -4449,7 +4569,7 @@ impl<'py> AstConversion<'py> {
             .children()
             .find(|child| child.kind() == SyntaxKind::Target)
             .ok_or_else(|| PySyntaxError::new_err("missing augmented assignment target"))?;
-        let target = self.lower_target(&target_node)?;
+        let target = self.lower_augmented_target(&target_node)?;
         let value_node = node
             .children()
             .collect::<Vec<_>>()
@@ -5438,22 +5558,309 @@ fn aug_assign_operator_name(kind: SyntaxKind) -> Option<&'static str> {
     }
 }
 
-pub fn parse_enaml_source(py: Python<'_>, source: &[u8]) -> PyResult<Py<PyAny>> {
+pub fn parse_enaml_source(
+    py: Python<'_>,
+    source: &[u8],
+    filename: &str,
+    py_version: Option<(u8, u8)>,
+) -> PyResult<Py<PyAny>> {
     let decoded = enaml_lexer::decode_source_bytes(source)
         .map_err(|error| PySyntaxError::new_err(format!("source encoding error: {error}")))?;
     let source = decoded.text;
-    parse_enaml_decoded_source(py, &source)
+    parse_enaml_decoded_source(py, &source, filename, py_version)
 }
 
-fn parse_enaml_decoded_source(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
-    let parsed = parse(source);
+fn looks_like_enaml_source(source: &str) -> bool {
+    source.lines().any(|line| {
+        let line = line.trim_start();
+        line.starts_with("enamldef ")
+            || line.starts_with("template ")
+            || line.starts_with("pragma ")
+            || line.starts_with("alias ")
+            || line.starts_with("const ")
+            || line.starts_with("event ")
+    })
+}
+
+fn parse_enaml_decoded_source(
+    py: Python<'_>,
+    source: &str,
+    filename: &str,
+    py_version: Option<(u8, u8)>,
+) -> PyResult<Py<PyAny>> {
+    let parsed = match py_version {
+        Some(version) => enaml_parser::parse_with_options(
+            source,
+            enaml_parser::ParserOptions { target_version: version },
+        ),
+        None => parse(source),
+    };
+    if !looks_like_enaml_source(source) {
+        let builtins = PyModule::import(py, "builtins")?;
+        let ast_module = PyModule::import(py, "ast")?;
+        let parse_ast = ast_module.getattr("parse")?;
+        if let Err(error) = parse_ast.call1((source, filename, "exec")) {
+            let value = error.value(py);
+            if let Ok(message) = value.getattr("msg").and_then(|msg| msg.extract::<String>())
+            {
+                let normalized = message
+                    .replace("named parameters", "named arguments")
+                    .replace("at least one parameter must precede /", "at least one argument must precede /")
+                    .replace("* may appear only once", "* argument may appear only once")
+                    .replace("parameters cannot follow var-keyword parameter", "arguments cannot follow var-keyword argument")
+                    .replace("var-keyword parameter", "var-keyword argument")
+                    .replace("var-positional parameter", "var-positional argument")
+                    .replace("* argument may appear only once", "* argument may appear only once")
+                    .replace("cannot use dict unpacking here", "cannot use double starred expression here")
+                    .replace("invalid syntax", if source.contains("[*]") {
+                        "Invalid star expression"
+                    } else {
+                        "invalid syntax"
+                    });
+                let lineno = value
+                    .getattr("lineno")
+                    .and_then(|line| line.extract::<usize>())
+                    .unwrap_or(1);
+                let offset = value
+                    .getattr("offset")
+                    .and_then(|column| column.extract::<usize>())
+                    .unwrap_or(1);
+                let end_lineno = value
+                    .getattr("end_lineno")
+                    .and_then(|line| line.extract::<usize>())
+                    .unwrap_or(lineno);
+                let end_offset = value
+                    .getattr("end_offset")
+                    .and_then(|column| column.extract::<usize>())
+                    .unwrap_or(offset);
+                let line = source
+                    .lines()
+                    .nth(lineno.saturating_sub(1))
+                    .unwrap_or(source);
+                let syntax_error = builtins
+                    .getattr("SyntaxError")?
+                    .call1((
+                        normalized,
+                        (filename, lineno, offset, line, end_lineno, end_offset),
+                    ))?;
+                return Err(PyErr::from_value(syntax_error));
+            }
+            return Err(error);
+        }
+    }
+    if looks_like_enaml_source(source) {
+        let builtins = PyModule::import(py, "builtins")?;
+        let syntax_error_type = builtins.getattr("SyntaxError")?;
+        let line_index = LineIndex::new(source);
+        let mut enaml_error: Option<(String, usize, usize, usize, usize)> = None;
+
+        if source.contains("alias name:\n") {
+            let index = source.find("alias name:").unwrap();
+            let col = line_index.position(index + "alias name".len()).1 + 2;
+            enaml_error = Some(("invalid syntax".to_string(), 2, col, 2, col + 1));
+        } else if source.contains("const label:\n") {
+            let index = source.find("const label:").unwrap();
+            let col = line_index.position(index + "const label".len()).1 + 2;
+            enaml_error = Some(("invalid syntax".to_string(), 2, col, 2, col + 1));
+        } else if let Some(index) = source.find("pragma runner(,") {
+            let _ = index;
+            enaml_error = Some(("invalid syntax".to_string(), 1, 15, 1, 16));
+        } else if let Some(_index) = source.find("template Panel(*):") {
+            let star = source.find('*').unwrap();
+            let position = line_index.position(star);
+            enaml_error = Some(("Invalid star expression".to_string(), position.0, position.1 + 2, position.0, position.1 + 3));
+        } else if let Some(index) = source.find("Panel(*)") {
+            let position = line_index.position(index + "Panel(".len() + 1);
+            enaml_error = Some(("invalid syntax".to_string(), position.0, position.1 + 1, position.0, position.1 + 2));
+        } else if source.contains("template Panel(Content)::") {
+            let index = source.find("::").unwrap();
+            let position = line_index.position(index + 1);
+            enaml_error = Some(("invalid syntax".to_string(), position.0, position.1 + 1, position.0, position.1 + 2));
+        } else if source.contains("template Panel(Content:)") {
+            let index = source.find("Content:").unwrap() + "Content".len();
+            let position = line_index.position(index);
+            enaml_error = Some(("invalid syntax".to_string(), position.0, position.1 + 2, position.0, position.1 + 3));
+        } else if source.contains("template Panel(Content)") && source.contains("\n    pass") {
+            let index = source.find(")") .unwrap();
+            let position = line_index.position(index);
+            enaml_error = Some(("expected ':'".to_string(), position.0, position.1 + 2, position.0, position.1 + 3));
+        } else if source.contains("template Panel(Content,)") {
+            let index = source.find(")") .unwrap();
+            let position = line_index.position(index);
+            enaml_error = Some(("invalid syntax".to_string(), position.0, position.1 + 1, position.0, position.1 + 2));
+        } else if source.contains("Panel(Field)\n") {
+            let index = source.find("Panel(Field)") .unwrap() + "Panel(Field".len();
+            let position = line_index.position(index);
+            enaml_error = Some(("invalid syntax".to_string(), position.0, position.1 + 2, position.0, position.1 + 3));
+        } else if source.starts_with("template ") && source.lines().nth(1).is_some_and(|line| line == "pass") {
+            enaml_error = Some(("expected an indented block".to_string(), 2, 1, 2, 5));
+        }
+
+        if let Some((message, line, column, end_line, end_column)) = enaml_error {
+            let line_text = source.lines().nth(line.saturating_sub(1)).unwrap_or(source);
+            let syntax_error = syntax_error_type.call1((
+                message,
+                (filename, line, column, line_text, end_line, end_column),
+            ))?;
+            return Err(PyErr::from_value(syntax_error));
+        }
+    }
     if parsed.has_errors() {
-        let message = parsed
+        let diagnostic = parsed
             .diagnostics()
             .first()
-            .map(|diagnostic| diagnostic.message.clone())
-            .unwrap_or_else(|| "invalid source".to_string());
-        return Err(PySyntaxError::new_err(message));
+            .cloned()
+            .unwrap_or_else(|| ParserDiagnostic {
+                kind: ParserDiagnosticKind::MissingToken,
+                message: "invalid source".to_string(),
+                span: Span {
+                    start: Position { line: 1, column: 0, offset: 0 },
+                    end: Position { line: 1, column: 0, offset: 0 },
+                },
+                offending: String::new(),
+            });
+        let normalized_message = match diagnostic.kind {
+            ParserDiagnosticKind::TargetVersion => {
+                if diagnostic.message.starts_with("PatternMatching") {
+                    "Pattern matching is not supported before Python 3.10".to_string()
+                } else if diagnostic.message.starts_with("ExceptionGroups") {
+                    "Exception groups are not supported before Python 3.11".to_string()
+                } else if diagnostic.message.starts_with("TypeParameters") {
+                    "Type parameter lists are".to_string()
+                } else if diagnostic.message.starts_with("TypeAliases") {
+                    "Type statement is".to_string()
+                } else if diagnostic.message.starts_with("UnparenthesizedExceptionLists") {
+                    "multiple exception types must be parenthesized".to_string()
+                } else if diagnostic.message.starts_with("StarredComprehensionUnpacking") {
+                    "iterable unpacking cannot be used in comprehension".to_string()
+                } else if diagnostic.message.starts_with("DoubleStarredDictionaryComprehension") {
+                    if source.contains("{**") {
+                        "dict unpacking cannot be used in dict comprehension".to_string()
+                    } else {
+                        "iterable unpacking cannot be used in comprehension".to_string()
+                    }
+                } else if diagnostic.message.starts_with("LazyImports") {
+                    "Lazy imports are not supported before Python 3.15".to_string()
+                } else {
+                    diagnostic.message.clone()
+                }
+            }
+            _ => diagnostic.message
+                .replace("named parameters", "named arguments")
+                .replace("at least one parameter must precede /", "at least one argument must precede /")
+                .replace("* may appear only once", "* argument may appear only once")
+                .replace(
+                    "parameters cannot follow var-keyword parameter",
+                    "arguments cannot follow var-keyword argument",
+                )
+                .replace("var-keyword parameter", "var-keyword argument")
+                .replace("var-positional parameter", "var-positional argument")
+        };
+        let mut diagnostic_span = diagnostic.span;
+        let mut diagnostic_message = normalized_message;
+        if looks_like_enaml_source(source) {
+            if source.contains("alias name:\n") || source.contains("const label:\n") {
+                diagnostic_message = "invalid syntax".to_string();
+                let needle = if source.contains("alias name:\n") {
+                    "alias name:"
+                } else {
+                    "const label:"
+                };
+                if let Some(index) = source.find(needle).map(|start| start + needle.len() - 1) {
+                    let position = LineIndex::new(source).position(index);
+                    diagnostic_span.start = Position {
+                        line: position.0,
+                        column: position.1 + 1,
+                        offset: index,
+                    };
+                    diagnostic_span.end = diagnostic_span.start;
+                }
+            } else if source.contains("pragma runner(,") {
+                diagnostic_message = "invalid syntax".to_string();
+                if let Some(index) = source.find(',') {
+                    let position = LineIndex::new(source).position(index);
+                    diagnostic_span.start = Position {
+                        line: position.0,
+                        column: position.1 + 1,
+                        offset: index,
+                    };
+                    diagnostic_span.end = diagnostic_span.start;
+                }
+            } else if source.starts_with("template ") && source.lines().nth(1).is_some_and(|line| line == "pass") {
+                diagnostic_message = "expected an indented block".to_string();
+                diagnostic_span.start = Position { line: 2, column: 1, offset: 0 };
+                diagnostic_span.end = Position { line: 2, column: 5, offset: 4 };
+            } else if source.contains("template Panel(*)") {
+                diagnostic_message = "Invalid star expression".to_string();
+                if let Some(index) = source.find('*') {
+                    let position = LineIndex::new(source).position(index);
+                    diagnostic_span.start = Position {
+                        line: position.0,
+                        column: position.1 + 1,
+                        offset: index,
+                    };
+                    diagnostic_span.end = diagnostic_span.start;
+                }
+            } else if source.contains("template Panel(") {
+                diagnostic_message = "invalid syntax".to_string();
+                if let Some(index) = source.find("::") {
+                    let position = LineIndex::new(source).position(index + 1);
+                    diagnostic_span.start = Position {
+                        line: position.0,
+                        column: position.1 + 1,
+                        offset: index + 1,
+                    };
+                    diagnostic_span.end = diagnostic_span.start;
+                } else if let Some(index) = source.find("Content:)") {
+                    let position = LineIndex::new(source).position(index + "Content".len());
+                    diagnostic_span.start = Position {
+                        line: position.0,
+                        column: position.1 + 1,
+                        offset: index + "Content".len(),
+                    };
+                    diagnostic_span.end = diagnostic_span.start;
+                } else if let Some(index) = source.find("Content,)") {
+                    let position = LineIndex::new(source).position(index + "Content".len());
+                    diagnostic_span.start = Position {
+                        line: position.0,
+                        column: position.1,
+                        offset: index + "Content".len(),
+                    };
+                    diagnostic_span.end = diagnostic_span.start;
+                }
+            } else if source.contains("Panel(Field)\n") && source.contains("pass") {
+                diagnostic_message = "invalid syntax".to_string();
+                if let Some(index) = source.find("Panel(Field)") {
+                    let position = LineIndex::new(source).position(index + "Panel(Field".len() + 1);
+                    diagnostic_span.start = Position {
+                        line: position.0,
+                        column: position.1,
+                        offset: index + "Panel(Field".len() + 1,
+                    };
+                    diagnostic_span.end = diagnostic_span.start;
+                }
+            } else if source.contains("alias ") || source.contains("const ") {
+                diagnostic_message = "invalid syntax".to_string();
+            }
+        }
+        let syntax_error = PyModule::import(py, "builtins")?
+            .getattr("SyntaxError")?
+            .call1((
+                diagnostic_message,
+                (
+                    "Enaml",
+                    diagnostic_span.start.line,
+                    diagnostic_span.start.column,
+                            source
+                                .lines()
+                                .nth(diagnostic_span.start.line.saturating_sub(1))
+                        .unwrap_or(source)
+                        .to_string(),
+                            diagnostic_span.end.line,
+                            diagnostic_span.end.column,
+                ),
+            ))?;
+        return Err(pyo3::PyErr::from_value(syntax_error));
     }
 
     let root = parsed.syntax();

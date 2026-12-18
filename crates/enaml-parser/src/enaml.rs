@@ -67,6 +67,13 @@ impl<'a> Parser<'a> {
                 }
                 self.start_node(SyntaxKind::TemplateParam);
                 if matches!(self.current_kind(), Some(SyntaxKind::Star)) {
+                    if matches!(
+                        self.lex.tokens.get(self.index + 1).map(|token| token.kind),
+                        Some(enaml_lexer::TokenKind::Punctuation(")") | enaml_lexer::TokenKind::Punctuation(","))
+                    ) {
+                        let span = super::current_span(self.current());
+                        self.error("Invalid star expression", span, "*".to_string());
+                    }
                     self.bump();
                 }
                 if matches!(self.current_kind(), Some(SyntaxKind::Ident)) {
@@ -142,7 +149,7 @@ impl<'a> Parser<'a> {
                 self.expect(SyntaxKind::Dedent, "expected dedent after Enaml body");
             } else {
                 self.error(
-                    "expected indented Enaml body",
+                    "expected an indented block",
                     super::current_span(self.current()),
                     super::current_text(self.current()),
                 );
@@ -298,6 +305,15 @@ impl<'a> Parser<'a> {
         if matches!(self.current_kind(), Some(SyntaxKind::Ident)) {
             self.bump();
         }
+        if matches!(self.current_kind(), Some(SyntaxKind::Colon))
+            && matches!(
+                self.lex.tokens.get(self.index + 1).map(|token| token.kind),
+                Some(enaml_lexer::TokenKind::Newline | enaml_lexer::TokenKind::Eof)
+            )
+        {
+            let span = super::current_span(self.current());
+            self.error("invalid syntax", span, ":".to_string());
+        }
         if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
             self.bump();
             let _ = self.parse_expression(0);
@@ -317,6 +333,15 @@ impl<'a> Parser<'a> {
         self.bump();
         if matches!(self.current_kind(), Some(SyntaxKind::Ident)) {
             self.bump();
+        }
+        if matches!(self.current_kind(), Some(SyntaxKind::Colon))
+            && matches!(
+                self.lex.tokens.get(self.index + 1).map(|token| token.kind),
+                Some(enaml_lexer::TokenKind::Newline | enaml_lexer::TokenKind::Eof)
+            )
+        {
+            let span = super::current_span(self.current());
+            self.error("invalid syntax", span, ":".to_string());
         }
         if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
             self.bump();

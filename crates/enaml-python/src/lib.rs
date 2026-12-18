@@ -34,8 +34,18 @@ use winutil::WinEnum;
 
 /// Parse source and lower the complete Enaml/Python module through Rust.
 #[pyfunction]
-fn parse_enaml_source(py: Python<'_>, source: &[u8]) -> PyResult<Py<PyAny>> {
-    enaml_ast::parse_enaml_source(py, source)
+fn parse_enaml_source(
+    py: Python<'_>,
+    source: &[u8],
+    filename: Option<&str>,
+    py_version: Option<(u8, u8)>,
+) -> PyResult<Py<PyAny>> {
+    enaml_ast::parse_enaml_source(
+        py,
+        source,
+        filename.unwrap_or("Enaml"),
+        py_version,
+    )
 }
 
 #[pyfunction]
@@ -43,7 +53,7 @@ fn parse_enaml_file(py: Python<'_>, path: &str) -> PyResult<Py<PyAny>> {
     let bytes = std::fs::read(path).map_err(|error| {
         pyo3::exceptions::PyOSError::new_err(format!("failed to read Enaml source: {error}"))
     })?;
-    enaml_ast::parse_enaml_source(py, &bytes)
+    enaml_ast::parse_enaml_source(py, &bytes, path, None)
 }
 
 /// Python module entry point for enaml Rust extensions
