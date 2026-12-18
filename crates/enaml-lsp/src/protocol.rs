@@ -2128,6 +2128,45 @@ mod tower_lsp_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_strict_initialization_publishes_dynamic_diagnostic() {
+        let (mut service, mut socket) = LspService::new(ProtocolServer::new);
+        let initialize = Request::build("initialize")
+            .params(json!({
+                "processId": null,
+                "rootUri": null,
+                "initializationOptions": {"diagnosticsMode": "strict"},
+                "capabilities": {}
+            }))
+            .id(1)
+            .finish();
+        let _ = service.ready().await.unwrap().call(initialize).await;
+        let open = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/StrictInit.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": "enamldef MainView(Window):\n    text << model.title\n"
+                }
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(open).await;
+        let notification = tokio::time::timeout(Duration::from_secs(1), socket.next())
+            .await
+            .expect("strict initialization diagnostic")
+            .expect("strict initialization socket");
+        let params = notification.params().expect("strict initialization params");
+        let diagnostics = params["diagnostics"].as_array().unwrap();
+        assert_eq!(
+            diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic["code"] == "DynamicName")
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn tower_lsp_strict_dynamic_diagnostics_transition() {
         let (mut service, mut socket) = LspService::new(ProtocolServer::new);
         let _ = service
