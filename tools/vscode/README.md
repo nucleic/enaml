@@ -60,7 +60,7 @@ currently provides:
 | Semantic highlighting | Full-document and range semantic tokens classify Enaml declarations, uses, bindings, implicit members, child IDs, templates, and parent-scope states. |
 | Diagnostics | Parser and supported target-version diagnostics appear in Problems. `strict` diagnostics mode may additionally report names which cannot be proven statically. |
 | Outline/document symbols | Enaml definitions, templates, Python definitions, child definitions, declarations, bindings, and declarative functions appear in VS Code's Outline. |
-| Hover | Local and Enaml symbols, explicit/implicit members, and required parent-scope names show their resolution state and ranges. |
+| Hover | Known local/Enaml symbols and aliases link to their declaration. Implicit `self` and notification `change` receive concise context; keywords, builtins, and uncertain names do not show noisy resolution hover. |
 | Completion | Visible Python/Enaml names and local/ancestor parent-scope requirements are offered at supported contexts. |
 | Go to Definition | Current-file local, Enaml, inherited-member, and unambiguous parent-provider declarations can be navigated to. |
 | Document highlights | Declaration and reference ranges with the same semantic identity are highlighted. |

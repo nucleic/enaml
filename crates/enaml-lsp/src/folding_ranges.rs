@@ -61,29 +61,31 @@ fn last_meaningful_content_line(
     node: &enaml_syntax::SyntaxNode,
     fallback: TextRange,
 ) -> u32 {
-    node.descendants_with_tokens()
-        .filter_map(|element| match element {
-            rowan::NodeOrToken::Token(token)
-                if !matches!(
-                    token.kind(),
-                    SyntaxKind::Whitespace
-                        | SyntaxKind::Newline
-                        | SyntaxKind::Nl
-                        | SyntaxKind::Indent
-                        | SyntaxKind::Dedent
-                        | SyntaxKind::Eof
-                ) && !token.text().trim().is_empty() =>
-            {
-                let end = u32::from(token.text_range().end()) as usize;
-                index
-                    .offset_to_position(end.saturating_sub(1))
-                    .ok()
-                    .map(|position| position.line)
-            }
-            _ => None,
-        })
-        .last()
-        .unwrap_or_else(|| last_content_line(index, fallback))
+    let lower_bound = node.text_range().start();
+    let mut token = node.last_token();
+    while let Some(current) = token {
+        if current.text_range().start() < lower_bound {
+            break;
+        }
+        if !matches!(
+            current.kind(),
+            SyntaxKind::Whitespace
+                | SyntaxKind::Newline
+                | SyntaxKind::Nl
+                | SyntaxKind::Indent
+                | SyntaxKind::Dedent
+                | SyntaxKind::Eof
+        ) && !current.text().trim().is_empty()
+        {
+            let end = u32::from(current.text_range().end()) as usize;
+            return index
+                .offset_to_position(end.saturating_sub(1))
+                .map(|position| position.line)
+                .unwrap_or_else(|_| last_content_line(index, fallback));
+        }
+        token = current.prev_token();
+    }
+    last_content_line(index, fallback)
 }
 
 pub fn folding_ranges(snapshot: &DocumentSnapshot) -> Vec<FoldingRange> {

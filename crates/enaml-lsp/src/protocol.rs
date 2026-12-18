@@ -2515,7 +2515,8 @@ enamldef MainB(Window):
         let hover_text = hover_result["contents"]["value"]
             .as_str()
             .unwrap_or_default();
-        assert!(hover_text.contains("MainA.model"));
+        assert!(hover_text.contains("MainA"));
+        assert!(hover_text.contains("defined at line"));
 
         let definition = Request::build("textDocument/definition")
             .params(json!({

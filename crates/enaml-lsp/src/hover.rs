@@ -7,7 +7,6 @@ use tower_lsp::lsp_types::{
 use crate::{
     LineIndex, PythonSymbolKind,
     parent_matching::{ParentMatchStatus, aggregate_parent_requirements},
-    parent_scope::infer_parent_scope_contracts,
     snapshot::DocumentSnapshot,
 };
 
@@ -46,6 +45,48 @@ fn enaml_owner_name(snapshot: &DocumentSnapshot, owner_range: TextRange) -> Opti
             }
             None
         })
+}
+
+fn symbol_kind_label(kind: PythonSymbolKind) -> &'static str {
+    match kind {
+        PythonSymbolKind::EnamlAttr => "Enaml attribute",
+        PythonSymbolKind::EnamlEvent => "Enaml event",
+        PythonSymbolKind::EnamlConst => "Enaml const",
+        PythonSymbolKind::EnamlAlias => "Enaml alias",
+        PythonSymbolKind::EnamlChild => "Enaml child",
+        PythonSymbolKind::EnamlFunction => "declarative function",
+        PythonSymbolKind::TemplateParameter => "template parameter",
+        PythonSymbolKind::Argument => "parameter",
+        PythonSymbolKind::Assignment => "local assignment",
+        PythonSymbolKind::Import => "import",
+        PythonSymbolKind::Function => "Python function",
+        PythonSymbolKind::Class => "Python class",
+        PythonSymbolKind::Comprehension => "comprehension target",
+        PythonSymbolKind::ForTarget => "for-loop target",
+        PythonSymbolKind::WithTarget => "with target",
+        PythonSymbolKind::ExceptionTarget => "exception target",
+        PythonSymbolKind::EnamlComponent => "Enaml component",
+        PythonSymbolKind::EnamlTemplate => "Enaml template",
+        PythonSymbolKind::EnamlOverride => "Enaml override",
+        PythonSymbolKind::TemplateArgument => "template argument",
+        PythonSymbolKind::GeneratedId => "generated template ID",
+    }
+}
+
+fn declaration_link(
+    snapshot: &DocumentSnapshot,
+    index: &LineIndex,
+    range: TextRange,
+) -> Option<String> {
+    let position = index
+        .offset_to_position(u32::from(range.start()) as usize)
+        .ok()?;
+    Some(format!(
+        "[defined at line {}]({}#L{})",
+        position.line + 1,
+        snapshot.uri(),
+        position.line + 1
+    ))
 }
 
 pub fn hover_for_snapshot(snapshot: &DocumentSnapshot, position: LspPosition) -> Option<Hover> {
@@ -115,31 +156,18 @@ pub fn hover_for_position(snapshot: &DocumentSnapshot, position: LspPosition) ->
     };
 
     let mut text = match resolution.kind {
-        crate::NameResolutionKind::ImplicitSelf => "`{name}` is an implicit `self` member.\n\n\
-Declared as an Enaml attribute or event in the enclosing definition."
-            .replace("{name}", &name),
         crate::NameResolutionKind::NotificationChange => {
-            "`change` is the implicit notification argument supplied to a `::` binding.".to_string()
+            Some("**`change`** — implicit argument of the `::` notification binding.".to_string())
         }
-        crate::NameResolutionKind::Local => {
-            "`{name}` resolves to a local declaration.".replace("{name}", &name)
+        crate::NameResolutionKind::ImplicitSelf if name == "self" => {
+            Some("**`self`** — implicit Enaml component object.".to_string())
         }
-        crate::NameResolutionKind::ChildAlias => {
-            "`{name}` resolves to a child identifier or alias.".replace("{name}", &name)
-        }
-        crate::NameResolutionKind::GlobalImport => {
-            "`{name}` resolves to a module import or global.".replace("{name}", &name)
-        }
-        crate::NameResolutionKind::UnknownDynamic => {
-            "`{name}` cannot be proven statically; it may be supplied dynamically."
-                .replace("{name}", &name)
-        }
-        crate::NameResolutionKind::Unresolved => {
-            "`{name}` is unresolved in this scope.".replace("{name}", &name)
-        }
-        crate::NameResolutionKind::AncestorRequirement => {
-            "`{name}` is an ancestor-scope requirement.".replace("{name}", &name)
-        }
+        crate::NameResolutionKind::Local
+        | crate::NameResolutionKind::ChildAlias
+        | crate::NameResolutionKind::GlobalImport
+        | crate::NameResolutionKind::ImplicitSelf => None,
+        crate::NameResolutionKind::UnknownDynamic | crate::NameResolutionKind::Unresolved => None,
+        crate::NameResolutionKind::AncestorRequirement => None,
     };
 
     let explicit_self_member = snapshot.analysis().is_explicit_self_member(token_range);
@@ -151,54 +179,16 @@ Declared as an Enaml attribute or event in the enclosing definition."
         table.resolve(&name, offset as usize)
     };
     if let Some(symbol) = resolved_symbol {
-        text = format!(
-            "{}\n\nKind: {}",
-            text,
-            match symbol.kind {
-                PythonSymbolKind::EnamlAttr => "Enaml attribute",
-                PythonSymbolKind::EnamlEvent => "Enaml event",
-                PythonSymbolKind::EnamlConst => "Enaml const",
-                PythonSymbolKind::EnamlAlias => "Enaml alias",
-                PythonSymbolKind::EnamlChild => "Enaml child",
-                PythonSymbolKind::EnamlFunction => "declarative function",
-                PythonSymbolKind::TemplateParameter => "template parameter",
-                PythonSymbolKind::Argument => "Python argument",
-                PythonSymbolKind::Assignment => "local assignment",
-                PythonSymbolKind::Import => "Python import",
-                PythonSymbolKind::Function => "Python function",
-                PythonSymbolKind::Class => "Python class",
-                PythonSymbolKind::Comprehension => "comprehension target",
-                PythonSymbolKind::ForTarget => "for-loop target",
-                PythonSymbolKind::WithTarget => "with-target",
-                PythonSymbolKind::ExceptionTarget => "exception target",
-                PythonSymbolKind::EnamlComponent => "Enaml component",
-                PythonSymbolKind::EnamlTemplate => "Enaml template",
-                PythonSymbolKind::EnamlOverride => "Enaml override",
-                PythonSymbolKind::TemplateArgument => "template argument",
-                PythonSymbolKind::GeneratedId => "generated template ID",
-            }
-        );
-    }
-
-    let mut requirement = None;
-    for contract in infer_parent_scope_contracts(snapshot) {
-        for req in contract.requirements {
-            if req.name == name
-                && req.use_ranges.iter().any(|range| {
-                    u32::from(range.start()) <= offset && offset <= u32::from(range.end())
-                })
-            {
-                requirement = Some((contract.owner_name, req.name));
-                break;
-            }
-        }
-    }
-    if let Some((owner_name, requirement_name)) = requirement {
-        let owner = owner_name.unwrap_or_else(|| "an Enaml definition".to_string());
-        text = format!(
-            "`{requirement_name}` is an ancestor-scope requirement from `{owner}`.\n\n\
-No visible provider is guaranteed at this definition site."
-        );
+        let link = declaration_link(snapshot, &index, symbol.declaration);
+        text = Some(match link {
+            Some(link) => format!(
+                "**`{}`** — {}\n\n{}",
+                symbol.name,
+                symbol_kind_label(symbol.kind),
+                link
+            ),
+            None => format!("**`{}`** — {}", symbol.name, symbol_kind_label(symbol.kind)),
+        });
     }
 
     for aggregate in aggregate_parent_requirements(snapshot) {
@@ -230,7 +220,7 @@ No visible provider is guaranteed at this definition site."
                 )
             });
             if has_satisfied && has_unsatisfied {
-                text = format!("`{name}` is ambiguous across concrete root instantiations.");
+                return None;
             } else if has_satisfied {
                 if let Some(outcome) = aggregate.outcomes.iter().find(|outcome| {
                     matches!(
@@ -247,24 +237,27 @@ No visible provider is guaranteed at this definition site."
                     let owner_name =
                         enaml_owner_name(snapshot, owner).unwrap_or_else(|| "Enaml".to_string());
                     if let Some(position) = provider_position {
-                        text = format!(
-                            "`{name}` is ancestor-provided by [`{owner_name}.{name}`]({}#L{})",
+                        text = Some(format!(
+                            "**`{name}`** — ancestor-provided member\n\n\
+[defined at line {}]({}#L{}) in `{owner_name}`",
+                            position.line + 1,
                             snapshot.uri(),
                             position.line + 1
-                        );
+                        ));
                     } else {
-                        text = format!("`{name}` is ancestor-provided by `{owner_name}.{name}`.");
+                        text = Some(format!(
+                            "**`{name}`** — ancestor-provided member in `{owner_name}`"
+                        ));
                     }
                 }
             } else {
-                text = format!(
-                    "`{name}` is an unsatisfied ancestor requirement with no visible provider."
-                );
+                return None;
             }
             break;
         }
     }
 
+    let text = text?;
     Some(Hover {
         contents: HoverContents::Markup(MarkupContent {
             kind: MarkupKind::Markdown,
@@ -293,14 +286,14 @@ mod tests {
             tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
             _ => String::new(),
         };
-        assert!(default_text.contains("local declaration"));
+        assert!(default_text.contains("defined at line 1"));
 
         let iterable_hover = hover_for_position(&snapshot, Position::new(4, 29)).unwrap();
         let iterable_text = match iterable_hover.contents {
             tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
             _ => String::new(),
         };
-        assert!(iterable_text.contains("local declaration"));
+        assert!(iterable_text.contains("defined at line 2"));
     }
 
     #[test]
@@ -355,8 +348,8 @@ enamldef Main(Window):
                 tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
                 _ => String::new(),
             };
-            assert!(value.contains("implicit `self` member"));
             assert!(value.contains("Enaml attribute"));
+            assert!(value.contains("defined at line 2"));
         }
     }
 
@@ -375,8 +368,8 @@ enamldef Main(Window):
             tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
             _ => String::new(),
         };
-        assert!(value.contains("implicit"));
         assert!(value.contains("Enaml attribute"));
+        assert!(value.contains("defined at line 2"));
         assert!(hover.range.is_some());
     }
 
@@ -389,13 +382,7 @@ enamldef Main(Window):
     text << model.title
 "#,
         );
-        let hover = hover_for_position(&snapshot, Position::new(1, 12)).unwrap();
-        let value = match hover.contents {
-            tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
-            _ => String::new(),
-        };
-        assert!(value.contains("ancestor-scope requirement"));
-        assert!(value.contains("No visible provider"));
+        assert!(hover_for_position(&snapshot, Position::new(1, 12)).is_none());
     }
 
     #[test]
@@ -418,9 +405,9 @@ values = [box for box in boxes]
             tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
             _ => String::new(),
         };
-        assert!(inside_for_value.contains("local declaration"));
+        assert!(inside_for_value.contains("for-loop target"));
         let after_with = hover_for_position(&snapshot, Position::new(4, 6));
-        assert!(after_with.is_some());
+        assert!(after_with.is_none());
         let comprehension = hover_for_position(&snapshot, Position::new(7, 20));
         assert!(comprehension.is_some());
     }
@@ -445,5 +432,44 @@ enamldef MainView(Window):
             _ => String::new(),
         };
         assert!(value.contains("ancestor-provided"));
+    }
+
+    #[test]
+    fn keywords_builtins_and_unresolved_names_have_no_hover() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Noisy.enaml",
+            7,
+            "if True:\n    print(missing_name)\n",
+        );
+        assert!(hover_for_position(&snapshot, Position::new(0, 1)).is_none());
+        assert!(hover_for_position(&snapshot, Position::new(1, 6)).is_none());
+        assert!(hover_for_position(&snapshot, Position::new(1, 12)).is_none());
+    }
+
+    #[test]
+    fn intrinsic_implicit_names_have_concise_hover() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Intrinsics.enaml",
+            8,
+            r#"enamldef Main(Window):
+    Label: button:
+        clicked ::
+            print(self)
+            print(change)
+"#,
+        );
+        let self_hover = hover_for_position(&snapshot, Position::new(3, 18)).unwrap();
+        let self_text = match self_hover.contents {
+            tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
+            _ => String::new(),
+        };
+        assert!(self_text.contains("implicit Enaml component object"));
+
+        let change_hover = hover_for_position(&snapshot, Position::new(4, 18)).unwrap();
+        let change_text = match change_hover.contents {
+            tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
+            _ => String::new(),
+        };
+        assert!(change_text.contains("implicit argument"));
     }
 }

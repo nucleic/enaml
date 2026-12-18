@@ -266,6 +266,43 @@ async function run() {
         ),
         "attached enamldef ID was not classified as an Enaml child ID"
     );
+
+    const keywordHover = await baselineClient.sendRequest(
+        "textDocument/hover",
+        {
+            textDocument: { uri: baselineDocument.uri.toString() },
+            position: { line: 6, character: 13 }
+        }
+    );
+    assert.strictEqual(keywordHover, null, "Keyword hover should be suppressed");
+
+    const selfHover = await baselineClient.sendRequest(
+        "textDocument/hover",
+        {
+            textDocument: { uri: baselineDocument.uri.toString() },
+            position: { line: 5, character: 16 }
+        }
+    );
+    assert(selfHover, "Implicit self hover was missing");
+    const selfHoverText = selfHover.contents.value || "";
+    assert(
+        selfHoverText.includes("implicit Enaml component object"),
+        `Unexpected self hover: ${selfHoverText}`
+    );
+
+    const memberHover = await baselineClient.sendRequest(
+        "textDocument/hover",
+        {
+            textDocument: { uri: baselineDocument.uri.toString() },
+            position: { line: 10, character: 27 }
+        }
+    );
+    assert(memberHover, "Known member hover was missing");
+    const memberHoverText = memberHover.contents.value || "";
+    assert(
+        memberHoverText.includes("defined at line"),
+        `Known member hover lacked declaration link: ${memberHoverText}`
+    );
     await extensionModule.deactivate();
     await waitFor(async () =>
         extensionModule._getActiveServerPid() === null
