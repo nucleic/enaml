@@ -898,6 +898,21 @@ impl<'a> Parser<'a> {
                         self.bump();
                         if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
                             let _ = self.parse_expression(0);
+                            if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
+                                self.bump();
+                                if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
+                                    let _ = self.parse_expression(0);
+                                    if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
+                                        self.bump();
+                                        if !matches!(
+                                            self.current_kind(),
+                                            Some(SyntaxKind::RBracket)
+                                        ) {
+                                            let _ = self.parse_expression(0);
+                                        }
+                                    }
+                                }
+                            }
                         }
                     } else {
                         let slice_checkpoint = self.builder.checkpoint();
@@ -906,6 +921,12 @@ impl<'a> Parser<'a> {
                             self.bump();
                             if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
                                 let _ = self.parse_expression(0);
+                                if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
+                                    self.bump();
+                                    if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
+                                        let _ = self.parse_expression(0);
+                                    }
+                                }
                             }
                         } else {
                             let mut has_comma = false;
@@ -944,7 +965,15 @@ impl<'a> Parser<'a> {
                 self.bump();
             }
 
+            let arg_checkpoint = self.builder.checkpoint();
             let _ = self.parse_expression(0);
+            if self.word_text_at_current() == Some("for")
+                || self.word_text_at_current() == Some("async")
+            {
+                self.start_node_at(arg_checkpoint, SyntaxKind::GeneratorExpr);
+                self.parse_comprehension_clauses(SyntaxKind::RParen);
+                self.finish_node();
+            }
 
             if matches!(self.current_kind(), Some(SyntaxKind::Equal)) {
                 self.bump();

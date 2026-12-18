@@ -367,6 +367,14 @@ fn target_feature_tracking_is_separate_from_syntax_shape() {
 }
 
 #[test]
+fn assignment_target_fixture_round_trips() {
+    let source = "(a) = 1\na.b = 1\na.b.c = 1\na.b.c.d = 1\na[b] = c\na[b][c] = 1\na.b[c] = 1\na[1:] = b\na[:1] = b\na[1:10:2] = b\n";
+    let parsed = parse(source);
+    assert_eq!(parsed.text(), source);
+    assert!(!parsed.has_errors(), "{}", parsed.dump());
+}
+
+#[test]
 fn target_features_track_lazy_import_and_comprehension_unpacking() {
     let sources = [
         ("lazy import package\n", FeatureKind::LazyImports),

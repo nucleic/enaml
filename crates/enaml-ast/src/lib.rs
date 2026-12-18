@@ -1218,7 +1218,7 @@ impl<'py> AstConversion<'py> {
                     ("defaults", PyList::empty(self.py).into_any()),
                 ],
             )?;
-            let function = self.constructor_plain(
+            let function = self.constructor(
                 "FunctionDef",
                 &[
                     ("name", "f".into_pyobject(self.py)?.into_any()),
@@ -1228,6 +1228,7 @@ impl<'py> AstConversion<'py> {
                     ("returns", self.py.None().into_bound(self.py)),
                     ("type_comment", self.py.None().into_bound(self.py)),
                 ],
+                self.semantic_range(node),
             )?;
             let module = self.constructor_plain(
                 "Module",
@@ -1328,7 +1329,7 @@ impl<'py> AstConversion<'py> {
                 SyntaxKind::ExBinding => body.push(self.lower_ex_binding(&child)?),
                 SyntaxKind::ChildDef => body.push(self.lower_child_def(&child)?),
                 SyntaxKind::DeclFunc => body.push(self.lower_decl_func(&child)?),
-                SyntaxKind::Template => body.push(self.lower_template(&child)?),
+                SyntaxKind::Template => body.push(self.lower_template(&child, Vec::new())?),
                 SyntaxKind::TemplateInst => body.push(self.lower_template_inst(&child)?),
                 _ => {}
             }
@@ -1441,7 +1442,11 @@ impl<'py> AstConversion<'py> {
         )
     }
 
-    fn lower_template(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+    fn lower_template(
+        &mut self,
+        node: &SyntaxNode,
+        pragmas: Vec<Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
         let name = node
             .children_with_tokens()
             .find_map(|element| match element {
@@ -1499,7 +1504,7 @@ impl<'py> AstConversion<'py> {
             "Template",
             &[
                 ("name", name.into_pyobject(self.py)?.into_any()),
-                ("pragmas", PyList::empty(self.py).into_any()),
+                ("pragmas", PyList::new(self.py, pragmas)?.into_any()),
                 ("parameters", parameters),
                 (
                     "docstring",
@@ -3573,6 +3578,16 @@ impl<'py> AstConversion<'py> {
             node.clone()
         };
         match child.kind() {
+            SyntaxKind::GroupExpr => {
+                if let Some(inner) = child
+                    .children()
+                    .find(|child| is_expression_kind(child.kind()))
+                {
+                    self.lower_target(&inner)
+                } else {
+                    Err(PySyntaxError::new_err("missing grouped assignment target"))
+                }
+            }
             SyntaxKind::NameExpr => {
                 let name = child
                     .descendants_with_tokens()
@@ -4267,18 +4282,22 @@ impl<'py> AstConversion<'py> {
             } else {
                 self.py.None().into_bound(self.py)
             };
+            let step = if exprs.len() > 2 {
+                self.lower_expression(exprs[2])?
+            } else {
+                self.py.None().into_bound(self.py)
+            };
             let range = match exprs.as_slice() {
+                [lower_node, upper_node, step_node] => {
+                    self.range_cover_nodes(lower_node, step_node)
+                }
                 [lower_node, upper_node] => self.range_cover_nodes(lower_node, upper_node),
                 [lower_node] => self.semantic_range(lower_node),
                 _ => self.semantic_range(node),
             };
             self.constructor(
                 "Slice",
-                &[
-                    ("lower", lower),
-                    ("upper", upper),
-                    ("step", self.py.None().into_bound(self.py)),
-                ],
+                &[("lower", lower), ("upper", upper), ("step", step)],
                 range,
             )?
         } else if let Some(slice_node) = children.get(1) {
@@ -4760,6 +4779,202 @@ pub fn lower_simple_statement_ast(py: Python<'_>, source: &str) -> PyResult<Py<P
     Ok(module.call((), Some(&kwargs))?.unbind())
 }
 
+pub fn lower_python_module_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
+    let parsed = parse(source);
+    if parsed.has_errors() {
+        let message = parsed
+            .diagnostics()
+            .first()
+            .map(|diagnostic| diagnostic.message.clone())
+            .unwrap_or_else(|| "invalid Python source".to_string());
+        return Err(PySyntaxError::new_err(message));
+    }
+
+    let root = parsed.syntax();
+    let mut conversion = AstConversion::new(py, source)?;
+    let mut body = Vec::new();
+    let mut pending_decorator = None;
+
+    let module_items = root
+        .descendants()
+        .find(|node| node.kind() == SyntaxKind::ModuleItemList);
+    if let Some(module_items) = module_items {
+        for node in module_items.children() {
+            match node.kind() {
+                SyntaxKind::DecoratorList => pending_decorator = Some(node),
+                SyntaxKind::SimpleStmtList => {
+                    for statement in node.children() {
+                        body.push(conversion.lower_simple_statement(&statement)?);
+                    }
+                }
+                SyntaxKind::FunctionDef => {
+                    body.push(conversion.lower_function(&node, false, pending_decorator.take())?);
+                }
+                SyntaxKind::AsyncFunctionDef => {
+                    body.push(conversion.lower_function(&node, true, pending_decorator.take())?);
+                }
+                SyntaxKind::ClassDef => {
+                    body.push(conversion.lower_class(&node, pending_decorator.take())?);
+                }
+                SyntaxKind::IfStmt
+                | SyntaxKind::WhileStmt
+                | SyntaxKind::ForStmt
+                | SyntaxKind::AsyncForStmt
+                | SyntaxKind::WithStmt
+                | SyntaxKind::AsyncWithStmt
+                | SyntaxKind::TryStmt
+                | SyntaxKind::MatchStmt => {
+                    body.push(conversion.lower_compound_statement(&node)?);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let body = PyList::new(py, body)?;
+    let type_ignores = PyList::empty(py);
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("body", body)?;
+    kwargs.set_item("type_ignores", type_ignores)?;
+    let module = conversion.ast.getattr("Module")?;
+    Ok(module.call((), Some(&kwargs))?.unbind())
+}
+
+pub fn lower_module_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
+    let parsed = parse(source);
+    if parsed.has_errors() {
+        let message = parsed
+            .diagnostics()
+            .first()
+            .map(|diagnostic| diagnostic.message.clone())
+            .unwrap_or_else(|| "invalid source".to_string());
+        return Err(PySyntaxError::new_err(message));
+    }
+
+    let root = parsed.syntax();
+    let mut conversion = AstConversion::new(py, source)?;
+    let range = SourceRange {
+        start: (1, 0),
+        end: conversion.line_index.position(source.len()),
+    };
+
+    let mut body = Vec::new();
+    let mut python_body = Vec::new();
+    let mut pending_decorator = None;
+    let mut pending_pragmas = Vec::new();
+
+    if let Some(module_items) = root
+        .descendants()
+        .find(|node| node.kind() == SyntaxKind::ModuleItemList)
+    {
+        for node in module_items.children() {
+            match node.kind() {
+                SyntaxKind::Pragma => {
+                    pending_pragmas.push(conversion.lower_pragma(&node)?);
+                }
+                SyntaxKind::EnamlDef => {
+                    if !python_body.is_empty() {
+                        let ast_module = conversion.ast.getattr("Module")?;
+                        let kwargs = PyDict::new(py);
+                        kwargs
+                            .set_item("body", PyList::new(py, std::mem::take(&mut python_body))?)?;
+                        kwargs.set_item("type_ignores", PyList::empty(py))?;
+                        let ast_module = ast_module.call((), Some(&kwargs))?;
+                        let python_module = conversion.constructor_from(
+                            &conversion.enaml_ast,
+                            "PythonModule",
+                            &[("ast", ast_module)],
+                            range,
+                        )?;
+                        body.push(python_module);
+                    }
+                    body.push(
+                        conversion.lower_enamldef(&node, std::mem::take(&mut pending_pragmas))?,
+                    );
+                }
+                SyntaxKind::Template => {
+                    if !python_body.is_empty() {
+                        let ast_module = conversion.ast.getattr("Module")?;
+                        let kwargs = PyDict::new(py);
+                        kwargs
+                            .set_item("body", PyList::new(py, std::mem::take(&mut python_body))?)?;
+                        kwargs.set_item("type_ignores", PyList::empty(py))?;
+                        let ast_module = ast_module.call((), Some(&kwargs))?;
+                        let python_module = conversion.constructor_from(
+                            &conversion.enaml_ast,
+                            "PythonModule",
+                            &[("ast", ast_module)],
+                            range,
+                        )?;
+                        body.push(python_module);
+                    }
+                    body.push(
+                        conversion.lower_template(&node, std::mem::take(&mut pending_pragmas))?,
+                    );
+                }
+                SyntaxKind::DecoratorList => pending_decorator = Some(node),
+                SyntaxKind::SimpleStmtList => {
+                    for statement in node.children() {
+                        python_body.push(conversion.lower_simple_statement(&statement)?);
+                    }
+                }
+                SyntaxKind::FunctionDef => python_body.push(conversion.lower_function(
+                    &node,
+                    false,
+                    pending_decorator.take(),
+                )?),
+                SyntaxKind::AsyncFunctionDef => python_body.push(conversion.lower_function(
+                    &node,
+                    true,
+                    pending_decorator.take(),
+                )?),
+                SyntaxKind::ClassDef => {
+                    python_body.push(conversion.lower_class(&node, pending_decorator.take())?)
+                }
+                SyntaxKind::IfStmt
+                | SyntaxKind::WhileStmt
+                | SyntaxKind::ForStmt
+                | SyntaxKind::AsyncForStmt
+                | SyntaxKind::WithStmt
+                | SyntaxKind::AsyncWithStmt
+                | SyntaxKind::TryStmt
+                | SyntaxKind::MatchStmt => {
+                    python_body.push(conversion.lower_compound_statement(&node)?)
+                }
+                SyntaxKind::TypeAliasStmt => {
+                    python_body.push(conversion.lower_simple_statement(&node)?);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if !python_body.is_empty() {
+        let ast_module = conversion.ast.getattr("Module")?;
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("body", PyList::new(py, python_body)?)?;
+        kwargs.set_item("type_ignores", PyList::empty(py))?;
+        let ast_module = ast_module.call((), Some(&kwargs))?;
+        body.push(conversion.constructor_from(
+            &conversion.enaml_ast,
+            "PythonModule",
+            &[("ast", ast_module)],
+            range,
+        )?);
+    }
+
+    let enaml_module = conversion.constructor_from(
+        &conversion.enaml_ast,
+        "Module",
+        &[
+            ("body", PyList::new(py, body)?.into_any()),
+            ("pragmas", PyList::new(py, pending_pragmas)?.into_any()),
+        ],
+        range,
+    )?;
+    Ok(enaml_module.unbind())
+}
+
 pub fn lower_enaml_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
     let parsed = parse(source);
     if parsed.has_errors() {
@@ -4789,7 +5004,8 @@ pub fn lower_enaml_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
                 body.push(enamldef);
             }
             SyntaxKind::Template => {
-                let template = conversion.lower_template(&node)?;
+                let template =
+                    conversion.lower_template(&node, std::mem::take(&mut pending_pragmas))?;
                 body.push(template);
                 std::mem::take(&mut pending_pragmas);
             }

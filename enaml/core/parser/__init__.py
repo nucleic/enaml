@@ -58,6 +58,14 @@ def parse(
     for sources existing in a file.
 
     """
+    use_rust = (
+        os.environ.get("ENAML_LEGACY_PARSER", "").lower() not in {"1", "true", "yes"}
+        and os.environ.get("ENAML_RUST_PARSER", "").lower() in {"1", "true", "yes"}
+    )
+    if use_rust:
+        from enaml._rust import lower_module_ast
+        return lower_module_ast(source)
+
     return _parse(
         io.StringIO(source), filename, py_version, token_stream_factory, verbose
     )
