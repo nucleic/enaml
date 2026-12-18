@@ -16,7 +16,7 @@ use windows_sys::Win32::Foundation::{HINSTANCE, HWND};
 #[cfg(windows)]
 use windows_sys::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
-    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HBRUSH, HDC, HGDIOBJ,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBRUSH, HGDIOBJ,
 };
 #[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -62,7 +62,7 @@ impl WinEnum {
 /// A tuple of (icon_bytes, (width, height)) or (empty, (-1, -1)) if not found
 #[pyfunction]
 pub fn load_icon(
-    py: Python<'_>,
+    _py: Python<'_>,
     icon_enum: &Bound<'_, WinEnum>,
 ) -> PyResult<(Vec<u8>, (i32, i32))> {
     #[cfg(not(windows))]
@@ -78,7 +78,7 @@ pub fn load_icon(
         let icon_handle = unsafe {
             LoadImageW(
                 0 as HINSTANCE,
-                make_int_resource(value) as *const u16,
+                make_int_resource(value),
                 IMAGE_ICON,
                 0,
                 0,
@@ -156,7 +156,7 @@ pub fn load_icon(
             CreateDIBSection(
                 hdc,
                 &bmi,
-                DIB_RGB_COLORS as u32,
+                DIB_RGB_COLORS,
                 &mut bits,
                 std::ptr::null_mut(),
                 0,

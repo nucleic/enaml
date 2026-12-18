@@ -92,21 +92,30 @@ impl Alias {
     #[new]
     pub fn new(
         target: &Bound<'_, PyString>,
-        chain: &Bound<'_, PyTuple>,
+        chain: &Bound<'_, PyAny>,
         key: &Bound<'_, PyAny>,
     ) -> PyResult<Self> {
+        let chain = chain.cast::<PyTuple>().map_err(|_| {
+            let chain_repr = chain
+                .repr()
+                .map(|repr| repr.to_string())
+                .unwrap_or_else(|_| "<unavailable>".to_string());
+            PyTypeError::new_err(format!(
+                "chain must be a tuple of strings, got {}",
+                chain_repr
+            ))
+        })?;
         for item in chain.iter() {
-            item.cast::<PyString>().map_err(|_| {
+            if !item.is_instance_of::<PyString>() {
                 let chain_repr = chain
                     .repr()
                     .map(|repr| repr.to_string())
                     .unwrap_or_else(|_| "<unavailable>".to_string());
-
-                PyTypeError::new_err(format!(
+                return Err(PyTypeError::new_err(format!(
                     "chain must be a tuple of strings, got {}",
                     chain_repr
-                ))
-            })?;
+                )));
+            }
         }
 
         Ok(Alias {
