@@ -23,6 +23,7 @@ pub mod symbols;
 pub mod uri;
 pub mod workspace;
 pub mod project_discovery;
+pub mod project_index;
 
 pub use completions::{completion_items, completion_items_for_position};
 pub use definitions::{definition_for_position, definition_for_snapshot};
@@ -69,6 +70,9 @@ pub use workspace::{
 };
 pub use project_discovery::{
     DiscoveryOptions, discover_project_files,
+};
+pub use project_index::{
+    ExportKind, ExportSymbol, FileExport, ProjectIndex, ProjectIndexCache,
 };
 
 pub fn version() -> &'static str {
