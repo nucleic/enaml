@@ -159,6 +159,16 @@ async function startServer(context, executable, extraEnvironment, trace) {
             return;
         }
         if (typeof params.pid === "number") {
+            const telemetryPath = path.join(
+                os.tmpdir(),
+                `enaml-lsp-${params.pid}.exit.json`
+            );
+            try {
+                if (fs.existsSync(telemetryPath)) {
+                    fs.unlinkSync(telemetryPath);
+                }
+            } catch (_) {
+            }
             lastChildPid = params.pid;
             activeChildPid = params.pid;
             lastChildExitCode = null;
@@ -193,7 +203,10 @@ async function startServer(context, executable, extraEnvironment, trace) {
                 try {
                     if (fs.existsSync(telemetryPath)) {
                         const telemetry = JSON.parse(fs.readFileSync(telemetryPath, "utf8"));
-                        if (typeof telemetry.code === "number") {
+                        if (
+                            typeof telemetry.code === "number"
+                            && telemetry.pid === activeChildPid
+                        ) {
                             lastChildExitCode = telemetry.code;
                         }
                         fs.unlinkSync(telemetryPath);
