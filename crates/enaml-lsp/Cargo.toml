@@ -7,3 +7,4 @@ publish = false
 [dependencies]
 enaml-lexer = { path = "../enaml-lexer" }
 enaml-parser = { path = "../enaml-parser" }
+lsp-types = "0.97"

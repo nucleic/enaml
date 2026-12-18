@@ -1,10 +1,15 @@
 pub mod position;
+pub mod protocol;
 pub mod snapshot;
 
 pub use position::{
     ConversionError, LineIndex, Position, Range,
 };
 pub use snapshot::DocumentSnapshot;
+pub use protocol::{
+    InProcessProtocolServer, ProtocolError, ProtocolRequest, ProtocolResponse,
+    ProtocolServer,
+};
 
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
