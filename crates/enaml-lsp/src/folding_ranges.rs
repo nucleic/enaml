@@ -70,6 +70,43 @@ pub fn folding_ranges_for_snapshot(snapshot: &DocumentSnapshot) -> Vec<FoldingRa
         if !is_foldable(node.kind()) {
             continue;
         }
+        if matches!(
+            node.kind(),
+            SyntaxKind::EnamlDef | SyntaxKind::Template | SyntaxKind::ChildDef
+        ) {
+            let has_meaningful_body = node.children().any(|child| {
+                matches!(
+                    child.kind(),
+                    SyntaxKind::EnamlDefBody
+                        | SyntaxKind::TemplateBody
+                        | SyntaxKind::ChildDefBody
+                        | SyntaxKind::Suite
+                        | SyntaxKind::TemplateInstBody
+                ) && child.children().any(|nested| {
+                    matches!(
+                        nested.kind(),
+                        SyntaxKind::StorageExpr
+                            | SyntaxKind::ConstExpr
+                            | SyntaxKind::AliasExpr
+                            | SyntaxKind::ChildDef
+                            | SyntaxKind::DeclFunc
+                            | SyntaxKind::FunctionDef
+                            | SyntaxKind::AsyncFunctionDef
+                            | SyntaxKind::Binding
+                            | SyntaxKind::ExBinding
+                            | SyntaxKind::IfStmt
+                            | SyntaxKind::WhileStmt
+                            | SyntaxKind::ForStmt
+                            | SyntaxKind::WithStmt
+                            | SyntaxKind::TryStmt
+                            | SyntaxKind::MatchStmt
+                    )
+                })
+            });
+            if !has_meaningful_body {
+                continue;
+            }
+        }
 
         let range = if is_body_kind(node.kind()) {
             node.parent()
