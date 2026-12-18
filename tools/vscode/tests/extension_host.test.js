@@ -130,6 +130,7 @@ async function run() {
         && token[3] === 7 && token[4] === 0
     ), "Label child type was not classified as a non-declaration");
 
+    try {
     const repaired = [
         "enamldef MainWindow(Window):",
         "    attr title: str",
@@ -186,6 +187,9 @@ async function run() {
         extensionModule._getActiveServerPid() === null
     );
     await waitFor(async () => !isProcessAlive(thirdPid));
+    } catch (error) {
+        throw evidenceError(extensionModule, error);
+    }
 }
 
 module.exports = { run };

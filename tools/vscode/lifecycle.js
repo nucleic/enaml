@@ -20,7 +20,7 @@ class ServerLifecycle {
     }
 
     markRunning(generation) {
-        if (generation === this.generation) {
+        if (generation === this.generation && this.state !== "deactivating") {
             this.state = "running";
         }
     }
@@ -40,6 +40,12 @@ class ServerLifecycle {
     markDisposed(generation) {
         if (generation === this.generation) {
             this.state = "disposed";
+        }
+    }
+
+    markDeactivating(generation) {
+        if (generation === this.generation) {
+            this.state = "deactivating";
         }
     }
 

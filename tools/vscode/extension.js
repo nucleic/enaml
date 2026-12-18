@@ -23,6 +23,7 @@ let lifecycleTransitions = [];
 let lastChildPid = null;
 let lastChildExitCode = null;
 let outputLog = [];
+let deactivating = false;
 
 function recordLifecycleTransition(generation, state, detail) {
     lifecycleTransitions.push({
@@ -238,6 +239,9 @@ async function startServer(context, executable, extraEnvironment, trace) {
 
 async function restartServer(context, executable, extraEnvironment, trace) {
     restartPromise = lifecycle.coalesceRestart(async () => {
+        if (deactivating) {
+            return;
+        }
         if (lifecycle.state === "starting" && lifecycle.startPromise) {
             try {
                 await lifecycle.startPromise;
@@ -342,39 +346,34 @@ function activate(context) {
     );
     context.subscriptions.push({
         dispose: () => {
-            if (languageClient) {
-                const client = languageClient;
-                const generation = lifecycle.generation;
-                if (lifecycle.state === "starting" && lifecycle.startPromise) {
-                    Promise.resolve(lifecycle.startPromise)
-                        .catch(() => {})
-                        .then(() => {
-                            if (lifecycle.state === "running") {
-                                lifecycle.beginStop(generation);
-                                return stopCurrentClient(generation);
-                            }
-                            return disposeCurrentClient(generation);
-                        });
-                } else if (lifecycle.state === "running") {
-                    lifecycle.beginStop(generation);
-                    Promise.resolve(stopCurrentClient(generation));
-                } else {
-                    Promise.resolve(disposeCurrentClient(generation));
-                }
-            }
+            Promise.resolve(deactivate());
         }
     });
 
     startServer(context, executable, extraEnvironment, trace);
 }
 
-function deactivate() {
+async function deactivate() {
+    deactivating = true;
     const generation = lifecycle.generation;
+    lifecycle.markDeactivating(generation);
+    if (restartPromise) {
+        try {
+            await restartPromise;
+        } catch (_) {
+        }
+    }
+    if (stopPromise) {
+        try {
+            await stopPromise;
+        } catch (_) {
+        }
+    }
     if (lifecycle.state === "starting" && lifecycle.startPromise) {
         return Promise.resolve(lifecycle.startPromise)
             .catch(() => {})
             .then(() => {
-                if (lifecycle.state === "running") {
+                if (languageClient && languageClient.state === State.Running) {
                     lifecycle.beginStop(generation);
                     return stopCurrentClient(generation);
                 }
@@ -382,7 +381,7 @@ function deactivate() {
             });
     }
     if (languageClient) {
-        if (lifecycle.state === "running") {
+        if (languageClient.state === State.Running) {
             lifecycle.beginStop(generation);
             return stopCurrentClient(generation);
         }

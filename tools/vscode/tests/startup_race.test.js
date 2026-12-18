@@ -17,6 +17,18 @@ async function waitFor(predicate, timeoutMs = 15000) {
     throw new Error("Timed out during the restart-startup race");
 }
 
+function isProcessAlive(pid) {
+    if (!pid) {
+        return false;
+    }
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
 async function run() {
     const config = vscode.workspace.getConfiguration("enaml-lsp");
     const executableName = process.platform === "win32"
@@ -49,6 +61,9 @@ async function run() {
     const extension = vscode.extensions.getExtension("nucleic.enaml");
     assert(extension, "Enaml extension was not discovered");
     await extension.activate();
+    const initialPid = await waitFor(async () =>
+        extensionModule && extensionModule._getActiveServerPid()
+    );
 
     const firstRestart = vscode.commands.executeCommand("enaml-lsp.restart");
     await Promise.resolve();
@@ -66,6 +81,8 @@ async function run() {
             extensionModule && extensionModule._getActiveServerPid()
         );
         assert(activePid, "No replacement child process was started");
+        assert.notStrictEqual(activePid, initialPid, "Startup restart reused the initial child");
+        await waitFor(async () => !isProcessAlive(initialPid));
         await waitFor(async () => {
             const diagnostics = vscode.languages.getDiagnostics(document.uri);
             return diagnostics.length > 0 ? diagnostics : null;
