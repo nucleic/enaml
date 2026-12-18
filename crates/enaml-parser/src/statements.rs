@@ -903,8 +903,42 @@ impl<'a> Parser<'a> {
                 if self.word_text() == Some("case") {
                     self.start_node(SyntaxKind::MatchCase);
                     self.bump();
-                    self.parse_match_pattern();
-                    if self.keyword_text() == Some("if") {
+                    self.start_node(SyntaxKind::Pattern);
+                    let mut round_depth = 0usize;
+                    let mut bracket_depth = 0usize;
+                    let mut brace_depth = 0usize;
+                    let mut guard_started = false;
+                    while !matches!(
+                        self.current_kind(),
+                        Some(SyntaxKind::Newline) | Some(SyntaxKind::Eof)
+                    ) {
+                        match self.current_kind() {
+                            Some(SyntaxKind::LParen) => round_depth += 1,
+                            Some(SyntaxKind::RParen) if round_depth > 0 => round_depth -= 1,
+                            Some(SyntaxKind::LBracket) => bracket_depth += 1,
+                            Some(SyntaxKind::RBracket) if bracket_depth > 0 => bracket_depth -= 1,
+                            Some(SyntaxKind::LBrace) => brace_depth += 1,
+                            Some(SyntaxKind::RBrace) if brace_depth > 0 => brace_depth -= 1,
+                            Some(SyntaxKind::Colon)
+                                if round_depth == 0 && bracket_depth == 0 && brace_depth == 0 =>
+                            {
+                                break;
+                            }
+                            Some(SyntaxKind::Keyword)
+                                if self.keyword_text() == Some("if")
+                                    && round_depth == 0
+                                    && bracket_depth == 0
+                                    && brace_depth == 0 =>
+                            {
+                                guard_started = true;
+                                break;
+                            }
+                            _ => {}
+                        }
+                        self.bump();
+                    }
+                    self.finish_node();
+                    if guard_started {
                         self.start_node(SyntaxKind::Guard);
                         self.bump();
                         let _ = self.parse_expression(0);
@@ -927,8 +961,63 @@ impl<'a> Parser<'a> {
         self.finish_node();
     }
 
+    #[allow(dead_code)]
     fn parse_match_pattern(&mut self) {
         self.start_node(SyntaxKind::Pattern);
+        if self.top_level_pattern_has_comma()
+            && !matches!(
+                self.current_kind(),
+                Some(SyntaxKind::LParen | SyntaxKind::LBracket | SyntaxKind::LBrace)
+            )
+        {
+            self.start_node(SyntaxKind::SequencePattern);
+            self.start_node(SyntaxKind::PatternList);
+            let mut guard = 0usize;
+            while !matches!(
+                self.current_kind(),
+                Some(SyntaxKind::Colon) | Some(SyntaxKind::Newline) | Some(SyntaxKind::Eof)
+            ) && !(self.keyword_text() == Some("if"))
+            {
+                guard += 1;
+                if guard > self.lex.tokens.len() * 2 + 16 {
+                    break;
+                }
+                if matches!(self.current_kind(), Some(SyntaxKind::Comma)) {
+                    self.bump();
+                    continue;
+                }
+                self.parse_match_pattern_primary();
+                if matches!(
+                    self.current_kind(),
+                    Some(SyntaxKind::Pipe | SyntaxKind::Keyword)
+                ) && (self.current_kind() == Some(SyntaxKind::Pipe)
+                    || self.keyword_text() == Some("as"))
+                {
+                    if self.current_kind() == Some(SyntaxKind::Pipe) {
+                        self.start_node(SyntaxKind::OrPattern);
+                        self.bump();
+                        self.parse_match_pattern_primary();
+                        self.finish_node();
+                    } else {
+                        self.start_node(SyntaxKind::AsPattern);
+                        self.bump();
+                        if matches!(
+                            self.current_kind(),
+                            Some(SyntaxKind::Ident | SyntaxKind::Keyword)
+                        ) {
+                            self.start_node(SyntaxKind::CapturePattern);
+                            self.bump();
+                            self.finish_node();
+                        }
+                        self.finish_node();
+                    }
+                }
+            }
+            self.finish_node();
+            self.finish_node();
+            self.finish_node();
+            return;
+        }
         self.parse_match_pattern_primary();
 
         while matches!(
@@ -953,32 +1042,93 @@ impl<'a> Parser<'a> {
                     self.bump();
                     self.finish_node();
                 }
+
                 self.finish_node();
             }
         }
         self.finish_node();
     }
 
+    #[allow(dead_code)]
+    fn top_level_pattern_has_comma(&self) -> bool {
+        let mut round_depth = 0usize;
+        let mut bracket_depth = 0usize;
+        let mut brace_depth = 0usize;
+        for token in &self.lex.tokens[self.index..] {
+            match token.kind {
+                TokenKind::Punctuation("(") => round_depth += 1,
+                TokenKind::Punctuation(")") if round_depth > 0 => round_depth -= 1,
+                TokenKind::Punctuation("[") => bracket_depth += 1,
+                TokenKind::Punctuation("]") if bracket_depth > 0 => bracket_depth -= 1,
+                TokenKind::Punctuation("{") => brace_depth += 1,
+                TokenKind::Punctuation("}") if brace_depth > 0 => brace_depth -= 1,
+                TokenKind::Punctuation(",")
+                    if round_depth == 0 && bracket_depth == 0 && brace_depth == 0 =>
+                {
+                    return true;
+                }
+                TokenKind::Punctuation(":")
+                    if round_depth == 0 && bracket_depth == 0 && brace_depth == 0 =>
+                {
+                    break;
+                }
+                TokenKind::Keyword("if")
+                    if round_depth == 0 && bracket_depth == 0 && brace_depth == 0 =>
+                {
+                    break;
+                }
+                TokenKind::Newline => break,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    #[allow(dead_code)]
     fn parse_match_pattern_primary(&mut self) {
         match self.current_kind() {
             Some(SyntaxKind::Minus) => {
                 self.start_node(SyntaxKind::SignedPatternNumber);
                 self.bump();
+                if matches!(self.current_kind(), Some(SyntaxKind::Number)) {
+                    self.bump();
+                }
                 if matches!(
                     self.current_kind(),
-                    Some(
-                        SyntaxKind::Number
-                            | SyntaxKind::TrueKw
-                            | SyntaxKind::FalseKw
-                            | SyntaxKind::NoneKw
-                    )
+                    Some(SyntaxKind::Plus | SyntaxKind::Minus)
                 ) {
                     self.bump();
+                    if matches!(self.current_kind(), Some(SyntaxKind::Number)) {
+                        self.bump();
+                    }
                 }
                 self.finish_node();
             }
-            Some(SyntaxKind::Number)
-            | Some(SyntaxKind::String)
+            Some(SyntaxKind::Number) => {
+                let next = self.lex.tokens.get(self.index + 1).map(|token| token.kind);
+                if matches!(
+                    next,
+                    Some(TokenKind::Operator("+") | TokenKind::Operator("-"))
+                ) {
+                    self.start_node(SyntaxKind::SignedPatternNumber);
+                    self.bump();
+                    if matches!(
+                        self.current_kind(),
+                        Some(SyntaxKind::Plus | SyntaxKind::Minus)
+                    ) {
+                        self.bump();
+                        if matches!(self.current_kind(), Some(SyntaxKind::Number)) {
+                            self.bump();
+                        }
+                    }
+                    self.finish_node();
+                } else {
+                    self.start_node(SyntaxKind::LiteralPattern);
+                    self.bump();
+                    self.finish_node();
+                }
+            }
+            Some(SyntaxKind::String)
             | Some(SyntaxKind::TrueKw)
             | Some(SyntaxKind::FalseKw)
             | Some(SyntaxKind::NoneKw)
@@ -1020,9 +1170,29 @@ impl<'a> Parser<'a> {
                             self.parse_pattern_argument_list(SyntaxKind::RParen);
                             self.finish_node();
                         } else {
-                            self.start_node(SyntaxKind::ValuePattern);
-                            self.parse_dotted_pattern_name();
-                            self.finish_node();
+                            let dotted_is_class = self.lex.tokens[self.index..]
+                                .iter()
+                                .take_while(|token| {
+                                    !matches!(
+                                        token.kind,
+                                        TokenKind::Punctuation(":")
+                                            | TokenKind::Punctuation(",")
+                                            | TokenKind::Punctuation("|")
+                                            | TokenKind::Keyword("if")
+                                            | TokenKind::Newline
+                                    )
+                                })
+                                .any(|token| matches!(token.kind, TokenKind::Punctuation("(")));
+                            if dotted_is_class {
+                                self.start_node(SyntaxKind::ClassPattern);
+                                self.parse_dotted_pattern_name();
+                                self.parse_pattern_argument_list(SyntaxKind::RParen);
+                                self.finish_node();
+                            } else {
+                                self.start_node(SyntaxKind::ValuePattern);
+                                self.parse_dotted_pattern_name();
+                                self.finish_node();
+                            }
                         }
                     } else {
                         self.start_node(SyntaxKind::CapturePattern);
@@ -1039,6 +1209,7 @@ impl<'a> Parser<'a> {
         }
     }
 
+    #[allow(dead_code)]
     fn parse_dotted_pattern_name(&mut self) {
         while matches!(
             self.current_kind(),
@@ -1053,6 +1224,7 @@ impl<'a> Parser<'a> {
         }
     }
 
+    #[allow(dead_code)]
     fn parse_group_or_sequence_pattern(&mut self) {
         if self.lex.tokens[self.index..]
             .iter()
@@ -1068,12 +1240,17 @@ impl<'a> Parser<'a> {
         } else {
             self.start_node(SyntaxKind::GroupPattern);
             self.bump();
-            self.parse_match_pattern_primary();
+            if matches!(self.current_kind(), Some(SyntaxKind::RParen)) {
+                self.bump();
+            } else {
+                self.parse_match_pattern();
+            }
             self.expect(SyntaxKind::RParen, "expected ')' after group pattern");
             self.finish_node();
         }
     }
 
+    #[allow(dead_code)]
     fn parse_sequence_pattern(&mut self) {
         self.start_node(SyntaxKind::SequencePattern);
         self.bump();
@@ -1098,6 +1275,7 @@ impl<'a> Parser<'a> {
         self.finish_node();
     }
 
+    #[allow(dead_code)]
     fn parse_mapping_pattern(&mut self) {
         self.start_node(SyntaxKind::MappingPattern);
         self.bump();
@@ -1129,6 +1307,31 @@ impl<'a> Parser<'a> {
                 if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
                     self.bump();
                     self.parse_match_pattern_primary();
+                    while matches!(
+                        self.current_kind(),
+                        Some(SyntaxKind::Pipe | SyntaxKind::Keyword)
+                    ) && (self.current_kind() == Some(SyntaxKind::Pipe)
+                        || self.keyword_text() == Some("as"))
+                    {
+                        if self.current_kind() == Some(SyntaxKind::Pipe) {
+                            self.start_node(SyntaxKind::OrPattern);
+                            self.bump();
+                            self.parse_match_pattern_primary();
+                            self.finish_node();
+                        } else {
+                            self.start_node(SyntaxKind::AsPattern);
+                            self.bump();
+                            if matches!(
+                                self.current_kind(),
+                                Some(SyntaxKind::Ident | SyntaxKind::Keyword)
+                            ) {
+                                self.start_node(SyntaxKind::CapturePattern);
+                                self.bump();
+                                self.finish_node();
+                            }
+                            self.finish_node();
+                        }
+                    }
                 }
                 self.finish_node();
             }
@@ -1141,6 +1344,7 @@ impl<'a> Parser<'a> {
         self.finish_node();
     }
 
+    #[allow(dead_code)]
     fn parse_pattern_argument_list(&mut self, close: SyntaxKind) {
         if matches!(self.current_kind(), Some(SyntaxKind::LParen)) {
             self.bump();

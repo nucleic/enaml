@@ -87,9 +87,9 @@ fn print_comments(root: &SyntaxNode) {
 
 fn print_dump_with_ranges(node: &SyntaxNode, level: usize) {
     println!(
-        "{}{} [{:?}] {}",
+        "{}{:?} [{:?}] {}",
         "  ".repeat(level),
-        format!("{:?}", node.kind()),
+        node.kind(),
         node.text_range(),
         node.text().to_string().replace('\n', "\\n")
     );
@@ -149,7 +149,7 @@ fn print_typed(root: &SyntaxNode, kind_filter: Option<&str>, ranges: bool) {
         match node.kind() {
             SyntaxKind::ParamList => {
                 if let Some(typed) = ParamList::cast(node.clone()) {
-                    print_typed_list("ParamList", &typed.syntax(), ranges);
+                    print_typed_list("ParamList", typed.syntax(), ranges);
                     for param in typed.parameters().elements() {
                         print_typed_fields("Param", param.syntax(), ranges);
                     }
