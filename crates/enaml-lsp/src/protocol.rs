@@ -21,7 +21,9 @@ use tower_lsp::lsp_types::{
 use tower_lsp::{Client, LanguageServer};
 
 use crate::analysis::AnalysisControl;
-use crate::diagnostics::diagnostics_for_snapshot;
+use crate::diagnostics::{
+    diagnostics_for_snapshot, instantiation_diagnostics_for_snapshot,
+};
 use crate::document::DocumentStore;
 use crate::document_highlights::document_highlights;
 use crate::document_symbols::document_symbols;
@@ -528,7 +530,11 @@ impl ProtocolServer {
                     uri.as_str(),
                     snapshot.clone(),
                     document_generation,
-                    |snapshot, _control| Some(diagnostics_for_snapshot(snapshot)),
+                    |snapshot, _control| {
+                        let mut diagnostics = diagnostics_for_snapshot(snapshot);
+                        diagnostics.extend(instantiation_diagnostics_for_snapshot(snapshot));
+                        Some(diagnostics)
+                    },
                 )
                 .await
             {
@@ -703,7 +709,8 @@ impl LanguageServer for ProtocolServer {
                 if let Some(snapshot) = latest
                     && snapshot.target_version() == target
                 {
-                    let diagnostics = diagnostics_for_snapshot(&snapshot);
+                    let mut diagnostics = diagnostics_for_snapshot(&snapshot);
+                    diagnostics.extend(instantiation_diagnostics_for_snapshot(&snapshot));
                     self.client
                         .publish_diagnostics(
                             uri,
