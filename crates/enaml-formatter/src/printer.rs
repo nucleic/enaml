@@ -270,6 +270,7 @@ fn compact_equal(token: &SyntaxToken) -> bool {
                 | SyntaxKind::TemplateParam
                 | SyntaxKind::TemplateArg
                 | SyntaxKind::CallExpr
+                | SyntaxKind::Pragma
         )
     })
 }
@@ -319,6 +320,7 @@ fn is_postfix_opening(token: &SyntaxToken) -> bool {
                 | SyntaxKind::TemplateArgList
                 | SyntaxKind::EnamlDef
                 | SyntaxKind::DeclFunc
+                | SyntaxKind::Pragma
         )
     })
 }

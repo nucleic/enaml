@@ -88,4 +88,36 @@ mod tests {
             "if a:\n    b = 1\na = 1\nb = 2\n"
         );
     }
+
+    #[test]
+    fn enaml_declarations_and_bindings_follow_canonical_spacing() {
+        let source = concat!(
+            "enamldef Main(Window):\n",
+            "    attr title : str=\"Main\"\n",
+            "    alias label : main.label\n",
+            "    Container : content :\n",
+            "        label.text<<model.title\n",
+            "        clicked::\n",
+            "            self.model=model\n",
+        );
+        let expected = concat!(
+            "enamldef Main(Window):\n",
+            "    attr title: str = \"Main\"\n",
+            "    alias label: main.label\n",
+            "    Container: content:\n",
+            "        label.text << model.title\n",
+            "        clicked ::\n",
+            "            self.model = model\n",
+        );
+
+        assert_eq!(format(source).unwrap(), expected);
+        assert_eq!(
+            format("template LabelPanel(Content: Widget,C=1): pass\n").unwrap(),
+            "template LabelPanel(Content: Widget, C=1): pass\n"
+        );
+        assert_eq!(
+            format("pragma runner(\"fast\",label=worker)\n").unwrap(),
+            "pragma runner(\"fast\", label=worker)\n"
+        );
+    }
 }
