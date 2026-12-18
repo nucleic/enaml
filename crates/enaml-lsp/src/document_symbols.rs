@@ -263,6 +263,58 @@ fn nested_children(index: &LineIndex, node: &SyntaxNode) -> Option<Vec<DocumentS
 pub fn document_symbols(snapshot: &DocumentSnapshot) -> Vec<DocumentSymbol> {
     let index = LineIndex::new(snapshot.text());
     let root = snapshot.parse().syntax();
+    let table = snapshot.analysis().symbol_table();
+    let mut table_result = Vec::new();
+    for table_symbol in &table.symbols {
+        if table_symbol.scope != 0 {
+            continue;
+        }
+        let (kind, node_kind) = match table_symbol.kind {
+            crate::PythonSymbolKind::EnamlComponent => {
+                (SymbolKind::CLASS, Some(SyntaxKind::EnamlDef))
+            }
+            crate::PythonSymbolKind::EnamlTemplate => {
+                (SymbolKind::FUNCTION, Some(SyntaxKind::Template))
+            }
+            crate::PythonSymbolKind::Class => (SymbolKind::CLASS, Some(SyntaxKind::ClassDef)),
+            crate::PythonSymbolKind::Function => {
+                (SymbolKind::FUNCTION, Some(SyntaxKind::FunctionDef))
+            }
+            _ => continue,
+        };
+        let node_range = table
+            .top_level_ranges
+            .get(&table_symbol.declaration)
+            .copied();
+        let children = if let (Some(node_kind), Some(node_range)) = (node_kind, node_range)
+            && table.nested_top_level_ranges.contains(&node_range)
+        {
+            root.descendants()
+                .find(|node| node.text_range() == node_range)
+                .and_then(|node| match node_kind {
+                    SyntaxKind::EnamlDef | SyntaxKind::Template => nested_children(&index, &node),
+                    _ => None,
+                })
+        } else {
+            None
+        };
+        if let Some(document_symbol) = symbol(
+            &index,
+            table_symbol.name.clone(),
+            kind,
+            node_range.unwrap_or(TextRange::new(
+                table_symbol.declaration.start(),
+                table_symbol.declaration.end(),
+            )),
+            Some(table_symbol.declaration),
+            children,
+        ) {
+            table_result.push(document_symbol);
+        }
+    }
+    if !table_result.is_empty() {
+        return table_result;
+    }
     let module_item_list = root
         .children()
         .find(|node| node.kind() == SyntaxKind::ModuleItemList)
