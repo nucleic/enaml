@@ -14,6 +14,7 @@ pub mod semantic_tokens;
 pub mod symbols;
 pub mod symbol_table;
 pub mod parent_scope;
+pub mod parent_matching;
 pub mod uri;
 
 pub use diagnostics::diagnostics_for_snapshot;
@@ -39,6 +40,9 @@ pub use symbol_table::{
 pub use parent_scope::{
     ParentRequirement, ParentScopeContract, infer_parent_scope_contracts,
     is_ancestor_requirement,
+};
+pub use parent_matching::{
+    ParentMatchStatus, ParentRequirementMatch, match_parent_requirements,
 };
 pub use uri::{path_to_uri, uri_to_path};
 
