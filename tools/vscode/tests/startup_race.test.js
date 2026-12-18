@@ -61,9 +61,23 @@ async function run() {
     const extension = vscode.extensions.getExtension("nucleic.enaml");
     assert(extension, "Enaml extension was not discovered");
     await extension.activate();
-    const initialPid = await waitFor(async () =>
-        extensionModule && extensionModule._getActiveServerPid()
-    );
+    const extensionModule = extension.exports;
+    let initialPid;
+    try {
+        initialPid = await waitFor(async () =>
+            extensionModule && extensionModule._getActiveServerPid()
+        );
+    } catch (error) {
+        throw new Error(
+            `${error.message}\nstartup-race evidence=${JSON.stringify({
+                lifecycle: extensionModule._getLifecycleSnapshot(),
+                transitions: extensionModule._getLifecycleTransitions(),
+                activePid: extensionModule._getActiveServerPid(),
+                exitCode: extensionModule._getLastChildExitCode(),
+                output: extensionModule._getOutputLog()
+            }, null, 2)}`
+        );
+    }
 
     const firstRestart = vscode.commands.executeCommand("enaml-lsp.restart");
     await Promise.resolve();
@@ -75,7 +89,6 @@ async function run() {
     const secondRestart = vscode.commands.executeCommand("enaml-lsp.restart");
     await Promise.all([firstRestart, secondRestart]);
 
-    const extensionModule = extension.exports;
     try {
         const activePid = await waitFor(async () =>
             extensionModule && extensionModule._getActiveServerPid()
