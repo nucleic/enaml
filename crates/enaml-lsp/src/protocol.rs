@@ -699,6 +699,10 @@ impl LanguageServer for ProtocolServer {
         let uri = params.text_document.uri;
         let version = params.text_document.version;
         let text = params.text_document.text;
+        let _lifecycle = self.lifecycle.lock().await;
+        if self.shutdown_received.load(Ordering::SeqCst) {
+            return;
+        }
         let target_version = self.documents.read().await.target_version();
         let snapshot = DocumentSnapshot::new_with_target_version(
             uri.as_str(),
@@ -706,10 +710,6 @@ impl LanguageServer for ProtocolServer {
             text,
             target_version,
         );
-        let _lifecycle = self.lifecycle.lock().await;
-        if self.shutdown_received.load(Ordering::SeqCst) {
-            return;
-        }
         let changed = self.documents.write().await.open_snapshot(snapshot);
         if changed {
             self.increment_document_generation(uri.as_str()).await;
@@ -736,6 +736,10 @@ impl LanguageServer for ProtocolServer {
         let Some(text) = text else {
             return;
         };
+        let _lifecycle = self.lifecycle.lock().await;
+        if self.shutdown_received.load(Ordering::SeqCst) {
+            return;
+        }
         let (target_version, accepts_change) = {
             let documents = self.documents.read().await;
             let accepts = documents
@@ -752,10 +756,6 @@ impl LanguageServer for ProtocolServer {
             text,
             target_version,
         );
-        let _lifecycle = self.lifecycle.lock().await;
-        if self.shutdown_received.load(Ordering::SeqCst) {
-            return;
-        }
         let changed = self.documents.write().await.change_snapshot(snapshot);
         if changed {
             self.increment_document_generation(uri.as_str()).await;
