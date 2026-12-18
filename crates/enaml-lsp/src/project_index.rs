@@ -43,7 +43,7 @@ impl Default for ProjectIndexCache {
     fn default() -> Self {
         Self {
             schema_version: 1,
-            files: BTreeMap::new(),
+            files: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -215,13 +215,37 @@ impl ProjectIndex {
     }
 
     pub fn load(path: &Path) -> std::io::Result<Self> {
-        let bytes = fs::read(path)?;
-        let cache: ProjectIndexCache = serde_json::from_slice(&bytes)
-            .map_err(std::io::Error::other)?;
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self::new());
+            }
+            Err(error) => return Err(error),
+        };
+        let cache: ProjectIndexCache = match serde_json::from_slice(&bytes) {
+            Ok(cache) => cache,
+            Err(_) => return Ok(Self::new()),
+        };
         if cache.schema_version != 1 {
             return Ok(Self::new());
         }
-        Ok(Self { cache })
+
+        let mut valid = BTreeMap::new();
+        for (key, file) in cache.files {
+            if file.path != key
+                || file.path.is_empty()
+                || file.fingerprint == 0
+            {
+                continue;
+            }
+            valid.insert(key, file);
+        }
+        Ok(Self {
+            cache: ProjectIndexCache {
+                schema_version: 1,
+                files: valid,
+            },
+        })
     }
 }
 
@@ -282,6 +306,52 @@ mod tests {
 
         let loaded = ProjectIndex::load(&cache).unwrap();
         assert_eq!(loaded.entries().len(), 1);
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn corrupted_or_tampered_cache_entries_are_discarded() {
+        let root = std::env::temp_dir().join(format!(
+            "enaml-lsp-index-corrupt-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let corrupt = root.join("corrupt.json");
+        fs::write(&corrupt, "{not-json").unwrap();
+        assert_eq!(ProjectIndex::load(&corrupt).unwrap().entries().len(), 0);
+
+        let tampered = root.join("tampered.json");
+        let cache = super::ProjectIndexCache {
+            schema_version: 1,
+            files: std::collections::BTreeMap::from([(
+                "fake.enaml".to_string(),
+                super::FileExport {
+                    path: "wrong.enaml".to_string(),
+                    fingerprint: 0,
+                    exports: Vec::new(),
+                },
+            )]),
+        };
+        fs::write(
+            &tampered,
+            serde_json::to_vec(&cache).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(ProjectIndex::load(&tampered).unwrap().entries().len(), 0);
+
+        let incompatible = root.join("incompatible.json");
+        let cache = super::ProjectIndexCache {
+            schema_version: 99,
+            files: std::collections::BTreeMap::new(),
+        };
+        fs::write(
+            &incompatible,
+            serde_json::to_vec(&cache).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(ProjectIndex::load(&incompatible).unwrap().entries().len(), 0);
 
         let _ = fs::remove_dir_all(root);
     }
