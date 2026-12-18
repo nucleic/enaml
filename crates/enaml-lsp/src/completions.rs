@@ -5,7 +5,6 @@ use crate::{
     parent_matching::{ParentMatchStatus, aggregate_parent_requirements},
     parent_scope::infer_parent_scope_contracts,
     snapshot::DocumentSnapshot,
-    symbol_table::build_symbol_table,
 };
 
 fn kind_for_symbol(kind: PythonSymbolKind) -> CompletionItemKind {
@@ -48,7 +47,7 @@ pub fn completion_items_for_position(
     }) else {
         return Vec::new();
     };
-    let table = build_symbol_table(snapshot);
+    let table = snapshot.analysis().symbol_table();
     let Some(mut scope) = table.scope_at_offset(offset) else {
         return Vec::new();
     };

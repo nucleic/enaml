@@ -12,7 +12,7 @@ use crate::analysis::SnapshotAnalysis;
 use crate::parent_matching::{ParentMatchStatus, aggregate_parent_requirements};
 use crate::parent_scope::infer_parent_scope_contracts;
 use crate::snapshot::DocumentSnapshot;
-use crate::symbol_table::{NameResolutionKind, build_symbol_table};
+use crate::symbol_table::NameResolutionKind;
 use crate::symbols::SymbolKind;
 
 pub const ENAML_KEYWORD: SemanticTokenType = SemanticTokenType::new("enamlKeyword");
@@ -269,7 +269,7 @@ fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext<'_> {
     let mut unresolved_ranges = HashSet::new();
     let mut implicit_member_ranges = HashMap::new();
     let mut explicit_self_member_ranges = HashMap::new();
-    let table = build_symbol_table(snapshot);
+    let table = snapshot.analysis().symbol_table();
     for node in snapshot.parse().syntax().descendants() {
         if node.kind() != SyntaxKind::NameExpr {
             continue;

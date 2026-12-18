@@ -9,7 +9,6 @@ use crate::{
     parent_matching::{ParentMatchStatus, aggregate_parent_requirements},
     parent_scope::infer_parent_scope_contracts,
     snapshot::DocumentSnapshot,
-    symbol_table::build_symbol_table,
 };
 
 fn explicit_self_member_at(snapshot: &DocumentSnapshot, token_range: TextRange) -> bool {
@@ -110,7 +109,7 @@ pub fn hover_for_position(snapshot: &DocumentSnapshot, position: LspPosition) ->
     let token_range = token_range?;
     let name = name?;
     let range = lsp_range(&index, token_range)?;
-    let table = build_symbol_table(snapshot);
+    let table = snapshot.analysis().symbol_table();
     let resolution = if explicit_self_member_at(snapshot, token_range) {
         if table
             .resolve_explicit_self_member_in_document(snapshot, &name, offset as usize)

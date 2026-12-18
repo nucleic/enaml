@@ -6,7 +6,6 @@ use crate::{
     LineIndex,
     parent_matching::{ParentMatchStatus, aggregate_parent_requirements},
     snapshot::DocumentSnapshot,
-    symbol_table::build_symbol_table,
 };
 use rowan::NodeOrToken;
 use std::str::FromStr;
@@ -89,7 +88,7 @@ pub fn definition_for_position(
     let name = name?;
     let token_range = token_range?;
 
-    let table = build_symbol_table(snapshot);
+    let table = snapshot.analysis().symbol_table();
     let resolved_symbol = if explicit_self_member_at(snapshot, token_range) {
         table.resolve_explicit_self_member_in_document(snapshot, &name, offset as usize)
     } else {
