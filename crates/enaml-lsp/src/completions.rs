@@ -40,6 +40,45 @@ fn export_completion_kind(kind: ExportKind) -> CompletionItemKind {
     }
 }
 
+fn project_export_allowed(
+    snapshot: &DocumentSnapshot,
+    position: LspPosition,
+    kind: ExportKind,
+) -> bool {
+    let line = snapshot
+        .text()
+        .split_inclusive('\n')
+        .nth(position.line as usize)
+        .map(|line| line.trim_end_matches(['\r', '\n']))
+        .unwrap_or("");
+    let trimmed = line.trim_start();
+    let indentation = line.len() - trimmed.len();
+
+    if trimmed.starts_with("enamldef ")
+        && trimmed.contains('(')
+    {
+        return kind == ExportKind::EnamlDef;
+    }
+    if trimmed.starts_with("template ")
+        || trimmed.contains("template ")
+    {
+        return kind == ExportKind::Template;
+    }
+    if indentation > 0 {
+        return matches!(
+            kind,
+            ExportKind::EnamlDef
+                | ExportKind::Template
+        );
+    }
+    matches!(
+        kind,
+        ExportKind::EnamlDef
+            | ExportKind::Template
+            | ExportKind::PythonClass
+    )
+}
+
 pub fn completion_items_for_project(
     snapshot: &DocumentSnapshot,
     position: LspPosition,
@@ -50,7 +89,9 @@ pub fn completion_items_for_project(
 
     for (path, file) in index.entries() {
         for export in &file.exports {
-            if export.name.starts_with(&prefix) {
+            if export.name.starts_with(&prefix)
+                && project_export_allowed(snapshot, position, export.kind)
+            {
                 let container = std::path::Path::new(path)
                     .file_name()
                     .and_then(|name| name.to_str())
@@ -599,6 +640,57 @@ print(resource)
 
         assert!(items.iter().any(|item| item.label == "Human"));
         assert!(items.iter().all(|item| item.insert_text.is_some()));
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn component_completion_respects_bases_bodies_and_templates() {
+        let root = std::env::temp_dir().join(format!(
+            "enaml-lsp-component-completion-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let components = root.join("components.enaml");
+        std::fs::write(
+            &components,
+            "enamldef BaseView(Window):\n    pass\n\
+template Panel(item):\n    pass\n",
+        )
+        .unwrap();
+        let model = root.join("model.py");
+        std::fs::write(&model, "class Person:\n    pass\n").unwrap();
+
+        let mut index = crate::ProjectIndex::new();
+        index.reindex_paths(&[components, model]);
+
+        let base = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            7,
+            "enamldef Main(",
+        );
+        let base_items = super::completion_items_for_project(
+            &base,
+            Position::new(0, 14),
+            &index,
+        );
+        assert!(base_items.iter().any(|item| item.label == "BaseView"));
+        assert!(!base_items.iter().any(|item| item.label == "Panel"));
+        assert!(!base_items.iter().any(|item| item.label == "Person"));
+
+        let body = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            8,
+            "enamldef Main(Window):\n    Pa",
+        );
+        let body_items = super::completion_items_for_project(
+            &body,
+            Position::new(1, 6),
+            &index,
+        );
+        assert!(body_items.iter().any(|item| item.label == "Panel"));
+        assert!(!body_items.iter().any(|item| item.label == "Person"));
 
         let _ = std::fs::remove_dir_all(root);
     }
