@@ -2,8 +2,8 @@ use enaml_syntax::SyntaxKind;
 use rowan::{NodeOrToken, TextRange};
 
 use crate::{
-    PythonSymbolKind, parent_scope::infer_parent_scope_contracts, snapshot::DocumentSnapshot,
-    symbol_table::build_symbol_table,
+    NameResolutionKind, PythonSymbolKind, parent_scope::infer_parent_scope_contracts,
+    snapshot::DocumentSnapshot, symbol_table::build_symbol_table,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +24,10 @@ pub struct ParentRequirementMatch {
     pub provider_range: Option<TextRange>,
     pub provider_owner: Option<TextRange>,
     pub child_use: TextRange,
+    pub root_instantiation: TextRange,
+    pub instantiation_path: Vec<TextRange>,
+    pub candidate_providers: Vec<TextRange>,
+    pub dynamic: bool,
 }
 
 fn child_name(node: &enaml_syntax::SyntaxNode) -> Option<(String, TextRange)> {
@@ -60,41 +64,27 @@ fn enaml_name(node: &enaml_syntax::SyntaxNode) -> Option<(String, TextRange)> {
     None
 }
 
-fn direct_instantiation(owner: &enaml_syntax::SyntaxNode, instantiated_name: &str) -> bool {
-    owner
-        .descendants()
-        .filter(|node| node.kind() == SyntaxKind::ChildDef)
-        .filter(|child| {
-            child
-                .ancestors()
-                .find(|ancestor| ancestor.kind() == SyntaxKind::EnamlDef)
-                .map(|ancestor| ancestor.text_range())
-                == Some(owner.text_range())
-        })
-        .any(|child| {
-            child_name(&child)
-                .map(|(name, _)| name == instantiated_name)
-                .unwrap_or(false)
-        })
-}
-
 fn attr_providers(
     snapshot: &DocumentSnapshot,
     owner_range: TextRange,
     name: &str,
-) -> Option<TextRange> {
+) -> Vec<TextRange> {
     let table = build_symbol_table(snapshot);
-    table.symbols.iter().find_map(|symbol| {
-        if symbol.name == name
-            && symbol.kind == PythonSymbolKind::EnamlAttr
-            && u32::from(symbol.declaration.start()) >= u32::from(owner_range.start())
-            && u32::from(symbol.declaration.end()) <= u32::from(owner_range.end())
-        {
-            Some(symbol.declaration)
-        } else {
-            None
-        }
-    })
+    table
+        .symbols
+        .iter()
+        .filter_map(|symbol| {
+            if symbol.name == name
+                && symbol.kind == PythonSymbolKind::EnamlAttr
+                && u32::from(symbol.declaration.start()) >= u32::from(owner_range.start())
+                && u32::from(symbol.declaration.end()) <= u32::from(owner_range.end())
+            {
+                Some(symbol.declaration)
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 pub fn match_parent_requirements(snapshot: &DocumentSnapshot) -> Vec<ParentRequirementMatch> {
@@ -115,8 +105,36 @@ pub fn match_parent_requirements(snapshot: &DocumentSnapshot) -> Vec<ParentRequi
         .descendants()
         .filter(|node| node.kind() == SyntaxKind::EnamlDef)
         .collect::<Vec<_>>();
+    let instantiated_types = owners
+        .iter()
+        .flat_map(|owner| {
+            owner
+                .descendants()
+                .filter(|node| node.kind() == SyntaxKind::ChildDef)
+                .filter_map(|child| child_name(&child).map(|(name, _)| name))
+        })
+        .collect::<std::collections::HashSet<_>>();
+    let roots = owners
+        .iter()
+        .filter_map(|owner| {
+            let (name, _) = enaml_name(owner)?;
+            (!instantiated_types.contains(&name)).then(|| (*owner).clone())
+        })
+        .collect::<Vec<_>>();
 
-    for owner in &owners {
+    fn walk(
+        snapshot: &DocumentSnapshot,
+        contract_map: &std::collections::HashMap<String, &crate::ParentScopeContract>,
+        owner: &enaml_syntax::SyntaxNode,
+        root: TextRange,
+        path: &[TextRange],
+        matches: &mut Vec<ParentRequirementMatch>,
+    ) {
+        let owner_range = owner.text_range();
+        let mut path = path.to_vec();
+        if path.last().copied() != Some(owner_range) {
+            path.push(owner_range);
+        }
         let child_defs = owner
             .descendants()
             .filter(|node| node.kind() == SyntaxKind::ChildDef)
@@ -124,11 +142,9 @@ pub fn match_parent_requirements(snapshot: &DocumentSnapshot) -> Vec<ParentRequi
                 child
                     .ancestors()
                     .find(|ancestor| ancestor.kind() == SyntaxKind::EnamlDef)
-                    .map(|ancestor| ancestor.text_range())
-                    == Some(owner.text_range())
+                    .is_some_and(|ancestor| ancestor.text_range() == owner_range)
             })
             .collect::<Vec<_>>();
-
         for child in child_defs {
             let Some((child_type, child_range)) = child_name(&child) else {
                 continue;
@@ -136,64 +152,70 @@ pub fn match_parent_requirements(snapshot: &DocumentSnapshot) -> Vec<ParentRequi
             let Some(contract) = contract_map.get(&child_type).copied() else {
                 continue;
             };
-
             for requirement in &contract.requirements {
-                let provider_in_owner =
-                    attr_providers(snapshot, owner.text_range(), &requirement.name);
-
-                let mut outer_provider = None;
-                let mut outer_owner = None;
-                let Some((owner_name, _)) = enaml_name(owner) else {
-                    continue;
-                };
-                for ancestor in &owners {
-                    if ancestor.text_range() != owner.text_range()
-                        && direct_instantiation(ancestor, &owner_name)
-                        && let Some(range) =
-                            attr_providers(snapshot, ancestor.text_range(), &requirement.name)
-                    {
-                        outer_provider = Some(range);
-                        outer_owner = Some(ancestor.text_range());
+                let table = build_symbol_table(snapshot);
+                let mut candidate_providers = Vec::new();
+                let mut nearest_provider = None;
+                for owner_range in path.iter().rev() {
+                    let providers = attr_providers(snapshot, *owner_range, &requirement.name);
+                    if providers.len() > 1 {
+                        candidate_providers.extend(providers);
+                        nearest_provider = None;
+                        break;
+                    }
+                    if let Some(provider) = providers.first().copied() {
+                        candidate_providers.push(provider);
+                        nearest_provider = Some((*owner_range, provider));
+                        break;
                     }
                 }
-
+                if nearest_provider.is_none() && candidate_providers.is_empty() {
+                    for owner_range in &path {
+                        candidate_providers.extend(attr_providers(
+                            snapshot,
+                            *owner_range,
+                            &requirement.name,
+                        ));
+                    }
+                }
+                let dynamic = requirement.use_ranges.iter().any(|range| {
+                    let offset = u32::from(range.start()) as usize;
+                    matches!(
+                        table.resolve_name(&requirement.name, offset).kind,
+                        NameResolutionKind::UnknownDynamic
+                    )
+                });
                 let (status, provider_range, provider_owner) =
-                    if let Some(range) = provider_in_owner {
-                        if outer_provider.is_some() {
+                    if let Some((provider_owner, provider)) = nearest_provider {
+                        let shadowed = path.iter().rev().skip(1).any(|outer| {
+                            !attr_providers(snapshot, *outer, &requirement.name).is_empty()
+                        });
+                        if shadowed {
                             (
                                 ParentMatchStatus::Shadowed,
-                                Some(range),
-                                Some(owner.text_range()),
+                                Some(provider),
+                                Some(provider_owner),
+                            )
+                        } else if provider_owner == root {
+                            (
+                                ParentMatchStatus::SatisfiedParent,
+                                Some(provider),
+                                Some(provider_owner),
                             )
                         } else {
                             (
-                                ParentMatchStatus::SatisfiedParent,
-                                Some(range),
-                                Some(owner.text_range()),
+                                ParentMatchStatus::SatisfiedIntermediate,
+                                Some(provider),
+                                Some(provider_owner),
                             )
                         }
-                    } else if let Some(range) = outer_provider {
-                        (
-                            ParentMatchStatus::SatisfiedIntermediate,
-                            Some(range),
-                            outer_owner,
-                        )
+                    } else if candidate_providers.len() > 1 {
+                        (ParentMatchStatus::Ambiguous, None, None)
+                    } else if path.len() > 1 {
+                        (ParentMatchStatus::UnsatisfiedIntermediate, None, None)
                     } else {
-                        let nested = owners.iter().any(|ancestor| {
-                            ancestor.text_range() != owner.text_range()
-                                && direct_instantiation(ancestor, &owner_name)
-                        });
-                        (
-                            if nested {
-                                ParentMatchStatus::UnsatisfiedIntermediate
-                            } else {
-                                ParentMatchStatus::UnsatisfiedRoot
-                            },
-                            None,
-                            None,
-                        )
+                        (ParentMatchStatus::UnsatisfiedRoot, None, None)
                     };
-
                 matches.push(ParentRequirementMatch {
                     name: requirement.name.clone(),
                     use_ranges: requirement.use_ranges.clone(),
@@ -201,47 +223,32 @@ pub fn match_parent_requirements(snapshot: &DocumentSnapshot) -> Vec<ParentRequi
                     provider_range,
                     provider_owner,
                     child_use: child_range,
+                    root_instantiation: root,
+                    instantiation_path: path.clone(),
+                    candidate_providers,
+                    dynamic,
                 });
+            }
+            if let Some(child_owner) = snapshot
+                .parse()
+                .syntax()
+                .descendants()
+                .filter(|node| node.kind() == SyntaxKind::EnamlDef)
+                .find(|node| enaml_name(node).is_some_and(|(name, _)| name == child_type))
+            {
+                walk(snapshot, contract_map, &child_owner, root, &path, matches);
             }
         }
     }
-
-    for index in 0..matches.len() {
-        let candidate = matches[index].clone();
-        let mut provider_ranges = Vec::new();
-        if matches!(
-            candidate.status,
-            ParentMatchStatus::SatisfiedParent
-                | ParentMatchStatus::SatisfiedIntermediate
-                | ParentMatchStatus::Shadowed
-        ) && let Some(provider) = candidate.provider_range
-        {
-            provider_ranges.push(provider);
-        }
-        for other in &matches {
-            if other.name != candidate.name || other.use_ranges != candidate.use_ranges {
-                continue;
-            }
-            if matches!(
-                other.status,
-                ParentMatchStatus::SatisfiedParent
-                    | ParentMatchStatus::SatisfiedIntermediate
-                    | ParentMatchStatus::Shadowed
-            ) && let Some(provider) = other.provider_range
-                && !provider_ranges.contains(&provider)
-            {
-                provider_ranges.push(provider);
-            }
-        }
-        if provider_ranges.len() > 1 {
-            for matched in &mut matches {
-                if matched.name == candidate.name && matched.use_ranges == candidate.use_ranges {
-                    matched.status = ParentMatchStatus::Ambiguous;
-                    matched.provider_range = None;
-                    matched.provider_owner = None;
-                }
-            }
-        }
+    for root_owner in roots {
+        walk(
+            snapshot,
+            &contract_map,
+            &root_owner,
+            root_owner.text_range(),
+            &[],
+            &mut matches,
+        );
     }
 
     matches
@@ -251,6 +258,50 @@ pub fn match_parent_requirements(snapshot: &DocumentSnapshot) -> Vec<ParentRequi
 mod tests {
     use super::{ParentMatchStatus, match_parent_requirements};
     use crate::snapshot::DocumentSnapshot;
+
+    #[test]
+    fn concrete_roots_do_not_share_parent_providers() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/ConcreteRoots.enaml",
+            10,
+            r#"enamldef ChildView(Label):
+    text << model.title
+
+enamldef MainA(Window):
+    attr model: Person
+    ChildView:
+        pass
+
+enamldef MainB(Window):
+    ChildView:
+        pass
+"#,
+        );
+        let matches = match_parent_requirements(&snapshot);
+        assert!(matches.iter().any(|item| {
+            item.status == ParentMatchStatus::SatisfiedParent
+                && item.root_instantiation.start() < item.root_instantiation.end()
+        }));
+        assert!(matches.iter().any(|item| {
+            item.status == ParentMatchStatus::UnsatisfiedRoot
+                || item.status == ParentMatchStatus::UnsatisfiedIntermediate
+        }));
+        let main_a = matches
+            .iter()
+            .find(|item| item.status == ParentMatchStatus::SatisfiedParent)
+            .unwrap();
+        let main_b = matches
+            .iter()
+            .find(|item| {
+                matches!(
+                    item.status,
+                    ParentMatchStatus::UnsatisfiedRoot | ParentMatchStatus::UnsatisfiedIntermediate
+                )
+            })
+            .unwrap();
+        assert_ne!(main_a.root_instantiation, main_b.root_instantiation);
+        assert!(main_a.candidate_providers.len() == 1);
+    }
 
     #[test]
     fn satisfied_parent_member_provider() {
@@ -354,11 +405,7 @@ enamldef MainView(Window):
 
 enamldef ParentA(Window):
     attr model: Person
-    ChildView:
-        pass
-
-enamldef ParentB(Window):
-    attr model: Person
+    attr model: OtherPerson
     ChildView:
         pass
 "#,
