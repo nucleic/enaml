@@ -506,23 +506,6 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                     });
                 }
             }
-            SyntaxKind::TemplateArg => {
-                let scope = scope_for_range(&scopes, node.text_range().start())
-                    .unwrap_or(0);
-                for (name, range) in descendant_identifier_tokens(&node) {
-                    if name != "True"
-                        && name != "False"
-                        && name != "None"
-                    {
-                        symbols.push(SymbolTableSymbol {
-                            name,
-                            kind: PythonSymbolKind::TemplateArgument,
-                            declaration: range,
-                            scope,
-                        });
-                    }
-                }
-            }
             SyntaxKind::TemplateInst => {
                 let scope = scope_ids
                     .get(&node.text_range())
@@ -1028,10 +1011,6 @@ enamldef MainWindow(Window):
         assert!(table.symbols.iter().any(|symbol| {
             symbol.name == "suffix"
                 && symbol.kind == PythonSymbolKind::EnamlConst
-        }));
-        assert!(table.symbols.iter().any(|symbol| {
-            symbol.name == "test"
-                && symbol.kind == PythonSymbolKind::TemplateArgument
         }));
         assert!(table.symbols.iter().any(|symbol| {
             symbol.name == "panel"
