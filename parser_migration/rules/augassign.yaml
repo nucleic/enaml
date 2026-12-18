@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "augassign"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 547
-  end_line: 561
+  start_line: 540
+  end_line: 554
   ownership: "python"
   return_type: null
   memoized: false
-  body_sha256: "25a860c3dd5e9b9de4bcec0828e041ed409d882eb8662766f2c6ca2234c3e9ae"
-  previous_body_sha256: null
+  body_sha256: "78e5f5115ee36c8c8ab494bf16278035cab672e1f795f1ff5a32a88240b24326"
+  previous_body_sha256: "25a860c3dd5e9b9de4bcec0828e041ed409d882eb8662766f2c6ca2234c3e9ae"
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 13
@@ -59,10 +59,9 @@ evidence:
     - "Pow"
     - "RShift"
     - "Sub"
-  version_gates:
-    - "3.5"
+  version_gates: []
 migration:
-  status: "confirmed"
+  status: "needs-rereview"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -102,14 +101,23 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/expressions/grouping_and_yield.py"
+      - "tests/core/parser/valid/python/assignment/augmented_assignment_targets.py"
       - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
     invalid_evidence:
-      mode: "unverified"
-      reason: "No exact raised-diagnostic evidence has been verified"
+      mode: "rust-owner"
+      rust_owner: "parse_assignment_or_expression"
+      owner_rule: "invalid_try_stmt"
+      fixtures:
+        - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+      diagnostics:
+        - "MissingToken"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: true
-    version_gate: true
+    version_gate: false
   review:
     owner: null
     notes: []

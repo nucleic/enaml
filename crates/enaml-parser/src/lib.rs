@@ -22,9 +22,7 @@ pub enum ParserDiagnosticKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FeatureKind {
     LazyImports,
-    AssignmentExpressions,
     PositionalOnlyParameters,
-    PatternMatching,
     ExceptionGroups,
     ParenthesizedContextManagers,
     TypeAliases,
@@ -256,7 +254,9 @@ impl<'a> Parser<'a> {
     }
 
     fn with_options(mut self, options: ParserOptions) -> Self {
-        self.options = options;
+        self.options = ParserOptions {
+            target_version: options.target_version.max((3, 11)),
+        };
         self
     }
 
@@ -397,10 +397,8 @@ impl<'a> Parser<'a> {
                 TokenKind::Identifier("lazy") | TokenKind::Keyword("lazy") => {
                     (FeatureKind::LazyImports, (3, 15))
                 }
-                TokenKind::Identifier("match" | "case") => (FeatureKind::PatternMatching, (3, 10)),
                 TokenKind::Identifier("type") => (FeatureKind::TypeAliases, (3, 12)),
                 TokenKind::TStringStart(_) => (FeatureKind::TString, (3, 14)),
-                TokenKind::Operator(":=") => (FeatureKind::AssignmentExpressions, (3, 8)),
                 TokenKind::Operator("except") => (FeatureKind::ExceptionGroups, (3, 11)),
                 TokenKind::Operator("*")
                     if (square_depth > 0 || brace_depth > 0 || round_depth > 0)
@@ -1026,31 +1024,13 @@ impl<'a> Parser<'a> {
                             current_span(self.current()),
                             current_text(self.current()),
                         );
-                    } else if matches!(self.current_kind(), Some(SyntaxKind::ColonColon)) {
+                    } else if matches!(
+                        self.current_kind(),
+                        Some(SyntaxKind::ColonColon | SyntaxKind::Colon)
+                    ) {
                         self.bump();
                         if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
                             let _ = self.parse_expression(0);
-                        }
-                    } else if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
-                        self.bump();
-                        if matches!(self.current_kind(), Some(SyntaxKind::ColonColon)) {
-                            self.bump();
-                            if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
-                                let _ = self.parse_expression(0);
-                            }
-                        } else if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
-                            self.bump();
-                            if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
-                                let _ = self.parse_expression(0);
-                            }
-                        } else if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
-                            let _ = self.parse_expression(0);
-                            if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
-                                self.bump();
-                                if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
-                                    let _ = self.parse_expression(0);
-                                }
-                            }
                         }
                     } else {
                         let slice_checkpoint = self.builder.checkpoint();
@@ -1400,9 +1380,7 @@ impl<'a> Parser<'a> {
             SyntaxKind::DictComp
         } else if is_comp {
             SyntaxKind::SetComp
-        } else if dict {
-            SyntaxKind::DictExpr
-        } else if empty {
+        } else if dict || empty {
             SyntaxKind::DictExpr
         } else {
             SyntaxKind::SetExpr

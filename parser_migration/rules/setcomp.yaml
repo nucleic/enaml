@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "setcomp"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 1696
-  end_line: 1703
+  start_line: 1597
+  end_line: 1604
   ownership: "python"
   return_type: "ast.SetComp"
   memoized: false
   body_sha256: "55127bf888a1567a975ddc45166031629eeff148ffd2d0966ec34fdabf8b84b2"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 3
@@ -59,18 +59,20 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/python/comprehensions/set_and_dict_comprehensions.py"
-      - "tests/core/parser/valid/python/comprehensions_unpacking/set.py"
       - "tests/core/parser/test_valid_files.py"
     valid_evidence:
-      mode: "legacy-coverage"
-      rule: "setcomp"
-    invalid_fixtures:
-      - "tests/core/parser/invalid/python/comprehensions/pre_315/set_star_unpacking.py"
-    invalid_evidence:
       mode: "direct"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_missing_colon.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_missing_colon.py"
     round_trip: true
     precedence: true
-    version_gate: true
+    version_gate: false
   review:
     owner: null
     notes: []

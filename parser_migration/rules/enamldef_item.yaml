@@ -10,7 +10,7 @@ peg:
   body_sha256: "8e98fef0c9e37108cacdb03090d69ea71f0b8126c6314b65f8e01d2e80f77f61"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 4
@@ -26,7 +26,7 @@ evidence:
   ast_references: []
   version_gates: []
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -59,10 +59,17 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/enaml/operators/assignment.enaml"
       - "tests/core/parser/test_valid_files.py"
+      - "tests/core/parser/valid/enaml/functions/basic_function.enaml"
+      - "tests/core/parser/valid/enaml/children/inline_child.enaml"
+      - "tests/core/parser/valid/enaml/template_instantiations/inline_binding.enaml"
     invalid_fixtures:
       - "tests/core/parser/invalid/enaml/blocks/child_missing_indented_block.enaml"
     invalid_evidence:
-      mode: "direct"
+      mode: "owner"
+      enclosing_rule: "enamldef"
+      owner_rule: "enamldef"
+      fixtures:
+        - "tests/core/parser/invalid/enaml/blocks/child_missing_indented_block.enaml"
     valid_evidence:
       mode: "direct"
     round_trip: true

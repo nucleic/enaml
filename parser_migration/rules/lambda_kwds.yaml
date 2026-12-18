@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "lambda_kwds"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 1563
-  end_line: 1566
+  start_line: 1470
+  end_line: 1473
   ownership: "python"
   return_type: "ast.arg"
   memoized: false
   body_sha256: "99034fb176be31acd76f10b4e01ea13ddb38c57d9e3fc98c3424b0cb738ab2c5"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 2
@@ -63,15 +63,18 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/fstrings/lambda_replacement.py"
+      - "tests/core/parser/valid/python/lambdas.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/fstrings/lambda_expression/lambda_expression_without_parentheses.py"
     invalid_evidence:
       mode: "owner"
+      enclosing_rule: "invalid_expression"
       owner_rule: "invalid_expression"
       fixtures:
         - "tests/core/parser/invalid/python/fstrings/lambda_expression/lambda_expression_without_parentheses.py"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

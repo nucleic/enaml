@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "decorators"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 652
-  end_line: 652
+  start_line: 643
+  end_line: 643
   ownership: "python"
   return_type: null
   memoized: false
   body_sha256: "2dbcc00f51c123d291c470b337bdc132a9854280585edfa214cd89bcb3a16c6b"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 0
@@ -23,7 +23,7 @@ evidence:
   ast_references: []
   version_gates: []
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "list"
     confirmed: "list"
@@ -60,13 +60,20 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/classes/empty_class.py"
+      - "tests/core/parser/valid/python/simple_decorators/class_decorator.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/version_gates/python_312/type_parameters/generic_class_before_python_312.py"
+      - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
     invalid_evidence:
-      mode: "unverified"
-      reason: "No exact raised-diagnostic evidence has been verified"
+      mode: "rust-owner"
+      rust_owner: "parse_decorators"
+      owner_rule: "invalid_try_stmt"
+      fixtures:
+        - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+      diagnostics:
+        - "MissingToken"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

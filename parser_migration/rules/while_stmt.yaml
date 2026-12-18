@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "while_stmt"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 860
-  end_line: 868
+  start_line: 825
+  end_line: 833
   ownership: "python"
   return_type: "ast.While"
   memoized: false
   body_sha256: "40734271b1a9319757254a36d776207234a8c8123503d486d6680cc38d0cde30"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 2
@@ -58,9 +58,18 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/python/statements/while_statement.py"
+      - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/indentation/while_missing_indented_block.py"
+      - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
     invalid_evidence:
+      mode: "rust-owner"
+      rust_owner: "parse_while_stmt"
+      owner_rule: "invalid_try_stmt"
+      fixtures:
+        - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+      diagnostics:
+        - "MissingToken"
+    valid_evidence:
       mode: "direct"
     round_trip: true
     precedence: false

@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "tstring_replacement_field"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 1614
-  end_line: 1618
+  start_line: 1519
+  end_line: 1523
   ownership: "python"
   return_type: null
   memoized: false
   body_sha256: "694d8e3e6a30991ac94d7c9eb2768ea273cf4b40a56bc55120a1a4132249c5da"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 2
@@ -69,8 +69,14 @@ migration:
       - "tests/core/parser/valid/python/fstrings/simple_replacement.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/version_sensitive/invalid_fstring_conversion.py"
+      - "tests/core/parser/invalid/python/fstrings/lambda_expression/lambda_expression_without_parentheses.py"
     invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/fstrings/lambda_expression/lambda_expression_without_parentheses.py"
+    valid_evidence:
       mode: "direct"
     round_trip: true
     precedence: false

@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "for_if_clause"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 1676
-  end_line: 1687
+  start_line: 1581
+  end_line: 1588
   ownership: "python"
   return_type: "ast.comprehension"
   memoized: false
-  body_sha256: "4a00986b43a6742f8edaa88b141730bbc8e15e573695b3a3ec626815a5952583"
-  previous_body_sha256: null
+  body_sha256: "39f3629bd722e6f881793a523b6205a9e0577d53974b24162af0ac2d1249a92d"
+  previous_body_sha256: "4a00986b43a6742f8edaa88b141730bbc8e15e573695b3a3ec626815a5952583"
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 3
@@ -29,10 +29,9 @@ evidence:
     - "comprehension"
   ast_references:
     - "comprehension"
-  version_gates:
-    - "3.6"
+  version_gates: []
 migration:
-  status: "implemented"
+  status: "needs-rereview"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -64,15 +63,20 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/python/comprehensions/set_and_dict_comprehensions.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/comprehensions/grammar/missing_target_parentheses.py"
+      - "tests/core/parser/invalid/python/version_gates/python_315/comprehension_unpacking/starred_generator_comprehension_before_python_315.py"
     invalid_evidence:
       mode: "owner"
+      enclosing_rule: "invalid_comprehension"
       owner_rule: "invalid_comprehension"
       fixtures:
-        - "tests/core/parser/invalid/python/comprehensions/grammar/missing_target_parentheses.py"
+        - "tests/core/parser/invalid/python/version_gates/python_315/comprehension_unpacking/starred_generator_comprehension_before_python_315.py"
+    valid_evidence:
+      mode: "direct"
+      fixtures:
+        - "tests/core/parser/valid/python/comprehensions/set_and_dict_comprehensions.py"
     round_trip: true
     precedence: true
-    version_gate: true
+    version_gate: false
   review:
     owner: null
     notes: []

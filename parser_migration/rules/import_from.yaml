@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "import_from"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 604
-  end_line: 623
+  start_line: 597
+  end_line: 614
   ownership: "python"
   return_type: "ast.ImportFrom"
   memoized: false
-  body_sha256: "d51e3ed3b163cf2d970ae4c634d68db6e14ef2dd0b005561ab3152736d087dba"
-  previous_body_sha256: null
+  body_sha256: "3c51e1086a9e5a04917cb4a1e4df0d28e3fac17f46bcc1f05ad40f9593653ff8"
+  previous_body_sha256: "d51e3ed3b163cf2d970ae4c634d68db6e14ef2dd0b005561ab3152736d087dba"
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 3
@@ -33,9 +33,8 @@ evidence:
     - "ImportFrom"
   version_gates:
     - "3.15"
-    - "3.9"
 migration:
-  status: "implemented"
+  status: "needs-rereview"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -65,6 +64,8 @@ migration:
       - "tests/core/parser/test_valid_files.py"
     invalid_evidence:
       mode: "direct"
+      fixtures:
+        - "tests/core/parser/invalid/python/version_gates/python_315/lazy_imports/lazy_from_import_before_python_315.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/version_gates/python_315/lazy_imports/lazy_from_import_before_python_315.py"
     valid_evidence:

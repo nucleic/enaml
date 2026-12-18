@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "conjunction"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 1337
-  end_line: 1340
+  start_line: 1280
+  end_line: 1283
   ownership: "python"
   return_type: null
   memoized: true
   body_sha256: "9ffb42293d8e8fd42fa2a2427a6c31f0ba9bfdddedaa862681915fd061695743"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 2
@@ -70,12 +70,13 @@ migration:
       mode: "legacy-coverage"
       rule: "conjunction"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/malformed/missing_comma_in_conditional_group.py"
+      - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
     invalid_evidence:
       mode: "owner"
+      enclosing_rule: "invalid_expression"
       owner_rule: "invalid_expression"
       fixtures:
-        - "tests/core/parser/invalid/python/expressions/malformed/missing_comma_in_conditional_group.py"
+        - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
     round_trip: true
     precedence: true
     version_gate: false

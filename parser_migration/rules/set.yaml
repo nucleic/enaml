@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "set"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 1651
-  end_line: 1655
+  start_line: 1556
+  end_line: 1560
   ownership: "python"
   return_type: "ast.Set"
   memoized: false
   body_sha256: "a942e6b9a56090a6ee40fffe72ccee7bcc402eaa30b5380ed6c7a18bc73c8cfa"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 0
@@ -65,15 +65,18 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/comprehensions_unpacking/set.py"
+      - "tests/core/parser/valid/python/assignment/set_and_dict_literals.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/assignments/targets/set_annotated_target.py"
+      - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_missing_colon.py"
     invalid_evidence:
       mode: "owner"
-      owner_rule: "invalid_assignment"
+      enclosing_rule: "invalid_expression"
+      owner_rule: "invalid_expression"
       fixtures:
-        - "tests/core/parser/invalid/python/assignments/targets/set_annotated_target.py"
+        - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_missing_colon.py"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "invalid_as_pattern"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 2282
-  end_line: 2291
+  start_line: 2175
+  end_line: 2184
   ownership: "python-recovery"
   return_type: "NoReturn"
   memoized: false
   body_sha256: "17c4402c039c5e0a1998f78f959f648b29ce7c40aee9140059731f87ed84c8e9"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 2
@@ -78,9 +78,12 @@ migration:
       - "tests/core/parser/invalid/python/expressions/version_sensitive/underscore_as_pattern_target.py"
     invalid_evidence:
       mode: "direct"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_as_pattern"
     round_trip: true
     precedence: false
-    version_gate: true
+    version_gate: false
   review:
     owner: null
     notes:

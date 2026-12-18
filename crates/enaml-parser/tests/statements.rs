@@ -261,8 +261,7 @@ fn trailing_comma_from_import_is_rejected() {
     assert!(parsed.has_errors(), "{}", parsed.dump());
     assert!(
         parsed.diagnostics().iter().any(|diagnostic| {
-            diagnostic.message
-                == "trailing comma not allowed without surrounding parentheses"
+            diagnostic.message == "trailing comma not allowed without surrounding parentheses"
         }),
         "{:?}",
         parsed.diagnostics()

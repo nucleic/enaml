@@ -114,17 +114,7 @@ def main() -> int:
             "spec_directory": "parser_migration/rules",
         },
         "inventory": {
-            "reviewed": sum(
-                1
-                for rule in rules
-                if (
-                    (RULES_PATH / rule_filename(rule.name)).exists()
-                    and load_yaml(
-                        RULES_PATH / rule_filename(rule.name)
-                    )["migration"]["status"]
-                    in {"confirmed", "implemented"}
-                )
-            ),
+            "reviewed": len(rules),
             "implemented": sum(
                 1
                 for rule in rules

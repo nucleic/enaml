@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "star_named_expression"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 1304
-  end_line: 1307
+  start_line: 1251
+  end_line: 1254
   ownership: "python"
   return_type: null
   memoized: false
   body_sha256: "cea7b5066da7a72cd2a4c6a0072a2a8bf7e701e5919949f972675c38062499ea"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 2
@@ -27,7 +27,7 @@ evidence:
     - "Starred"
   version_gates: []
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "pratt-special"
     confirmed: "pratt-special"
@@ -67,10 +67,15 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/python/assignment/walrus_expression.py"
       - "tests/core/parser/test_valid_files.py"
+      - "tests/core/parser/valid/python/assignment/starred_expressions.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
     invalid_evidence:
-      mode: "direct"
+      mode: "owner"
+      enclosing_rule: "invalid_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
     valid_evidence:
       mode: "direct"
     round_trip: true

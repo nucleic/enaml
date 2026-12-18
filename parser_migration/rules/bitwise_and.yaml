@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "bitwise_and"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 1391
-  end_line: 1394
+  start_line: 1334
+  end_line: 1337
   ownership: "python"
   return_type: null
   memoized: false
   body_sha256: "6a616ab01e28b6b4c8a74a389d011856fd9e0969825c91ecc847398309f4fdc7"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 2
@@ -29,7 +29,7 @@ evidence:
     - "BitAnd"
   version_gates: []
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "pratt-infix"
     confirmed: "pratt-infix"
@@ -69,10 +69,15 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/python/assignment/walrus_expression.py"
       - "tests/core/parser/test_valid_files.py"
+      - "tests/core/parser/valid/python/expressions/binary_operators.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/starred_group/bare_star_in_annotated_rhs.py"
+      - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
     invalid_evidence:
-      mode: "direct"
+      mode: "owner"
+      enclosing_rule: "invalid_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
     valid_evidence:
       mode: "direct"
     round_trip: true

@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "expression_without_invalid"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 1922
-  end_line: 1927
+  start_line: 1823
+  end_line: 1828
   ownership: "python"
   return_type: "ast.AST"
   memoized: false
   body_sha256: "87547a24dc8622b18f4c9d4e8f1515f0a565dc7d8ddc900cdf44972c130d5598"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 3
@@ -30,7 +30,7 @@ evidence:
     - "IfExp"
   version_gates: []
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
     confirmed: "not-in-cst"
@@ -61,13 +61,16 @@ migration:
       - "tests/core/parser/valid/python/expressions/binary_operators.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/general/assignment_expression_in_tuple.py"
+      - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
     invalid_evidence:
-      mode: "unverified"
-      reason: "No exact raised-diagnostic evidence has been verified"
+      mode: "owner"
+      enclosing_rule: "invalid_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
     valid_evidence:
-      mode: "unverified"
-      reason: "No exact completed-PEG evidence has been verified"
+      mode: "legacy-coverage"
+      rule: "expression_without_invalid"
     round_trip: true
     precedence: false
     version_gate: false

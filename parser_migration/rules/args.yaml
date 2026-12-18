@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "args"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 1729
-  end_line: 1739
+  start_line: 1630
+  end_line: 1640
   ownership: "python"
   return_type: "Tuple[list, list]"
   memoized: false
   body_sha256: "3f2bceace307350060e59175c2592ded400cf03923d2cfbb285ea484fac72a94"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 2
@@ -67,11 +67,19 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/fstrings/simple_replacement.py"
+      - "tests/core/parser/valid/python/classes/single_base_class.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/calls/arguments/none_as_keyword_argument.py"
+      - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
     invalid_evidence:
+      mode: "rust-owner"
+      rust_owner: "parse_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+      diagnostics:
+        - "MissingToken"
+    valid_evidence:
       mode: "direct"
     round_trip: true
     precedence: false

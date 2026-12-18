@@ -1,7 +1,7 @@
 use super::Parser;
+use crate::{current_span, current_text};
 use enaml_lexer::{Position, Span, TokenKind};
 use enaml_syntax::SyntaxKind;
-use crate::{current_span, current_text};
 
 impl<'a> Parser<'a> {
     pub(super) fn parse_module_items(&mut self) {
@@ -1036,7 +1036,11 @@ impl<'a> Parser<'a> {
             if matches!(self.current_kind(), Some(SyntaxKind::Slash)) {
                 if saw_var_keyword {
                     let span = super::current_span(self.current());
-                    self.error("parameters cannot follow var-keyword parameter", span, "/".to_string());
+                    self.error(
+                        "parameters cannot follow var-keyword parameter",
+                        span,
+                        "/".to_string(),
+                    );
                 }
                 if saw_slash {
                     let span = super::current_span(self.current());
@@ -1049,7 +1053,11 @@ impl<'a> Parser<'a> {
             if matches!(self.current_kind(), Some(SyntaxKind::StarStar)) {
                 if saw_var_keyword {
                     let span = super::current_span(self.current());
-                    self.error("arguments cannot follow var-keyword parameter", span, "**".to_string());
+                    self.error(
+                        "arguments cannot follow var-keyword parameter",
+                        span,
+                        "**".to_string(),
+                    );
                 }
                 saw_var_keyword = true;
                 self.start_node(SyntaxKind::KwargParam);

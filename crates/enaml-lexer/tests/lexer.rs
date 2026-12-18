@@ -248,11 +248,13 @@ fn decode_source_bytes_respects_bom_and_cookie() {
     assert_eq!(decoded.encoding, "utf-8");
     assert_eq!(decoded.text, "# coding: utf-8\ncafé = 1\n");
 
-    let latin1_second_line =
-        b"# a comment\r\n# coding: latin-1\r\nname = caf\xe9\r\n";
+    let latin1_second_line = b"# a comment\r\n# coding: latin-1\r\nname = caf\xe9\r\n";
     let decoded = enaml_lexer::decode_source_bytes(latin1_second_line).unwrap();
     assert_eq!(decoded.encoding, "iso-8859-1");
-    assert_eq!(decoded.text, "# a comment\n# coding: latin-1\nname = café\n");
+    assert_eq!(
+        decoded.text,
+        "# a comment\n# coding: latin-1\nname = café\n"
+    );
 }
 
 #[test]

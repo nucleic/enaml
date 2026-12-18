@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "genexp"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 1704
-  end_line: 1712
+  start_line: 1605
+  end_line: 1613
   ownership: "python"
   return_type: "ast.GeneratorExp"
   memoized: false
   body_sha256: "9a3be0d6127b6155f6f4aa1f099283790c809bf219f985125f5b329072667e3b"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 3
@@ -33,7 +33,7 @@ evidence:
   version_gates:
     - "3.15"
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "pratt-special"
     confirmed: "pratt-special"
@@ -60,12 +60,18 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/assignment/walrus_expression.py"
+      - "tests/core/parser/valid/python/comprehensions_unpacking/generator.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/calls/arguments/bare_star_argument.py"
+      - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+      - "tests/core/parser/invalid/python/parameters/lambda/repeated_slash_after_positional_only.py"
     invalid_evidence:
-      mode: "direct"
+      mode: "owner"
+      enclosing_rule: "invalid_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+        - "tests/core/parser/invalid/python/parameters/lambda/repeated_slash_after_positional_only.py"
     valid_evidence:
       mode: "direct"
     round_trip: true

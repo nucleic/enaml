@@ -1,9 +1,9 @@
 schema_version: 1
 grammar:
   file: "enaml/core/parser/enaml.gram"
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
   spec_directory: "parser_migration/rules"
 inventory:
   reviewed: 285
-  implemented: 204
+  implemented: 267

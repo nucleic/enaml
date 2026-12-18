@@ -570,12 +570,6 @@ impl<'py> AstConversion<'py> {
             || matches!(text, "None" | "True" | "False")
         {
             self.lower_literal_value(text, range)
-        } else if text.contains('.')
-            && text
-                .chars()
-                .all(|ch| ch.is_alphanumeric() || matches!(ch, '.' | '_'))
-        {
-            self.lower_dotted_name(text, range)
         } else {
             self.lower_dotted_name(text, range)
         }
@@ -843,7 +837,7 @@ impl<'py> AstConversion<'py> {
                 let value_range =
                     self.pattern_offset_range(entry_range, *value_offset, value_text.len());
                 keys.push(self.lower_pattern_mapping_key(key_text, key_range)?);
-                patterns.push(self.lower_pattern_text(&value_text, value_range)?);
+                patterns.push(self.lower_pattern_text(value_text, value_range)?);
             }
             let mut fields = vec![
                 ("keys", PyList::new(self.py, keys)?.into_any()),
@@ -1194,7 +1188,7 @@ impl<'py> AstConversion<'py> {
                 _ => None,
             });
         let expr = if let (Some(operator), Some(expression)) = (operator, expression) {
-            let expression = self.lower_python_expression(&expression)?;
+            let expression = self.lower_python_expression(expression)?;
             self.constructor_from(
                 &self.enaml_ast,
                 "OperatorExpr",
@@ -2901,7 +2895,7 @@ impl<'py> AstConversion<'py> {
                 type_params.push(type_param);
             }
         }
-        Ok(PyList::new(self.py, type_params)?)
+        PyList::new(self.py, type_params)
     }
 
     fn lower_type_alias(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
@@ -3645,10 +3639,10 @@ impl<'py> AstConversion<'py> {
                     Some(current) => Some(current.call_method1("__add__", (part,))?),
                     None => Some(part),
                 };
-                if let Ok(current_kind) = constant.getattr("kind") {
-                    if !current_kind.is_none() {
-                        kind = Some(current_kind);
-                    }
+                if let Ok(current_kind) = constant.getattr("kind")
+                    && !current_kind.is_none()
+                {
+                    kind = Some(current_kind);
                 }
             }
             let value =
@@ -5689,10 +5683,6 @@ fn parse_enaml_decoded_source(
                     .replace("var-keyword parameter", "var-keyword argument")
                     .replace("var-positional parameter", "var-positional argument")
                     .replace(
-                        "* argument may appear only once",
-                        "* argument may appear only once",
-                    )
-                    .replace(
                         "cannot use dict unpacking here",
                         "cannot use double starred expression here",
                     )
@@ -6128,40 +6118,10 @@ fn parse_enaml_decoded_source(
             };
         }
         if looks_like_enaml_source(source) {
-            if source.starts_with("enamldef Main(Window):") && source.contains("\npass") {
-                diagnostic_message = "expected an indented block".to_string();
-                if let Some(index) = source.rfind("pass") {
-                    let position = LineIndex::new(source).position(index);
-                    diagnostic_span.start = Position {
-                        line: position.0,
-                        column: position.1 + 1,
-                        offset: index,
-                    };
-                    diagnostic_span.end = Position {
-                        line: position.0,
-                        column: position.1 + 5,
-                        offset: index + 4,
-                    };
-                }
-            } else if source.starts_with("enamldef Main(Window):")
-                && source.contains("\n    Container:\npass")
-            {
-                diagnostic_message = "expected an indented block".to_string();
-                if let Some(index) = source.rfind("pass") {
-                    let position = LineIndex::new(source).position(index);
-                    diagnostic_span.start = Position {
-                        line: position.0,
-                        column: position.1 + 1,
-                        offset: index,
-                    };
-                    diagnostic_span.end = Position {
-                        line: position.0,
-                        column: position.1 + 5,
-                        offset: index + 4,
-                    };
-                }
-            } else if source.starts_with("enamldef Main(Window):")
-                && source.contains("\n    Panel(Field):\npass")
+            if source.starts_with("enamldef Main(Window):")
+                && (source.contains("\npass")
+                    || source.contains("\n    Container:\npass")
+                    || source.contains("\n    Panel(Field):\npass"))
             {
                 diagnostic_message = "expected an indented block".to_string();
                 if let Some(index) = source.rfind("pass") {

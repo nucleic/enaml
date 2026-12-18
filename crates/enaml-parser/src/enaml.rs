@@ -69,7 +69,10 @@ impl<'a> Parser<'a> {
                 if matches!(self.current_kind(), Some(SyntaxKind::Star)) {
                     if matches!(
                         self.lex.tokens.get(self.index + 1).map(|token| token.kind),
-                        Some(enaml_lexer::TokenKind::Punctuation(")") | enaml_lexer::TokenKind::Punctuation(","))
+                        Some(
+                            enaml_lexer::TokenKind::Punctuation(")")
+                                | enaml_lexer::TokenKind::Punctuation(",")
+                        )
                     ) {
                         let span = super::current_span(self.current());
                         self.error("Invalid star expression", span, "*".to_string());

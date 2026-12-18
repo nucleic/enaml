@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "invalid_ann_assign_target"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 2005
-  end_line: 2008
+  start_line: 1906
+  end_line: 1909
   ownership: "python-recovery"
   return_type: "ast.AST"
   memoized: false
   body_sha256: "f288e152a42ba531ae380c3d87b5a0d6c4fe81b493517a712fd47e7d4005b3c9"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 3
@@ -28,7 +28,7 @@ evidence:
     - "AST"
   version_gates: []
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "recovery"
     confirmed: "recovery"
@@ -73,10 +73,13 @@ migration:
   tests:
     valid_fixtures: []
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/starred_group/bare_star_expression.py"
+      - "tests/core/parser/invalid/python/try/regressions/no_except_or_finally_block.py"
     invalid_evidence:
-      mode: "unverified"
-      reason: "No exact raised-diagnostic evidence has been verified"
+      mode: "owner"
+      enclosing_rule: "invalid_try_stmt"
+      owner_rule: "invalid_try_stmt"
+      fixtures:
+        - "tests/core/parser/invalid/python/try/regressions/no_except_or_finally_block.py"
     valid_evidence:
       mode: "legacy-coverage"
       rule: "invalid_ann_assign_target"

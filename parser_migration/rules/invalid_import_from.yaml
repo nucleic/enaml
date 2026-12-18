@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "invalid_import_from"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 2161
-  end_line: 2166
+  start_line: 2062
+  end_line: 2067
   ownership: "python-recovery"
   return_type: null
   memoized: false
   body_sha256: "3ada3c07ec56d2150b91f96c6d84e526ebd3a64ab397518294f8246089850152"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 1

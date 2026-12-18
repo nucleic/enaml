@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "import_from_as_name"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 631
-  end_line: 632
+  start_line: 622
+  end_line: 623
   ownership: "python"
   return_type: "ast.alias"
   memoized: false
   body_sha256: "feab514fc288eb6b0ac1564675a5e0290da64dfebc005fa167b9f1da7d76c915"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 1
@@ -25,7 +25,7 @@ evidence:
     - "alias"
   version_gates: []
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -53,9 +53,18 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/enaml/events/imports.enaml"
       - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
     invalid_evidence:
-      mode: "unverified"
-      reason: "No exact raised-diagnostic evidence has been verified"
+      mode: "rust-owner"
+      rust_owner: "parse_import_stmt"
+      owner_rule: "invalid_try_stmt"
+      fixtures:
+        - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+      diagnostics:
+        - "MissingToken"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

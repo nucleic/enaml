@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "invalid_lambda_kwds"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 2124
-  end_line: 2133
+  start_line: 2025
+  end_line: 2034
   ownership: "python-recovery"
   return_type: null
   memoized: false
   body_sha256: "8e0c737584b5f62e2813a8a988d84d67830ef0e3fdb5b47548307db5a1fceeff"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 3
@@ -73,12 +73,14 @@ migration:
   tests:
     valid_fixtures: []
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/fstrings/lambda_expression/lambda_expression_without_parentheses.py"
+      - "tests/core/parser/invalid/python/parameters/lambda/var_keyword_default.py"
     invalid_evidence:
-      mode: "owner"
-      owner_rule: "invalid_expression"
+      mode: "direct"
       fixtures:
-        - "tests/core/parser/invalid/python/fstrings/lambda_expression/lambda_expression_without_parentheses.py"
+        - "tests/core/parser/invalid/python/parameters/lambda/var_keyword_default.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_lambda_kwds"
     round_trip: true
     precedence: false
     version_gate: false

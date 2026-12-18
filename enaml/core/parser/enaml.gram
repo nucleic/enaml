@@ -502,10 +502,7 @@ compound_stmt:
 # NOTE: annotated_rhs may start with 'yield'; yield_expr must start with 'yield'
 assignment:
     | a=NAME ':' b=expression c=['=' d=annotated_rhs { d }] {
-        self.check_version(
-            (3, 6),
-            "Variable annotation syntax is",
-            ast.AnnAssign(
+        ast.AnnAssign(
                 target=ast.Name(
                     id=a.string,
                     ctx=Store,
@@ -519,20 +516,16 @@ assignment:
                 simple=1,
                 LOCATIONS,
             )
-        ) }
+        }
     | a=('(' b=single_target ')' { b }
          | single_subscript_attribute_target) ':' b=expression c=['=' d=annotated_rhs { d }] {
-        self.check_version(
-            (3, 6),
-            "Variable annotation syntax is",
-            ast.AnnAssign(
+        ast.AnnAssign(
                 target=a,
                 annotation=b,
                 value=c,
                 simple=0,
                 LOCATIONS,
             )
-        )
      }
     | a=(z=star_targets '=' { z })+ b=(yield_expr | star_expressions) !'=' tc=[TYPE_COMMENT] {
          ast.Assign(targets=a, value=b, type_comment=tc, LOCATIONS)
@@ -548,7 +541,7 @@ augassign:
     | '+=' { ast.Add() }
     | '-=' { ast.Sub() }
     | '*=' { ast.Mult() }
-    | '@=' { self.check_version((3, 5), "The '@' operator is", ast.MatMult()) }
+    | '@=' { ast.MatMult() }
     | '/=' { ast.Div() }
     | '%=' { ast.Mod() }
     | '&=' { ast.BitAnd() }
@@ -618,8 +611,6 @@ import_from[ast.ImportFrom]:
             ast.ImportFrom(names=b, level=self.extract_import_level(a), LOCATIONS))
         if lazy else
         ast.ImportFrom(names=b, level=self.extract_import_level(a), LOCATIONS)
-        if self.py_version >= (3, 9) else
-        ast.ImportFrom(module=None, names=b, level=self.extract_import_level(a), LOCATIONS)
      }
 import_from_targets[List[ast.alias]]:
     | '(' a=import_from_as_names [','] ')' { a }
@@ -652,9 +643,7 @@ block[list] (memo):
 decorators: decorator+
 decorator:
     | a=('@' f=dec_maybe_call NEWLINE { f }) { a }
-    | a=('@' f=named_expression NEWLINE { f }) {
-        self.check_version((3, 9), "Generic decorator are",  a)
-     }
+    | a=('@' f=named_expression NEWLINE { f }) { a }
 dec_maybe_call:
     | dn=dec_primary '(' z=[arguments] ')' {
         ast.Call(func=dn, args=z[0] if z else [], keywords=z[1] if z else [], LOCATIONS)
@@ -727,32 +716,14 @@ function_def_raw[Union[ast.FunctionDef, ast.AsyncFunctionDef]]:
         )
      }
     | 'async' 'def' n=NAME t=[type_params] &&'(' params=[params] ')' a=['->' z=expression { z }] &&':' tc=[func_type_comment] b=block {
-       (
-            self.check_version(
-                (3, 5),
-                "Async functions are",
-                ast.AsyncFunctionDef(
-                    name=n.string,
-                    args=params or self.make_arguments(None, [], None, [], None),
-                    returns=a,
-                    body=b,
-                    type_comment=tc,
-                    type_params=t or [],
-                    LOCATIONS,
-                )
-            ) if sys.version_info >= (3, 12) else
-            self.check_version(
-                (3, 5),
-                "Async functions are",
-                ast.AsyncFunctionDef(
-                    name=n.string,
-                    args=params or self.make_arguments(None, [], None, [], None),
-                    returns=a,
-                    body=b,
-                    type_comment=tc,
-                    LOCATIONS,
-                )
-            )
+       ast.AsyncFunctionDef(
+           name=n.string,
+           args=params or self.make_arguments(None, [], None, [], None),
+           returns=a,
+           body=b,
+           type_comment=tc,
+           type_params=t or [],
+           LOCATIONS,
        )
      }
 
@@ -765,16 +736,10 @@ params:
 
 parameters[ast.arguments]:
     | a=slash_no_default b=param_no_default* c=param_with_default* d=[star_etc] {
-        self.check_version(
-            (3, 8), "Positional only arguments are", self.make_arguments(a, [], b, c, d)
-        )
+        self.make_arguments(a, [], b, c, d)
      }
     | a=slash_with_default b=param_with_default* c=[star_etc] {
-        self.check_version(
-            (3, 8),
-            "Positional only arguments are",
-            self.make_arguments(None, a, None, b, c),
-        )
+        self.make_arguments(None, a, None, b, c)
      }
     | a=param_no_default+ b=param_with_default* c=[star_etc] {
         self.make_arguments(None, [], a, b, c)
@@ -871,10 +836,8 @@ for_stmt[Union[ast.For, ast.AsyncFor]]:
     | 'for' t=star_targets 'in' ~ ex=star_expressions &&':' tc=[TYPE_COMMENT] b=block el=[else_block] {
         ast.For(target=t, iter=ex, body=b, orelse=el or [], type_comment=tc, LOCATIONS) }
     | 'async' 'for' t=star_targets 'in' ~ ex=star_expressions ':' tc=[TYPE_COMMENT] b=block el=[else_block] {
-        self.check_version(
-            (3, 5),
-            "Async for loops are",
-            ast.AsyncFor(target=t, iter=ex, body=b, orelse=el or [], type_comment=tc, LOCATIONS)) }
+        ast.AsyncFor(target=t, iter=ex, body=b, orelse=el or [], type_comment=tc, LOCATIONS)
+     }
     | invalid_for_target
 
 # With statement
@@ -883,28 +846,16 @@ for_stmt[Union[ast.For, ast.AsyncFor]]:
 with_stmt[Union[ast.With, ast.AsyncWith]]:
     | invalid_with_stmt_indent
     | 'with' '(' a=','.with_item+ ','? ')' ':' b=block {
-        self.check_version(
-           (3, 9),
-           "Parenthesized with items",
-            ast.With(items=a, body=b, LOCATIONS)
-        )
+        ast.With(items=a, body=b, LOCATIONS)
      }
     | 'with' a=','.with_item+ ':' tc=[TYPE_COMMENT] b=block {
         ast.With(items=a, body=b, type_comment=tc, LOCATIONS)
      }
     | 'async' 'with' '(' a=','.with_item+ ','? ')' ':' b=block {
-       self.check_version(
-           (3, 9),
-           "Parenthesized with items",
-           ast.AsyncWith(items=a, body=b, LOCATIONS)
-        )
+       ast.AsyncWith(items=a, body=b, LOCATIONS)
      }
     | 'async' 'with' a=','.with_item+ ':' tc=[TYPE_COMMENT] b=block {
-       self.check_version(
-           (3, 5),
-           "Async with statements are",
-           ast.AsyncWith(items=a, body=b, type_comment=tc, LOCATIONS)
-        )
+       ast.AsyncWith(items=a, body=b, type_comment=tc, LOCATIONS)
      }
     | invalid_with_stmt
 
@@ -980,13 +931,9 @@ match_stmt["ast.Match"]:
 # Version checking here allows to avoid tracking down every single possible production
 subject_expr:
     | value=star_named_expression ',' values=star_named_expressions? {
-        self.check_version(
-            (3, 10),
-            "Pattern matching is",
-            ast.Tuple(elts=[value] + (values or []), ctx=Load, LOCATIONS)
-        )
+        ast.Tuple(elts=[value] + (values or []), ctx=Load, LOCATIONS)
      }
-    | e=named_expression { self.check_version((3, 10), "Pattern matching is", e)}
+    | e=named_expression { e }
 
 case_block["ast.match_case"]:
     | invalid_case_block
@@ -1307,10 +1254,7 @@ star_named_expression:
 
 assignment_expression:
     | a=NAME ':=' ~ b=expression {
-        self.check_version(
-            (3, 8),
-            "The ':=' operator is",
-            ast.NamedExpr(
+        ast.NamedExpr(
                 target=ast.Name(
                     id=a.string,
                     ctx=Store,
@@ -1322,7 +1266,6 @@ assignment_expression:
                 value=b,
                 LOCATIONS,
             )
-        )
      }
 
 named_expression:
@@ -1410,9 +1353,7 @@ term:
     | a=term '/' b=factor { ast.BinOp(left=a, op=ast.Div(), right=b, LOCATIONS) }
     | a=term '//' b=factor { ast.BinOp(left=a, op=ast.FloorDiv(), right=b, LOCATIONS) }
     | a=term '%' b=factor { ast.BinOp(left=a, op=ast.Mod(), right=b, LOCATIONS) }
-    | a=term '@' b=factor {
-        self.check_version((3, 5), "The '@' operator is", ast.BinOp(left=a, op=ast.MatMult(), right=b, LOCATIONS))
-     }
+    | a=term '@' b=factor { ast.BinOp(left=a, op=ast.MatMult(), right=b, LOCATIONS) }
     | factor
 
 factor (memo):
@@ -1431,7 +1372,7 @@ power:
 # Primary elements are things like "obj.something.something", "obj[something]", "obj(something)", "obj" ...
 
 await_primary (memo):
-    | 'await' a=primary { self.check_version((3, 5), "Await expressions are", ast.Await(a, LOCATIONS)) }
+    | 'await' a=primary { ast.Await(a, LOCATIONS) }
     | primary
 
 primary:
@@ -1452,12 +1393,6 @@ slices:
     | a=slice !',' { a }
     | a=','.(slice | starred_expression)+ [','] {
         ast.Tuple(elts=a, ctx=Load, LOCATIONS)
-        if sys.version_info >= (3, 9) else
-        (
-            ast.ExtSlice(dims=a, LOCATIONS)
-            if any(isinstance(e, ast.Slice) for e in a) else
-            ast.Index(value=ast.Tuple(elts=[e.value for e in a], ctx=Load, LOCATIONS), LOCATIONS)
-        )
      }
 
 slice:
@@ -1466,47 +1401,19 @@ slice:
      }
     | a=named_expression {
         a
-        if sys.version_info >= (3, 9) or isinstance(a, ast.Slice) else
-        ast.Index(
-            value=a,
-            lineno=a.lineno,
-            col_offset=a.col_offset,
-            end_lineno=a.end_lineno,
-            end_col_offset=a.end_col_offset
-        )
      }
 
 atom:
     | a=NAME { ast.Name(id=a.string, ctx=Load, LOCATIONS) }
-    | 'True' {
-        ast.Constant(value=True, LOCATIONS)
-        if sys.version_info >= (3, 9) else
-        ast.Constant(value=True, kind=None, LOCATIONS)
-     }
-    | 'False' {
-        ast.Constant(value=False, LOCATIONS)
-        if sys.version_info >= (3, 9) else
-        ast.Constant(value=False, kind=None, LOCATIONS)
-     }
-    | 'None' {
-        ast.Constant(value=None, LOCATIONS)
-        if sys.version_info >= (3, 9) else
-        ast.Constant(value=None, kind=None, LOCATIONS)
-     }
+    | 'True' { ast.Constant(value=True, LOCATIONS) }
+    | 'False' { ast.Constant(value=False, LOCATIONS) }
+    | 'None' { ast.Constant(value=None, LOCATIONS) }
     | &(STRING|FSTRING_START|TSTRING_START) strings
-    | a=NUMBER {
-        ast.Constant(value=ast.literal_eval(a.string), LOCATIONS)
-        if sys.version_info >= (3, 9) else
-        ast.Constant(value=ast.literal_eval(a.string), kind=None, LOCATIONS)
-     }
+    | a=NUMBER { ast.Constant(value=ast.literal_eval(a.string), LOCATIONS) }
     | &'(' (tuple | group | genexp)
     | &'[' (list | listcomp)
     | &'{' (dict | set | dictcomp | setcomp)
-    | '...' {
-        ast.Constant(value=Ellipsis, LOCATIONS)
-        if sys.version_info >= (3, 9) else
-        ast.Constant(value=Ellipsis, kind=None, LOCATIONS)
-     }
+    | '...' { ast.Constant(value=Ellipsis, LOCATIONS) }
 
 group:
     | '(' a=(yield_expr | named_expression) ')' { a }
@@ -1576,8 +1483,6 @@ lambda_param_maybe_default[Tuple[ast.arg, Any]]:
     | a=lambda_param c=default? &':' { (a, c) }
 lambda_param[ast.arg]: a=NAME {
     ast.arg(arg=a.string, annotation=None, LOCATIONS)
-    if sys.version_info >= (3, 9) else
-    ast.arg(arg=a.string, annotation=None, type_comment=None, LOCATIONS)
  }
 
 # LITERALS
@@ -1675,11 +1580,7 @@ for_if_clauses[List[ast.comprehension]]:
 
 for_if_clause[ast.comprehension]:
     | 'async' 'for' a=star_targets 'in' ~ b=disjunction c=('if' z=disjunction { z })* {
-        self.check_version(
-            (3, 6),
-            "Async comprehensions are",
-            ast.comprehension(target=a, iter=b, ifs=c, is_async=1)
-        )
+        ast.comprehension(target=a, iter=b, ifs=c, is_async=1)
      }
     | 'for' a=star_targets 'in' ~ b=disjunction c=('if' z=disjunction { z })* {
        ast.comprehension(target=a, iter=b, ifs=c, is_async=0) }
@@ -2257,19 +2158,11 @@ invalid_except_star_stmt_indent:
      }
 invalid_match_stmt[NoReturn]:
     | "match" subject_expr !':' {
-        self.check_version(
-            (3, 10),
-            "Pattern matching is",
-            self.raise_syntax_error("expected ':'")
-        )
+        self.raise_syntax_error("expected ':'")
      }
     | a="match" subject=subject_expr ':' NEWLINE !INDENT {
-        self.check_version(
-            (3, 10),
-            "Pattern matching is",
-            self.raise_indentation_error(
-                f"expected an indented block after 'match' statement on line {a.start[0]}"
-            )
+        self.raise_indentation_error(
+            f"expected an indented block after 'match' statement on line {a.start[0]}"
         )
      }
 invalid_case_block[NoReturn]:

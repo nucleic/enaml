@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "lambda_slash_with_default"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 1551
-  end_line: 1554
+  start_line: 1458
+  end_line: 1461
   ownership: "python"
   return_type: "List[Tuple[ast.arg, Any]]"
   memoized: false
   body_sha256: "32824e65d61cb5ff9895ce2cb2b55c48109ce52495f6a2f6850423d5e1fbf988"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 2
@@ -65,15 +65,18 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/fstrings/lambda_replacement.py"
+      - "tests/core/parser/valid/python/lambdas.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/fstrings/lambda_expression/lambda_expression_without_parentheses.py"
     invalid_evidence:
       mode: "owner"
+      enclosing_rule: "invalid_expression"
       owner_rule: "invalid_expression"
       fixtures:
         - "tests/core/parser/invalid/python/fstrings/lambda_expression/lambda_expression_without_parentheses.py"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

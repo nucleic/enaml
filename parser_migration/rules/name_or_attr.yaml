@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "name_or_attr"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 1101
-  end_line: 1104
+  start_line: 1048
+  end_line: 1051
   ownership: "python"
   return_type: null
   memoized: false
   body_sha256: "fe570b20b6b6b7768e925735677271fe0b89c50bd6a6a101764f3974fd733b33"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 2
@@ -62,15 +62,20 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/pattern_matching/match_subject_forms.py"
+      - "tests/core/parser/valid/python/pattern_matching/enum_and_nested_class_patterns.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/pattern_matching/regressions/positional_pattern_after_keyword_pattern.py"
+      - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
     invalid_evidence:
-      mode: "owner"
-      owner_rule: "invalid_case_block"
+      mode: "rust-owner"
+      rust_owner: "parse_primary"
+      owner_rule: "invalid_try_stmt"
       fixtures:
-        - "tests/core/parser/invalid/python/pattern_matching/regressions/positional_pattern_after_keyword_pattern.py"
+        - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+      diagnostics:
+        - "MissingToken"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

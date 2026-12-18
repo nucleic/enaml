@@ -10,7 +10,7 @@ peg:
   body_sha256: "9d618af91d05e2b7cce7032fa3e630e9f2827452f9c1ef34d59597d360851e4d"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 0
@@ -51,12 +51,16 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/assignment/walrus_expression.py"
+      - "tests/core/parser/valid/enaml/enamldef/empty_body.enaml"
       - "tests/core/parser/test_valid_files.py"
     invalid_evidence:
-      mode: "direct"
+      mode: "owner"
+      enclosing_rule: "start"
+      owner_rule: "invalid_block"
+      fixtures:
+        - "tests/core/parser/invalid/enaml/blocks/enamldef_missing_indented_block.enaml"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+      - "tests/core/parser/invalid/enaml/blocks/enamldef_missing_indented_block.enaml"
     valid_evidence:
       mode: "direct"
     round_trip: true

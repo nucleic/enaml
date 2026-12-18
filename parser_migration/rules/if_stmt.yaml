@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "if_stmt"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 845
-  end_line: 848
+  start_line: 810
+  end_line: 813
   ownership: "python"
   return_type: "ast.If"
   memoized: false
   body_sha256: "b64d8ef3df7991cfa1c0b95bc0c912a594647e524f180fa27bb4fe33e01202a6"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 3
@@ -61,9 +61,15 @@ migration:
       - "tests/core/parser/valid/python/no_newline_at_end_of_file.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_evidence:
-      mode: "direct"
+      mode: "rust-owner"
+      rust_owner: "parse_if_stmt"
+      owner_rule: "invalid_try_stmt"
+      fixtures:
+        - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+      diagnostics:
+        - "MissingToken"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/indentation/if_missing_indented_block.py"
+      - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
     valid_evidence:
       mode: "direct"
     round_trip: true

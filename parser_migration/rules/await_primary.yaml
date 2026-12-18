@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "await_primary"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 1433
-  end_line: 1436
+  start_line: 1374
+  end_line: 1377
   ownership: "python"
   return_type: null
   memoized: true
-  body_sha256: "c21d7ad744b29cb2e780fbed6dc73b41a2ade55378aa3492a7d19900933c634a"
-  previous_body_sha256: null
+  body_sha256: "9c08bb8eb95a99dcf012265720e5fff7a366bd983721ed500e639ef4a4f44861"
+  previous_body_sha256: "c21d7ad744b29cb2e780fbed6dc73b41a2ade55378aa3492a7d19900933c634a"
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 2
@@ -24,10 +24,9 @@ evidence:
     - "Await"
   ast_references:
     - "Await"
-  version_gates:
-    - "3.5"
+  version_gates: []
 migration:
-  status: "confirmed"
+  status: "needs-rereview"
   classification:
     suggested: "pratt-prefix"
     confirmed: "pratt-prefix"
@@ -59,15 +58,20 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/python/assignment/walrus_expression.py"
       - "tests/core/parser/test_valid_files.py"
+      - "tests/core/parser/valid/python/async/await_expression.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/starred_group/bare_star_in_annotated_rhs.py"
+      - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
     invalid_evidence:
-      mode: "direct"
+      mode: "owner"
+      enclosing_rule: "invalid_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
     valid_evidence:
       mode: "direct"
     round_trip: true
     precedence: true
-    version_gate: true
+    version_gate: false
   review:
     owner: null
     notes: []

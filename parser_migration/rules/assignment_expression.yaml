@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "assignment_expression"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 1308
-  end_line: 1327
+  start_line: 1255
+  end_line: 1270
   ownership: "python"
   return_type: null
   memoized: false
-  body_sha256: "8781dc7e8fff780d6bf3b1a5fd1eba8eaaf3248d7c1610c4a09ce91690bf6fdd"
-  previous_body_sha256: null
+  body_sha256: "9c3a51549c973051d8c67dd95ec1d4bcd0cd53c39bb19e384a331ba68607e030"
+  previous_body_sha256: "8781dc7e8fff780d6bf3b1a5fd1eba8eaaf3248d7c1610c4a09ce91690bf6fdd"
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 1
@@ -26,10 +26,9 @@ evidence:
   ast_references:
     - "Name"
     - "NamedExpr"
-  version_gates:
-    - "3.8"
+  version_gates: []
 migration:
-  status: "implemented"
+  status: "needs-rereview"
   classification:
     suggested: "pratt-special"
     confirmed: "pratt-special"
@@ -63,13 +62,14 @@ migration:
       mode: "legacy-coverage"
       rule: "assignment_expression"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/named_expression/named_expression_after_assignment_operator.py"
       - "tests/core/parser/invalid/python/expressions/named_expression/walrus_before_python38.py"
     invalid_evidence:
       mode: "direct"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/named_expression/walrus_before_python38.py"
     round_trip: true
     precedence: true
-    version_gate: true
+    version_gate: false
   review:
     owner: null
     notes: []

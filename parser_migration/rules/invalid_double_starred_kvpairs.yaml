@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "invalid_double_starred_kvpairs"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 2348
-  end_line: 2355
+  start_line: 2241
+  end_line: 2248
   ownership: "python-recovery"
   return_type: "None"
   memoized: false
   body_sha256: "e3ee83547f39f7bfdf26cd58c2e090a21f4e491baf8d2c6a3bd8f9564ed6e562"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 3
@@ -75,12 +75,14 @@ migration:
   tests:
     valid_fixtures: []
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/assignments/targets/set_annotated_target.py"
+      - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_missing_value.py"
     invalid_evidence:
-      mode: "owner"
-      owner_rule: "invalid_assignment"
+      mode: "direct"
       fixtures:
-        - "tests/core/parser/invalid/python/assignments/targets/set_annotated_target.py"
+        - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_missing_value.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_double_starred_kvpairs"
     round_trip: true
     precedence: false
     version_gate: false

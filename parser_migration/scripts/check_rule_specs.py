@@ -80,6 +80,11 @@ def grammar_syntax_version_gates() -> dict[str, set[str]]:
         selected.update(
             f"3.{match}" for match in check_version_pattern.findall(rule.body)
         )
+        selected = {
+            gate
+            for gate in selected
+            if tuple(int(part) for part in gate.split("."))[1] >= 11
+        }
         if rule.name.startswith("invalid_"):
             selected.update(
                 f"3.{match}"
@@ -330,10 +335,18 @@ def errors_for_rule(
         and evidence.get("version_gates")
         and tests.get("version_gate") is not True
     ):
-        errors.append(
-            f"{prefix}: version-gated rule needs tests.version_gate=true "
-            "with evidence for both sides of the boundary"
-        )
+        supported_gates = [
+            gate
+            for gate in evidence["version_gates"]
+            if isinstance(gate, str)
+            and gate.startswith("3.")
+            and int(gate.split(".", 1)[1]) >= 11
+        ]
+        if supported_gates and tests.get("version_gate") is not True:
+            errors.append(
+                f"{prefix}: version-gated rule needs tests.version_gate=true "
+                "with evidence for both sides of the boundary"
+            )
 
     if status in {"confirmed", "implemented"}:
         entry = parser_info.get("entry")

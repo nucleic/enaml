@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "parameters"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 766
-  end_line: 790
+  start_line: 737
+  end_line: 755
   ownership: "python"
   return_type: "ast.arguments"
   memoized: false
-  body_sha256: "75f9f825d00d83aa83aa066857d65ead231ea00ffea5746d5d5ee0cc4cd5415d"
-  previous_body_sha256: null
+  body_sha256: "cedbceccc83c7abc85fc91e01218eaef6ce506776a1a07ff388ea5745f50ab06"
+  previous_body_sha256: "75f9f825d00d83aa83aa066857d65ead231ea00ffea5746d5d5ee0cc4cd5415d"
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 5
@@ -26,10 +26,9 @@ evidence:
   ast_targets: []
   ast_references:
     - "arguments"
-  version_gates:
-    - "3.8"
+  version_gates: []
 migration:
-  status: "implemented"
+  status: "needs-rereview"
   classification:
     suggested: "list"
     confirmed: "list"
@@ -67,17 +66,23 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/simple_decorators/name_decorator.py"
+      - "tests/core/parser/valid/python/type_comment/function_signature.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_evidence:
-      mode: "direct"
+      mode: "rust-owner"
+      rust_owner: "parse_call_parameters"
+      owner_rule: "invalid_try_stmt"
+      fixtures:
+        - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+      diagnostics:
+        - "MissingToken"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/parameters/bare_star/bare_star_after_positional_parameter.py"
+      - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
     valid_evidence:
       mode: "direct"
     round_trip: true
     precedence: false
-    version_gate: true
+    version_gate: false
   review:
     owner: null
     notes:

@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "type_alias"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 1197
-  end_line: 1224
+  start_line: 1144
+  end_line: 1171
   ownership: "python"
   return_type: "\"ast.TypeAlias\""
   memoized: false
   body_sha256: "d8dba0475e4ff7cfc5037a312fdec006044ac18a79fd02492ae7a9ded191b53c"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 1
@@ -68,6 +68,13 @@ migration:
       - "tests/core/parser/invalid/python/version_gates/python_312/type_statement/type_alias_before_python_312.py"
     invalid_evidence:
       mode: "direct"
+      fixtures:
+        - "tests/core/parser/invalid/python/version_gates/python_312/type_statement/type_alias_before_python_312.py"
+    valid_evidence:
+      mode: "direct"
+      fixtures:
+        - "tests/core/parser/valid/python/type_params/type_alias.py"
+        - "tests/core/parser/valid/python/type_params/generic_type_alias.py"
     round_trip: true
     precedence: false
     version_gate: true

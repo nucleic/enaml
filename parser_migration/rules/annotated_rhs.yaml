@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "annotated_rhs"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 545
-  end_line: 546
+  start_line: 538
+  end_line: 539
   ownership: "python"
   return_type: null
   memoized: false
   body_sha256: "ec335e4dd515791c25cbe198ac14656af234062ab1d6ebc3e810bdbe73c2d3b7"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 0
@@ -56,12 +56,15 @@ migration:
       - "tests/core/parser/valid/python/assignment/annotated_assignment.py"
       - "tests/core/parser/test_valid_files.py"
     valid_evidence:
-      mode: "legacy-coverage"
-      rule: "annotated_rhs"
-    invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/starred_group/bare_star_in_annotated_rhs.py"
-    invalid_evidence:
       mode: "direct"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/fstrings/lambda_expression/lambda_expression_without_parentheses.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/fstrings/lambda_expression/lambda_expression_without_parentheses.py"
     round_trip: true
     precedence: true
     version_gate: false

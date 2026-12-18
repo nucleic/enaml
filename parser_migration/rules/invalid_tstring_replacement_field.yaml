@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "invalid_tstring_replacement_field"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 2407
-  end_line: 2432
+  start_line: 2300
+  end_line: 2325
   ownership: "python-recovery"
   return_type: null
   memoized: false
   body_sha256: "ace548444e9fa80c41104988513475ef4d4abbef995c18ae4456992be4c8eeec"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 11
@@ -79,6 +79,9 @@ migration:
       - "tests/core/parser/invalid/python/tstrings/replacement_fields/missing_format_closing_brace.py"
     invalid_evidence:
       mode: "direct"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "annotated_rhs"
     round_trip: true
     precedence: false
     version_gate: false

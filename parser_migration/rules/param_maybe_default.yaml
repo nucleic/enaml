@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "param_maybe_default"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 831
-  end_line: 833
+  start_line: 796
+  end_line: 798
   ownership: "python"
   return_type: "Tuple[ast.arg, Any]"
   memoized: false
   body_sha256: "c3f03454fc8734f7ca1e356aefdf5d90723da218ffdc2bf79ddb4f05ec070089"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 2
@@ -27,7 +27,7 @@ evidence:
     - "arg"
   version_gates: []
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -66,9 +66,16 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/enaml/functions/keyword_only.enaml"
       - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/parameters/bare_star/bare_star_after_positional_parameter.py"
     invalid_evidence:
-      mode: "unverified"
-      reason: "No exact raised-diagnostic evidence has been verified"
+      mode: "owner"
+      enclosing_rule: "invalid_star_etc"
+      owner_rule: "invalid_star_etc"
+      fixtures:
+        - "tests/core/parser/invalid/python/parameters/bare_star/bare_star_after_positional_parameter.py"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

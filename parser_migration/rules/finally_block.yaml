@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "finally_block"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 965
-  end_line: 973
+  start_line: 916
+  end_line: 924
   ownership: "python"
   return_type: "list"
   memoized: false
   body_sha256: "fa98ff8b73dccc719a3a4b01bee635fee1bb3d7ff06b0dd4b19719b395447686"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 2
@@ -63,15 +63,18 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/unparenthesized_except.py"
+      - "tests/core/parser/valid/python/statements/try_statement.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/try/regressions/no_except_or_finally_block.py"
     invalid_evidence:
       mode: "owner"
+      enclosing_rule: "invalid_try_stmt"
       owner_rule: "invalid_try_stmt"
       fixtures:
         - "tests/core/parser/invalid/python/try/regressions/no_except_or_finally_block.py"
+    valid_evidence:
+      mode: "direct"
     round_trip: true
     precedence: false
     version_gate: false

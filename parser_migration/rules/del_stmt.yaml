@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "del_stmt"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 577
-  end_line: 580
+  start_line: 570
+  end_line: 573
   ownership: "python"
   return_type: "ast.Delete"
   memoized: false
   body_sha256: "017683174ed3cdb250d2f8b0bcf1122f076554bee3aee4fced3788e2feb30b2b"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 2
@@ -58,9 +58,15 @@ migration:
       - "tests/core/parser/valid/python/statements/del_statement.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_evidence:
-      mode: "direct"
+      mode: "rust-owner"
+      rust_owner: "parse_simple_stmt_one"
+      owner_rule: "invalid_try_stmt"
+      fixtures:
+        - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+      diagnostics:
+        - "MissingToken"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/statements/delete/delete_expression.py"
+      - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
     valid_evidence:
       mode: "direct"
     round_trip: true

@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "invalid_kvpair"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 2356
-  end_line: 2374
+  start_line: 2249
+  end_line: 2267
   ownership: "python-recovery"
   return_type: "None"
   memoized: false
   body_sha256: "9e5c5c2ef4ed79b62c180100a06c36d2571e5785d5c06c71d0f1f5529efddba1"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 4
@@ -75,12 +75,16 @@ migration:
   tests:
     valid_fixtures: []
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_missing_value.py"
-      - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_starred_value.py"
       - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_missing_third_entry_colon.py"
       - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_starred_third_entry.py"
     invalid_evidence:
       mode: "direct"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_missing_third_entry_colon.py"
+        - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_starred_third_entry.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "annotated_rhs"
     round_trip: true
     precedence: false
     version_gate: false

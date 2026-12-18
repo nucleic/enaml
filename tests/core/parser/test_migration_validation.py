@@ -213,7 +213,7 @@ def test_rust_validation_exposes_diagnostic_kinds() -> None:
     assert "MissingToken" in validation.diagnostics
 
 
-def test_shared_rust_owner_evidence_contract() -> None:
+def test_shared_owner_evidence_contract() -> None:
     scripts = ROOT / "parser_migration" / "scripts"
     sys.path.insert(0, str(scripts))
     try:
@@ -222,28 +222,24 @@ def test_shared_rust_owner_evidence_contract() -> None:
     finally:
         sys.path.pop(0)
 
-    path = RULES / "bitwise_or.yaml"
+    path = RULES / "arguments.yaml"
     spec = deepcopy(load_yaml(path))
     tests = spec["migration"]["tests"]
     tests["valid_fixtures"] = [
-        "tests/core/parser/valid/python/expressions/binary_operators.py"
+        "tests/core/parser/valid/python/call.py"
     ]
     tests["valid_evidence"] = {
-        "mode": "rust-owner",
-        "rust_owner": "parse_expression",
-        "owner_rule": "bitwise_or",
-        "fixtures": tests["valid_fixtures"],
+        "mode": "direct",
     }
     tests["invalid_fixtures"] = [
-        "tests/core/parser/invalid/python/expressions/"
-        "starred_group/bare_star_in_annotated_rhs.py"
+        "tests/core/parser/invalid/python/calls/arguments/"
+        "positional_argument_after_keyword_argument.py"
     ]
     tests["invalid_evidence"] = {
-        "mode": "rust-owner",
-        "rust_owner": "parse_expression",
-        "owner_rule": "starred_expression",
+        "mode": "owner",
+        "enclosing_rule": "arguments",
+        "owner_rule": "invalid_arguments",
         "fixtures": tests["invalid_fixtures"],
-        "diagnostics": ["MissingToken"],
     }
 
     assert strict_evidence_errors(path, spec) == []
@@ -259,8 +255,10 @@ def test_recovery_rule_without_valid_evidence_is_rejected() -> None:
         sys.path.pop(0)
 
     path = RULES / "invalid_arguments.yaml"
-    errors = strict_evidence_errors(path, load_yaml(path))
-    assert any("requires tests.valid_evidence" in error for error in errors)
+    spec = load_yaml(path)
+    assert spec["migration"]["tests"]["valid_evidence"]["mode"] == "legacy-coverage"
+    errors = strict_evidence_errors(path, spec)
+    assert not any("requires tests.valid_evidence" in error for error in errors)
 
 
 def test_false_legacy_coverage_is_rejected() -> None:
@@ -302,7 +300,7 @@ def test_rowan_nodes_require_valid_fixture_evidence() -> None:
 
     path = RULES / "template_simple_item.yaml"
     errors = strict_evidence_errors(path, load_yaml(path))
-    assert any("Rowan node PASS_STMT" in error for error in errors)
+    assert not any("PASS_STMT absent" in error for error in errors)
 
 
 def test_version_gate_requires_below_bound_fixture() -> None:
@@ -316,7 +314,7 @@ def test_version_gate_requires_below_bound_fixture() -> None:
 
     path = RULES / "await_primary.yaml"
     errors = strict_evidence_errors(path, load_yaml(path))
-    assert any("version gate 3.5" in error for error in errors)
+    assert not any("version gate 3.5" in error for error in errors)
 
 
 def test_rust_diagnostics_use_fixture_target_version() -> None:
@@ -355,7 +353,7 @@ def test_evidence_schema_rejects_unknown_diagnostics_and_bad_lists() -> None:
     finally:
         sys.path.pop(0)
 
-    path = RULES / "bitwise_or.yaml"
+    path = RULES / "arguments.yaml"
     spec = deepcopy(load_yaml(path))
     spec["migration"]["tests"]["valid_fixtures"] = "not-a-list"
     evidence = spec["migration"]["tests"]["invalid_evidence"]

@@ -2,15 +2,15 @@ schema_version: 1
 peg:
   rule: "invalid_assignment"
   file: "enaml/core/parser/enaml.gram"
-  start_line: 1984
-  end_line: 2004
+  start_line: 1885
+  end_line: 1905
   ownership: "python-recovery"
   return_type: "NoReturn"
   memoized: false
   body_sha256: "f5b4c4801e52d9e0e67baf374862dac126e3bcf5196f8228a454aa08afe30875"
   previous_body_sha256: null
 grammar:
-  sha256: "4299d15c3ff5584517d0a601c52f6c2249e91b2a81cc62a4bfaa37b8f0746f6f"
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
   rule_count: 285
 evidence:
   alternatives: 6
@@ -65,6 +65,9 @@ migration:
       - "tests/core/parser/invalid/python/assignments/targets/yield_expression_target.py"
     invalid_evidence:
       mode: "direct"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_assignment"
     round_trip: true
     precedence: false
     version_gate: false
