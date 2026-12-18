@@ -74,7 +74,7 @@ def test_pratt_gap_notes_are_removed() -> None:
         assert "Strict evidence gap" not in text
 
 
-def test_implemented_rules_have_explicit_evidence_modes() -> None:
+def test_implemented_rules_have_non_speculative_evidence_modes() -> None:
     scripts = ROOT / "parser_migration" / "scripts"
     sys.path.insert(0, str(scripts))
     try:
@@ -93,6 +93,22 @@ def test_implemented_rules_have_explicit_evidence_modes() -> None:
         assert tests.get("invalid_evidence", {}).get("mode", "direct") != (
             "unverified"
         )
+
+
+def test_explicit_evidence_mappings_are_required() -> None:
+    scripts = ROOT / "parser_migration" / "scripts"
+    sys.path.insert(0, str(scripts))
+    try:
+        from check_rule_specs import strict_evidence_errors
+        from peg_rules import load_yaml
+    finally:
+        sys.path.pop(0)
+
+    path = RULES / "sum.yaml"
+    spec = deepcopy(load_yaml(path))
+    del spec["migration"]["tests"]["valid_evidence"]
+    errors = strict_evidence_errors(path, spec)
+    assert any("requires tests.valid_evidence" in error for error in errors)
 
 
 def test_source_normalization_inventory_is_available() -> None:
@@ -231,3 +247,169 @@ def test_shared_rust_owner_evidence_contract() -> None:
     }
 
     assert strict_evidence_errors(path, spec) == []
+
+
+def test_recovery_rule_without_valid_evidence_is_rejected() -> None:
+    scripts = ROOT / "parser_migration" / "scripts"
+    sys.path.insert(0, str(scripts))
+    try:
+        from check_rule_specs import strict_evidence_errors
+        from peg_rules import load_yaml
+    finally:
+        sys.path.pop(0)
+
+    path = RULES / "invalid_arguments.yaml"
+    errors = strict_evidence_errors(path, load_yaml(path))
+    assert any("requires tests.valid_evidence" in error for error in errors)
+
+
+def test_false_legacy_coverage_is_rejected() -> None:
+    scripts = ROOT / "parser_migration" / "scripts"
+    sys.path.insert(0, str(scripts))
+    try:
+        from check_rule_specs import strict_evidence_errors
+        from peg_rules import load_yaml
+    finally:
+        sys.path.pop(0)
+
+    path = RULES / "invalid_class_def_raw.yaml"
+    errors = strict_evidence_errors(path, load_yaml(path))
+    assert any("valid evidence mode legacy-coverage" in error for error in errors)
+
+
+def test_every_direct_evidence_fixture_must_observe_the_rule() -> None:
+    scripts = ROOT / "parser_migration" / "scripts"
+    sys.path.insert(0, str(scripts))
+    try:
+        from check_rule_specs import strict_evidence_errors
+        from peg_rules import load_yaml
+    finally:
+        sys.path.pop(0)
+
+    path = RULES / "assignment_expression.yaml"
+    errors = strict_evidence_errors(path, load_yaml(path))
+    assert any("invalid evidence mode direct" in error for error in errors)
+
+
+def test_rowan_nodes_require_valid_fixture_evidence() -> None:
+    scripts = ROOT / "parser_migration" / "scripts"
+    sys.path.insert(0, str(scripts))
+    try:
+        from check_rule_specs import strict_evidence_errors
+        from peg_rules import load_yaml
+    finally:
+        sys.path.pop(0)
+
+    path = RULES / "template_simple_item.yaml"
+    errors = strict_evidence_errors(path, load_yaml(path))
+    assert any("Rowan node PASS_STMT" in error for error in errors)
+
+
+def test_version_gate_requires_below_bound_fixture() -> None:
+    scripts = ROOT / "parser_migration" / "scripts"
+    sys.path.insert(0, str(scripts))
+    try:
+        from check_rule_specs import strict_evidence_errors
+        from peg_rules import load_yaml
+    finally:
+        sys.path.pop(0)
+
+    path = RULES / "await_primary.yaml"
+    errors = strict_evidence_errors(path, load_yaml(path))
+    assert any("version gate 3.5" in error for error in errors)
+
+
+def test_rust_diagnostics_use_fixture_target_version() -> None:
+    scripts = ROOT / "parser_migration" / "scripts"
+    sys.path.insert(0, str(scripts))
+    try:
+        from validate_rule import fixture_python_version, rust_parser_validation
+    finally:
+        sys.path.pop(0)
+
+    fixture = (
+        ROOT
+        / "tests"
+        / "core"
+        / "parser"
+        / "invalid"
+        / "python"
+        / "version_gates"
+        / "python_315"
+        / "lazy_imports"
+        / "lazy_from_import_before_python_315.py"
+    )
+    validation = rust_parser_validation(
+        fixture,
+        fixture_python_version(fixture),
+    )
+    assert "TargetVersion" in validation.diagnostics
+
+
+def test_evidence_schema_rejects_unknown_diagnostics_and_bad_lists() -> None:
+    scripts = ROOT / "parser_migration" / "scripts"
+    sys.path.insert(0, str(scripts))
+    try:
+        from check_rule_specs import strict_evidence_errors
+        from peg_rules import load_yaml
+    finally:
+        sys.path.pop(0)
+
+    path = RULES / "bitwise_or.yaml"
+    spec = deepcopy(load_yaml(path))
+    spec["migration"]["tests"]["valid_fixtures"] = "not-a-list"
+    evidence = spec["migration"]["tests"]["invalid_evidence"]
+    if evidence.get("mode") == "rust-owner":
+        evidence["diagnostics"] = ["InventedDiagnostic"]
+
+    errors = strict_evidence_errors(path, spec)
+    assert any("fixtures must be a list" in error for error in errors)
+    assert any("unknown Rust diagnostic kinds" in error for error in errors)
+
+
+def test_shared_owner_fixture_must_attempt_the_migrated_rule() -> None:
+    scripts = ROOT / "parser_migration" / "scripts"
+    sys.path.insert(0, str(scripts))
+    try:
+        from check_rule_specs import strict_evidence_errors
+        from peg_rules import load_yaml
+    finally:
+        sys.path.pop(0)
+
+    path = RULES / "assert_stmt.yaml"
+    errors = strict_evidence_errors(path, load_yaml(path))
+    assert any("invalid evidence mode rust-owner" in error for error in errors)
+
+
+def test_valid_owner_fixture_must_attempt_the_migrated_rule() -> None:
+    scripts = ROOT / "parser_migration" / "scripts"
+    sys.path.insert(0, str(scripts))
+    try:
+        from check_rule_specs import strict_evidence_errors
+        from peg_rules import load_yaml
+    finally:
+        sys.path.pop(0)
+
+    path = RULES / "invalid_replacement_field.yaml"
+    errors = strict_evidence_errors(path, load_yaml(path))
+    assert any("valid evidence mode owner" in error for error in errors)
+
+
+def test_stale_legacy_coverage_is_rejected(tmp_path, monkeypatch) -> None:
+    import json
+
+    scripts = ROOT / "parser_migration" / "scripts"
+    sys.path.insert(0, str(scripts))
+    try:
+        import validate_rule
+    finally:
+        sys.path.pop(0)
+
+    report = {
+        "files": {},
+        "migration": {"inputs_sha256": {"parser": "stale"}},
+    }
+    path = tmp_path / "legacy-coverage.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    monkeypatch.setattr(validate_rule, "LEGACY_COVERAGE_PATH", path)
+    assert not validate_rule.legacy_method_covered("sum")

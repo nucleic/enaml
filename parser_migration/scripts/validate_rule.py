@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import io
 import json
 import os
@@ -12,6 +13,7 @@ import sys
 import tokenize
 import tomllib
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from pegen.tokenizer import Tokenizer
@@ -221,14 +223,55 @@ LEGACY_COVERAGE_PATH = Path(
 )
 
 
-def legacy_method_covered(rule_name: str) -> bool:
+LEGACY_COVERAGE_INPUTS = (
+    "enaml/core/parser/base_enaml_parser.py",
+    "enaml/core/parser/base_python_parser.py",
+    "enaml/core/parser/enaml_parser.py",
+    "tests/core/parser/test_valid_files.py",
+    "tests/core/parser/test_invalid_files.py",
+    "tests/core/parser/conftest.py",
+    "tests/core/parser/valid",
+    "tests/core/parser/invalid",
+)
+
+
+def legacy_coverage_input_hashes() -> dict[str, str]:
+    hashes = {}
+    for relative in LEGACY_COVERAGE_INPUTS:
+        path = REPOSITORY_ROOT / relative
+        digest = hashlib.sha256()
+        paths = [path] if path.is_file() else sorted(
+            item for item in path.rglob("*") if item.is_file()
+        )
+        for item in paths:
+            digest.update(
+                item.relative_to(REPOSITORY_ROOT).as_posix().encode("utf-8")
+            )
+            digest.update(item.read_bytes())
+        hashes[relative] = digest.hexdigest()
+    return hashes
+
+
+def load_legacy_coverage() -> dict | None:
     if not LEGACY_COVERAGE_PATH.is_file():
-        return False
+        return None
     try:
         coverage = json.loads(
             LEGACY_COVERAGE_PATH.read_text(encoding="utf-8")
         )
     except (json.JSONDecodeError, OSError):
+        return None
+    migration = coverage.get("migration")
+    if not isinstance(migration, dict):
+        return None
+    if migration.get("inputs_sha256") != legacy_coverage_input_hashes():
+        return None
+    return coverage
+
+
+def legacy_method_covered(rule_name: str) -> bool:
+    coverage = load_legacy_coverage()
+    if coverage is None:
         return False
     key = next(
         (
@@ -258,13 +301,8 @@ def legacy_method_covered(rule_name: str) -> bool:
 
 
 def legacy_method_executed(rule_name: str) -> bool:
-    if not LEGACY_COVERAGE_PATH.is_file():
-        return False
-    try:
-        coverage = json.loads(
-            LEGACY_COVERAGE_PATH.read_text(encoding="utf-8")
-        )
-    except (json.JSONDecodeError, OSError):
+    coverage = load_legacy_coverage()
+    if coverage is None:
         return False
     key = next(
         (
@@ -389,19 +427,27 @@ def run_generator_check() -> list[str]:
     return [] if result.returncode == 0 else [result.stdout.rstrip()]
 
 
-def rust_parser_validation(path: Path) -> RustValidation:
+def rust_parser_validation(
+    path: Path,
+    py_version: tuple[int, int] | None = None,
+) -> RustValidation:
+    command = [
+        "cargo",
+        "run",
+        "--quiet",
+        "-p",
+        "enaml-parser",
+        "--bin",
+        "validate_rule",
+        "--",
+        str(path),
+    ]
+    if py_version is not None:
+        command.extend(
+            ["--target-version", str(py_version[0]), str(py_version[1])]
+        )
     result = subprocess.run(
-        [
-            "cargo",
-            "run",
-            "--quiet",
-            "-p",
-            "enaml-parser",
-            "--bin",
-            "validate_rule",
-            "--",
-            str(path),
-        ],
+        command,
         cwd=REPOSITORY_ROOT,
         text=True,
         stdout=subprocess.PIPE,
@@ -446,8 +492,11 @@ def rust_parser_validation(path: Path) -> RustValidation:
     return RustValidation((), dump, diagnostics)
 
 
-def rust_rowan_validation(path: Path) -> tuple[list[str], str]:
-    validation = rust_parser_validation(path)
+def rust_rowan_validation(
+    path: Path,
+    py_version: tuple[int, int] | None = None,
+) -> tuple[list[str], str]:
+    validation = rust_parser_validation(path, py_version)
     return list(validation.errors), validation.dump
 
 
@@ -492,11 +541,12 @@ def unwrap_python_ast(node):
     return node
 
 
-def validate_selected_fixture(path: Path, spec: dict) -> list[str]:
+def validate_selected_fixture(path: Path) -> list[str]:
     errors = []
     source = path.read_bytes()
     is_enaml = path.suffix == ".enaml"
     is_invalid = "/invalid/" in path.as_posix().replace("\\", "/")
+    py_version = fixture_python_version(path) if is_invalid else None
     legacy_ast = None
 
     old_legacy = os.environ.get("ENAML_LEGACY_PARSER")
@@ -506,40 +556,59 @@ def validate_selected_fixture(path: Path, spec: dict) -> list[str]:
         os.environ["ENAML_RUST_PARSER"] = "0"
         if is_invalid:
             try:
-                parse_bytes(source_for_invalid_fixture(path), str(path))
+                parse_bytes(
+                    source_for_invalid_fixture(path),
+                    str(path),
+                    py_version,
+                )
             except SyntaxError:
                 pass
             else:
                 errors.append(f"legacy PEG parser did not reject invalid fixture: {path}")
         else:
-            legacy = parse_bytes(source, str(path))
-            if is_enaml:
-                EnamlCompiler.compile(legacy, str(path))
-            else:
-                legacy_ast = unwrap_python_ast(legacy)
+            try:
+                legacy = parse_bytes(source, str(path))
+                if is_enaml:
+                    EnamlCompiler.compile(legacy, str(path))
+                else:
+                    legacy_ast = unwrap_python_ast(legacy)
+            except SyntaxError as exc:
+                errors.append(
+                    f"legacy PEG parser rejected valid fixture {path}: {exc}"
+                )
 
         os.environ["ENAML_LEGACY_PARSER"] = "0"
         os.environ["ENAML_RUST_PARSER"] = "1"
         try:
             if is_invalid:
                 try:
-                    parse_bytes(source_for_invalid_fixture(path), str(path))
+                    parse_bytes(
+                        source_for_invalid_fixture(path),
+                        str(path),
+                        py_version,
+                    )
                 except SyntaxError:
                     pass
                 else:
                     errors.append(f"Rust parser did not reject invalid fixture: {path}")
             else:
-                rust = parse_bytes(source, str(path))
-                if is_enaml:
-                    EnamlCompiler.compile(rust, str(path))
-                else:
-                    rust_ast = unwrap_python_ast(rust)
-                    if legacy_ast is not None and ast.dump(
-                        legacy_ast, include_attributes=True
-                    ) != ast.dump(rust_ast, include_attributes=True):
-                        errors.append(
-                            f"legacy/Rust Python AST mismatch for selected fixture: {path}"
-                        )
+                try:
+                    rust = parse_bytes(source, str(path))
+                    if is_enaml:
+                        EnamlCompiler.compile(rust, str(path))
+                    else:
+                        rust_ast = unwrap_python_ast(rust)
+                        if legacy_ast is not None and ast.dump(
+                            legacy_ast, include_attributes=True
+                        ) != ast.dump(rust_ast, include_attributes=True):
+                            errors.append(
+                                "legacy/Rust Python AST mismatch for "
+                                f"selected fixture: {path}"
+                            )
+                except SyntaxError as exc:
+                    errors.append(
+                        f"Rust parser rejected valid fixture {path}: {exc}"
+                    )
         except ImportError as exc:
             errors.append(
                 f"Rust-to-Python parser unavailable for selected fixture {path}: {exc}"
@@ -554,11 +623,14 @@ def validate_selected_fixture(path: Path, spec: dict) -> list[str]:
         else:
             os.environ["ENAML_RUST_PARSER"] = old_rust
 
-    rust_errors, dump = rust_rowan_validation(
-        path if not is_invalid else path
-    )
+    rust_errors, _dump = rust_rowan_validation(path, py_version)
     errors.extend(rust_errors)
     return errors
+
+
+@lru_cache(maxsize=None)
+def cached_validate_selected_fixture(path: str) -> tuple[str, ...]:
+    return tuple(validate_selected_fixture(Path(path)))
 
 
 def main() -> int:
@@ -729,9 +801,9 @@ def main() -> int:
               f"{selected_invalid.relative_to(REPOSITORY_ROOT).as_posix()}")
 
     if selected_valid:
-        errors.extend(validate_selected_fixture(selected_valid, spec))
+        errors.extend(validate_selected_fixture(selected_valid))
     if selected_invalid:
-        errors.extend(validate_selected_fixture(selected_invalid, spec))
+        errors.extend(validate_selected_fixture(selected_invalid))
     selected_paths = []
     for fixture in (
         migration["tests"].get("valid_fixtures", [])

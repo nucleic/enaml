@@ -19,6 +19,7 @@
 /.vscode
 /.eggs
 /.cache
+/parser_migration/coverage/
 
 .dmypy.json
 .gitignore~
