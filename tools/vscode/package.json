@@ -80,6 +80,6 @@
   },
   "scripts": {
     "test": "python -m pytest tests",
-    "test:launcher": "node tests/launcher.test.js"
+    "test:launcher": "node tests/launcher.test.js && node tests/lifecycle.test.js"
   }
 }

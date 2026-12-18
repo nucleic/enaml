@@ -11,12 +11,13 @@ const {
     resolveServerExecutable,
     redactExtraEnvironment
 } = require("./launcher");
+const { ServerLifecycle } = require("./lifecycle");
 
 let languageClient = null;
 let outputChannel = null;
-let lifecycleGeneration = 0;
-let lifecycleState = "stopped";
+const lifecycle = new ServerLifecycle();
 let stopPromise = null;
+let restartPromise = null;
 
 function logMessage(message) {
     if (outputChannel) {
@@ -26,17 +27,17 @@ function logMessage(message) {
 
 async function stopCurrentClient(generation) {
     if (!languageClient) {
-        lifecycleState = "stopped";
+        lifecycle.markStopped(generation);
         return;
     }
     const client = languageClient;
-    lifecycleState = "stopping";
+    lifecycle.beginStop(generation);
     try {
         await client.stop();
     } finally {
-        if (lifecycleGeneration === generation) {
+        if (languageClient === client) {
             languageClient = null;
-            lifecycleState = "stopped";
+            lifecycle.markStopped(generation);
         }
     }
 }
@@ -44,19 +45,20 @@ async function stopCurrentClient(generation) {
 async function startServer(context, executable, extraEnvironment, trace) {
     if (!executable) {
         logMessage("Enaml LSP executable was not found.");
-        lifecycleState = "stopped";
+        lifecycle.markStopped(lifecycle.generation);
         return;
     }
-    if (lifecycleState === "stopping" && stopPromise) {
+    if (lifecycle.state === "stopping" && stopPromise) {
         await stopPromise;
     }
-    if (lifecycleState === "starting" || lifecycleState === "running") {
+    if (lifecycle.state === "starting" || lifecycle.state === "running") {
         return;
     }
 
-    lifecycleGeneration += 1;
-    const generation = lifecycleGeneration;
-    lifecycleState = "starting";
+    const generation = lifecycle.beginStart();
+    if (generation === null) {
+        return;
+    }
     if (trace !== "off") {
         logMessage(
             "Starting enaml-lsp: " +
@@ -95,13 +97,13 @@ async function startServer(context, executable, extraEnvironment, trace) {
     );
     languageClient = client;
     client.onDidChangeState(event => {
-        if (lifecycleGeneration !== generation) {
+        if (lifecycle.generation !== generation) {
             return;
         }
         if (event.newState === State.Running) {
-            lifecycleState = "running";
+            lifecycle.markRunning(generation);
         } else if (event.newState === State.Stopped) {
-            lifecycleState = "stopped";
+            lifecycle.markStopped(generation);
             if (languageClient === client) {
                 languageClient = null;
             }
@@ -111,8 +113,8 @@ async function startServer(context, executable, extraEnvironment, trace) {
     try {
         await client.start();
     } catch (error) {
-        if (lifecycleGeneration === generation) {
-            lifecycleState = "stopped";
+        if (lifecycle.generation === generation) {
+            lifecycle.markStopped(generation);
             languageClient = null;
         }
         logMessage(`Failed to start enaml-lsp: ${String(error)}`);
@@ -120,15 +122,22 @@ async function startServer(context, executable, extraEnvironment, trace) {
 }
 
 async function restartServer(context, executable, extraEnvironment, trace) {
-    const generation = lifecycleGeneration;
+    restartPromise = lifecycle.coalesceRestart(async () => {
+    const generation = lifecycle.generation;
     if (languageClient) {
-        lifecycleGeneration += 1;
+        lifecycle.generation += 1;
         stopPromise = stopCurrentClient(generation);
         await stopPromise;
         stopPromise = null;
     }
-    lifecycleState = "stopped";
+    lifecycle.markStopped(lifecycle.generation);
     await startServer(context, executable, extraEnvironment, trace);
+    });
+    try {
+        await restartPromise;
+    } finally {
+        restartPromise = null;
+    }
 }
 
 function activate(context) {
@@ -167,11 +176,11 @@ function activate(context) {
         dispose: () => {
             if (languageClient) {
                 const client = languageClient;
-                lifecycleGeneration += 1;
-                lifecycleState = "stopping";
+                lifecycle.generation += 1;
+                lifecycle.state = "stopping";
                 Promise.resolve(client.stop()).finally(() => {
                     languageClient = null;
-                    lifecycleState = "stopped";
+                    lifecycle.state = "stopped";
                 });
             }
         }
@@ -182,7 +191,7 @@ function activate(context) {
 
 function deactivate() {
     if (languageClient) {
-        lifecycleGeneration += 1;
+        lifecycle.generation += 1;
         return languageClient.stop();
     }
     return undefined;
