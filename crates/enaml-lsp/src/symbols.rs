@@ -43,6 +43,8 @@ pub struct SymbolResolver {
     declarations: Vec<SymbolDeclaration>,
     declarations_by_range: HashMap<TextRange, SymbolIdentity>,
     declarations_by_scope_name: HashMap<(TextRange, String), Vec<SymbolIdentity>>,
+    names_by_range: HashMap<TextRange, String>,
+    scope_by_range: HashMap<TextRange, TextRange>,
     stable_identity_keys: HashMap<TextRange, String>,
     scope_parents: HashMap<TextRange, TextRange>,
 }
@@ -374,12 +376,36 @@ impl SymbolResolver {
         let mut declarations_by_range = HashMap::new();
         let mut declarations_by_scope_name: HashMap<(TextRange, String), Vec<SymbolIdentity>> =
             HashMap::new();
+        let mut names_by_range = HashMap::new();
         for declaration in &declarations {
             declarations_by_range.insert(declaration.name_range, declaration.identity.clone());
             declarations_by_scope_name
                 .entry((declaration.identity.scope_range, declaration.name.clone()))
                 .or_default()
                 .push(declaration.identity.clone());
+        }
+        for element in root.descendants_with_tokens() {
+            if let NodeOrToken::Token(token) = element
+                && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+            {
+                names_by_range.insert(token.text_range(), token.text().to_string());
+            }
+        }
+        let mut scope_by_range = HashMap::new();
+        for element in root.descendants_with_tokens() {
+            let NodeOrToken::Token(token) = element else {
+                continue;
+            };
+            let mut scope_range = root.text_range();
+            let mut parent = token.parent();
+            while let Some(node) = parent {
+                if is_lexical_scope(node.kind()) {
+                    scope_range = node.text_range();
+                    break;
+                }
+                parent = node.parent();
+            }
+            scope_by_range.insert(token.text_range(), scope_range);
         }
 
         let mut stable_identity_keys = HashMap::new();
@@ -423,6 +449,8 @@ impl SymbolResolver {
             declarations,
             declarations_by_range,
             declarations_by_scope_name,
+            names_by_range,
+            scope_by_range,
             stable_identity_keys,
             scope_parents,
         }
@@ -475,17 +503,13 @@ impl SymbolResolver {
         if let Some(identity) = self.identity_for_range(range) {
             return Some(identity.clone());
         }
-        let name = root
-            .descendants_with_tokens()
-            .filter_map(|element| match element {
-                NodeOrToken::Token(token) if token.text_range() == range => {
-                    Some(token.text().to_string())
-                }
-                _ => None,
-            })
-            .next()?;
-        let scope = smallest_scope(root, range)?;
-        self.resolve_name(range, &name, scope)
+        let name = self.names_by_range.get(&range)?;
+        let scope = self
+            .scope_by_range
+            .get(&range)
+            .copied()
+            .unwrap_or(root.text_range());
+        self.resolve_name(range, name, scope)
     }
 
     pub fn resolve_token(&self, root: &SyntaxNode, token: &SyntaxToken) -> Option<SymbolIdentity> {

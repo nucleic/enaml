@@ -65,6 +65,10 @@ pub struct ScopeSymbol {
 pub struct SymbolTable {
     pub scopes: Vec<ScopeSymbol>,
     pub symbols: Vec<SymbolTableSymbol>,
+    pub declaration_by_range: HashMap<TextRange, usize>,
+    pub symbols_by_scope_name: HashMap<(usize, String), Vec<usize>>,
+    pub scope_by_range: HashMap<TextRange, usize>,
+    pub token_scope_by_range: HashMap<TextRange, usize>,
     #[cfg(test)]
     pub construction_counters: SymbolTableConstructionCounters,
 }
@@ -107,30 +111,19 @@ impl SymbolTable {
         let offset = u32::try_from(offset).ok()?;
         let mut scope = self.scope_at(rowan::TextSize::from(offset))?;
         loop {
-            if let Some(symbol) = self.symbols.iter().rev().find(|symbol| {
-                symbol.scope == scope
-                    && symbol.name == name
-                    && u32::from(symbol.declaration.start()) <= offset
-            }) {
-                return Some(symbol);
+            if let Some(symbol_indexes) = self.symbols_by_scope_name.get(&(scope, name.to_string()))
+                && let Some(symbol_index) = symbol_indexes.iter().rev().find(|symbol_index| {
+                    u32::from(self.symbols[**symbol_index].declaration.start()) <= offset
+                })
+            {
+                return Some(&self.symbols[*symbol_index]);
             }
             scope = self.scopes[scope].parent?;
         }
     }
 
     fn scope_at(&self, offset: rowan::TextSize) -> Option<usize> {
-        let mut result = None;
-        let mut smallest = u32::MAX;
-        for (index, scope) in self.scopes.iter().enumerate() {
-            if scope.range.start() <= offset && offset <= scope.range.end() {
-                let len = u32::from(scope.range.end()) - u32::from(scope.range.start());
-                if len < smallest {
-                    smallest = len;
-                    result = Some(index);
-                }
-            }
-        }
-        result
+        scope_for_text_offset(&self.scopes, offset)
     }
 
     pub fn symbols_in_scope(&self, scope: usize) -> impl Iterator<Item = &SymbolTableSymbol> {
@@ -424,7 +417,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 }
             }
             SyntaxKind::StorageExpr => {
-                let scope = scope_for_range(&scopes, node.text_range().start()).unwrap_or(0);
+                let scope = scope_for_text_offset(&scopes, node.text_range().start()).unwrap_or(0);
                 if let Some((name, range)) = direct_name(&node) {
                     let kind = if node.descendants_with_tokens().any(|element| {
                         matches!(
@@ -446,7 +439,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 }
             }
             SyntaxKind::ConstExpr => {
-                let scope = scope_for_range(&scopes, node.text_range().start()).unwrap_or(0);
+                let scope = scope_for_text_offset(&scopes, node.text_range().start()).unwrap_or(0);
                 if let Some((name, range)) = direct_name(&node) {
                     symbols.push(SymbolTableSymbol {
                         name,
@@ -457,7 +450,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 }
             }
             SyntaxKind::AliasExpr => {
-                let scope = scope_for_range(&scopes, node.text_range().start()).unwrap_or(0);
+                let scope = scope_for_text_offset(&scopes, node.text_range().start()).unwrap_or(0);
                 if let Some((name, range)) = direct_name(&node) {
                     symbols.push(SymbolTableSymbol {
                         name,
@@ -488,7 +481,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                         .get(&node.text_range())
                         .copied()
                         .unwrap_or_else(|| {
-                            scope_for_range(&scopes, node.text_range().start()).unwrap_or(0)
+                            scope_for_text_offset(&scopes, node.text_range().start()).unwrap_or(0)
                         });
                     symbols.push(SymbolTableSymbol {
                         name,
@@ -500,7 +493,8 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
             }
             SyntaxKind::DeclFunc => {
                 if let Some((name, range)) = direct_name(&node) {
-                    let scope = scope_for_range(&scopes, node.text_range().start()).unwrap_or(0);
+                    let scope =
+                        scope_for_text_offset(&scopes, node.text_range().start()).unwrap_or(0);
                     symbols.push(SymbolTableSymbol {
                         name,
                         kind: PythonSymbolKind::EnamlFunction,
@@ -511,7 +505,8 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
             }
             SyntaxKind::TemplateParam => {
                 if let Some((name, range)) = direct_name(&node) {
-                    let scope = scope_for_range(&scopes, node.text_range().start()).unwrap_or(0);
+                    let scope =
+                        scope_for_text_offset(&scopes, node.text_range().start()).unwrap_or(0);
                     symbols.push(SymbolTableSymbol {
                         name,
                         kind: PythonSymbolKind::TemplateParameter,
@@ -525,7 +520,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                     .get(&node.text_range())
                     .copied()
                     .unwrap_or_else(|| {
-                        scope_for_range(&scopes, node.text_range().start()).unwrap_or(0)
+                        scope_for_text_offset(&scopes, node.text_range().start()).unwrap_or(0)
                     });
                 let mut saw_header_colon = false;
                 for element in node.descendants_with_tokens() {
@@ -562,7 +557,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 }
             }
             SyntaxKind::ImportStmt => {
-                let scope = scope_for_range(&scopes, node.text_range().start()).unwrap_or(0);
+                let scope = scope_for_text_offset(&scopes, node.text_range().start()).unwrap_or(0);
                 for (name, range) in descendant_identifier_tokens(&node) {
                     if matches!(name.as_str(), "import" | "from" | "as" | "lazy") {
                         continue;
@@ -576,7 +571,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 }
             }
             SyntaxKind::Target => {
-                let scope = scope_for_range(&scopes, node.text_range().start()).unwrap_or(0);
+                let scope = scope_for_text_offset(&scopes, node.text_range().start()).unwrap_or(0);
                 for (name, range) in descendant_identifier_tokens(&node) {
                     symbols.push(SymbolTableSymbol {
                         name,
@@ -587,7 +582,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 }
             }
             SyntaxKind::AssignStmt | SyntaxKind::AnnAssignStmt => {
-                let scope = scope_for_range(&scopes, node.text_range().start()).unwrap_or(0);
+                let scope = scope_for_text_offset(&scopes, node.text_range().start()).unwrap_or(0);
                 if let Some(target) = node
                     .children()
                     .find(|child| child.kind() == SyntaxKind::Target)
@@ -603,7 +598,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 }
             }
             SyntaxKind::Binding => {
-                let scope = scope_for_range(&scopes, node.text_range().start()).unwrap_or(0);
+                let scope = scope_for_text_offset(&scopes, node.text_range().start()).unwrap_or(0);
                 let mut lhs = None;
                 let mut assignment = false;
                 for element in node.children_with_tokens() {
@@ -763,9 +758,37 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
 
     #[cfg(test)]
     let declarations_extracted = symbols.len();
+    let mut declaration_by_range = HashMap::new();
+    let mut symbols_by_scope_name = HashMap::new();
+    let mut scope_by_range = HashMap::new();
+    for (scope_index, scope) in scopes.iter().enumerate() {
+        scope_by_range.insert(scope.range, scope_index);
+    }
+    for (symbol_index, symbol) in symbols.iter().enumerate() {
+        declaration_by_range.insert(symbol.declaration, symbol_index);
+        symbols_by_scope_name
+            .entry((symbol.scope, symbol.name.clone()))
+            .or_insert_with(Vec::new)
+            .push(symbol_index);
+    }
+    let mut token_scope_by_range = HashMap::new();
+    for element in root.descendants_with_tokens() {
+        let NodeOrToken::Token(token) = element else {
+            continue;
+        };
+        let range = token.text_range();
+        let offset = u32::from(range.start());
+        if let Some(scope) = scope_for_text_offset(&scopes, rowan::TextSize::from(offset)) {
+            token_scope_by_range.insert(range, scope);
+        }
+    }
     SymbolTable {
         scopes,
         symbols,
+        declaration_by_range,
+        symbols_by_scope_name,
+        scope_by_range,
+        token_scope_by_range,
         #[cfg(test)]
         construction_counters: SymbolTableConstructionCounters {
             scope_nodes_visited,
@@ -777,7 +800,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
     }
 }
 
-fn scope_for_range(scopes: &[ScopeSymbol], offset: rowan::TextSize) -> Option<usize> {
+fn scope_for_text_offset(scopes: &[ScopeSymbol], offset: rowan::TextSize) -> Option<usize> {
     let mut result = None;
     let mut smallest = u32::MAX;
     for (index, scope) in scopes.iter().enumerate() {
