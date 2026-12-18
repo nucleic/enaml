@@ -187,7 +187,11 @@ pub fn match_parent_requirements(snapshot: &DocumentSnapshot) -> Vec<ParentRequi
                 });
                 let (status, provider_range, provider_owner) =
                     if let Some((provider_owner, provider)) = nearest_provider {
-                        let shadowed = path.iter().rev().skip(1).any(|outer| {
+                        let provider_index = path
+                            .iter()
+                            .position(|owner_range| *owner_range == provider_owner)
+                            .unwrap_or(0);
+                        let shadowed = path[..provider_index].iter().any(|outer| {
                             !attr_providers(snapshot, *outer, &requirement.name).is_empty()
                         });
                         if shadowed {
@@ -196,7 +200,7 @@ pub fn match_parent_requirements(snapshot: &DocumentSnapshot) -> Vec<ParentRequi
                                 Some(provider),
                                 Some(provider_owner),
                             )
-                        } else if provider_owner == root {
+                        } else if provider_owner == root && path.len() == 1 {
                             (
                                 ParentMatchStatus::SatisfiedParent,
                                 Some(provider),
