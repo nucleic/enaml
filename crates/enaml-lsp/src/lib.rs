@@ -151,9 +151,26 @@ mod tests {
             let index_elapsed = p95_duration(index_runs);
             let snapshot_elapsed = p95_duration(snapshot_runs);
             let index = index.expect("M2 index run");
+            assert_eq!(index.construction_counters.red_roots_constructed, 1);
+            assert_eq!(index.construction_counters.node_passes, 1);
+            assert_eq!(index.construction_counters.token_passes, 1);
+            assert_eq!(index.construction_counters.repeated_scope_work, 0);
+            assert_eq!(index.construction_counters.repeated_declaration_work, 0);
+            assert!(
+                index.construction_counters.scope_nodes_visited
+                    <= index.scopes.len().saturating_add(line_count)
+            );
+            assert!(
+                index.construction_counters.tokens_indexed
+                    <= line_count.saturating_mul(30)
+            );
+            assert!(
+                index.construction_counters.secondary_declaration_lookup
+                    <= index.symbols.len()
+            );
 
             eprintln!(
-                "M2.0 release gate: lines={} parse={:?} index={:?} snapshot={:?} scopes={} declarations={} scopes_visited={}",
+                "M2.0 release gate: lines={} parse={:?} index={:?} snapshot={:?} scopes={} declarations={} scopes_visited={} red_roots={} node_passes={} token_passes={} target_extractions={} secondary_scope_lookup={} secondary_declaration_lookup={} repeated_scope={} repeated_declaration={}",
                 line_count,
                 parse_elapsed,
                 index_elapsed,
@@ -161,6 +178,14 @@ mod tests {
                 index.scopes.len(),
                 index.symbols.len(),
                 index.construction_counters.scope_nodes_visited,
+                index.construction_counters.red_roots_constructed,
+                index.construction_counters.node_passes,
+                index.construction_counters.token_passes,
+                index.construction_counters.target_extractions,
+                index.construction_counters.secondary_scope_lookup,
+                index.construction_counters.secondary_declaration_lookup,
+                index.construction_counters.repeated_scope_work,
+                index.construction_counters.repeated_declaration_work,
             );
 
             timings.push((parse_elapsed, index_elapsed, snapshot_elapsed));

@@ -269,6 +269,29 @@ mod tests {
     use tower_lsp::lsp_types::Position;
 
     #[test]
+    fn hover_in_function_default_and_comprehension_first_iterable_uses_outer_scope() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/EvalHover.enaml",
+            1,
+            "external = 1\nitem = 10\ndef f(value=external):\n    pass\nvalues = [item for item in item]\n",
+        );
+
+        let default_hover = hover_for_position(&snapshot, Position::new(2, 14)).unwrap();
+        let default_text = match default_hover.contents {
+            tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
+            _ => String::new(),
+        };
+        assert!(default_text.contains("local declaration"));
+
+        let iterable_hover = hover_for_position(&snapshot, Position::new(4, 29)).unwrap();
+        let iterable_text = match iterable_hover.contents {
+            tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
+            _ => String::new(),
+        };
+        assert!(iterable_text.contains("local declaration"));
+    }
+
+    #[test]
     fn hover_explicit_self_member_is_not_shadowed_by_local() {
         let snapshot = DocumentSnapshot::new(
             "file:///tmp/Self.enaml",

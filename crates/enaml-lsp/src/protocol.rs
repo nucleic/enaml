@@ -2522,6 +2522,99 @@ enamldef MainB(Window):
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_chained_assignment_document_highlights() {
+        let (mut service, _) = LspService::new(ProtocolServer::new);
+        let _ = service
+            .ready()
+            .await
+            .unwrap()
+            .call(initialize_request(1))
+            .await;
+
+        let open = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/Chained.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": "a = b = value\nprint(a)\nprint(b)\n"
+                }
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(open).await;
+
+        let highlights_a = Request::build("textDocument/documentHighlight")
+            .params(json!({
+                "textDocument": {"uri": "file:///tmp/Chained.enaml"},
+                "position": {"line": 0, "character": 0}
+            }))
+            .id(2)
+            .finish();
+        let result = service
+            .ready()
+            .await
+            .unwrap()
+            .call(highlights_a)
+            .await
+            .expect("highlight call")
+            .expect("highlight response");
+        let highlights = result.result().cloned().expect("highlight result");
+        let array = highlights.as_array().expect("highlight array");
+        assert_eq!(array.len(), 2);
+        assert!(
+            array.iter().any(|highlight| {
+                highlight["range"]["start"]["line"] == 1
+            })
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_repeated_child_instances_emit_two_concrete_diagnostics() {
+        let (mut service, mut socket) = LspService::new(ProtocolServer::new);
+        let _ = service
+            .ready()
+            .await
+            .unwrap()
+            .call(initialize_request(1))
+            .await;
+
+        let source = r#"enamldef ChildView(Label):
+    text << model.title
+
+enamldef MainA(Window):
+    ChildView:
+        pass
+    ChildView:
+        pass
+"#;
+        let open = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/RepeatedChildren.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": source
+                }
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(open).await;
+        let notification = tokio::time::timeout(Duration::from_secs(1), socket.next())
+            .await
+            .expect("repeated-child diagnostic notification")
+            .expect("repeated-child client notification");
+        let diagnostics = notification.params().unwrap()["diagnostics"]
+            .as_array()
+            .expect("diagnostics array");
+        let missing = diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic["code"] == "MissingParentRequirement")
+            .collect::<Vec<_>>();
+        assert_eq!(missing.len(), 2);
+        assert_eq!(missing[0]["range"]["start"]["line"].as_u64(), Some(4));
+        assert_eq!(missing[1]["range"]["start"]["line"].as_u64(), Some(6));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn tower_lsp_did_open_publishes_diagnostics() {
         let (mut service, _) = LspService::new(ProtocolServer::new);
         let initialize = initialize_request(1);
