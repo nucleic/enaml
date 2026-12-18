@@ -241,7 +241,7 @@ impl<'a> Lexer<'a> {
             });
             self.offset = end;
             self.column += text.chars().count();
-            self.at_line_start = false;
+            self.at_line_start = true;
             return;
         }
 
@@ -439,7 +439,7 @@ impl<'a> Lexer<'a> {
         if matches!(next_char, Some('#') | Some('\n') | Some('\r') | None) {
             self.offset += prefix_len;
             self.column += prefix_len;
-            self.at_line_start = false;
+            self.at_line_start = true;
             return;
         }
 
@@ -943,9 +943,9 @@ fn line_ending_after_backslash(rest: &str) -> Option<(usize, &str)> {
 
 fn longest_operator(rest: &str) -> Option<&str> {
     [
-        "...", "::", "->", "**=", "<<=", ">>=", "//=", "**", "==", "!=", "<=", ">=", ":=", "<<",
-        ">>", "//", "+=", "-=", "*=", "/=", "%=", "@=", "&=", "|=", "^=", "~=", "+", "-", "*", "/",
-        "%", "@", "&", "|", "^", "~", "<", ">", "=", "!", "|", "\\", "\n",
+        "...", "::", "=>", "->", "**=", "<<=", ">>=", "//=", "**", "==", "!=", "<=", ">=", ":=",
+        "<<", ">>", "//", "+=", "-=", "*=", "/=", "%=", "@=", "&=", "|=", "^=", "~=", "+", "-",
+        "*", "/", "%", "@", "&", "|", "^", "~", "<", ">", "=", "!", "|", "\\", "\n",
     ]
     .into_iter()
     .find(|&candidate| rest.starts_with(candidate))
