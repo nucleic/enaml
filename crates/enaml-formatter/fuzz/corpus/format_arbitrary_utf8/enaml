@@ -1,0 +1,5 @@
+enamldef Main(Window):
+    attr model
+    text<<model.title
+    clicked::
+        self.close()

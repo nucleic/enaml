@@ -1,0 +1,2 @@
+def f(value: int=1,*args)->str:
+    return f"{value}"
