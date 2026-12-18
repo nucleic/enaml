@@ -23,14 +23,37 @@ impl std::fmt::Display for DocumentStoreError {
 
 impl std::error::Error for DocumentStoreError {}
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct DocumentStore {
     documents: HashMap<String, DocumentSnapshot>,
+    target_version: (u8, u8),
+}
+
+impl Default for DocumentStore {
+    fn default() -> Self {
+        Self {
+            documents: HashMap::new(),
+            target_version: (3, 15),
+        }
+    }
 }
 
 impl DocumentStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_target_version(mut self, target_version: (u8, u8)) -> Self {
+        self.target_version = target_version;
+        self
+    }
+
+    pub fn set_target_version(&mut self, target_version: (u8, u8)) {
+        self.target_version = target_version;
+    }
+
+    pub fn target_version(&self) -> (u8, u8) {
+        self.target_version
     }
 
     pub fn open(&mut self, uri: impl AsRef<str>, version: i32, text: impl Into<String>) -> bool {
@@ -41,7 +64,12 @@ impl DocumentStore {
             return false;
         }
 
-        let snapshot = DocumentSnapshot::new(uri, i64::from(version), text);
+        let snapshot = DocumentSnapshot::new_with_target_version(
+            uri,
+            i64::from(version),
+            text,
+            self.target_version,
+        );
         self.documents.insert(uri.to_string(), snapshot);
         true
     }
@@ -74,7 +102,12 @@ impl DocumentStore {
         }
 
         let text = text.ok_or(DocumentStoreError::IncrementalChangeUnsupported)?;
-        let snapshot = DocumentSnapshot::new(uri, i64::from(version), text);
+        let snapshot = DocumentSnapshot::new_with_target_version(
+            uri,
+            i64::from(version),
+            text,
+            self.target_version,
+        );
         self.documents.insert(uri.to_string(), snapshot);
         Ok(true)
     }

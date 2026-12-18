@@ -244,18 +244,56 @@ pub fn serve<R: Read, W: Write, L: Write>(
         };
 
         let notification = is_notification(&value);
-        let method = value.get("method").and_then(Value::as_str).unwrap_or("");
+        let method = value
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
 
         if method == "exit" {
             let exit_code = server.exit();
             return exit_code;
         }
 
-        let (_id, response) = handle_message(&mut server, value);
+        let (_id, response) = handle_message(&mut server, value.clone());
         if !notification
             && let Some(response) = response
         {
             let _ = write_message(&mut writer, &response);
+        }
+
+        if method == "textDocument/didOpen" || method == "textDocument/didChange" {
+            let uri = value
+                .get("params")
+                .and_then(|params| params.get("textDocument"))
+                .and_then(|document| document.get("uri"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            if let Some(uri) = uri
+                && let Some(params) = server.publish_diagnostics(&uri)
+            {
+                let notification = json!({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/publishDiagnostics",
+                    "params": params,
+                });
+                let _ = write_message(&mut writer, &notification);
+            }
+        } else if method == "textDocument/didClose" {
+            if let Some(uri) = serde_json::from_value::<DidCloseTextDocumentParams>(
+                value.get("params").cloned().unwrap_or(json!({})),
+            )
+            .ok()
+            .map(|params| params.text_document.uri.to_string())
+                && let Some(params) = server.clear_diagnostics(&uri)
+            {
+                let notification = json!({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/publishDiagnostics",
+                    "params": params,
+                });
+                let _ = write_message(&mut writer, &notification);
+            }
         }
     }
 }
@@ -343,7 +381,7 @@ mod tests {
     }
 
     #[test]
-    fn document_notifications_are_accepted_without_responses() {
+    fn document_notifications_publish_diagnostics() {
         let mut input = Vec::new();
         input.extend(frame(
             r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/Main.enaml","languageId":"enaml","version":1,"text":"value <<"}}}"#,
@@ -362,7 +400,8 @@ mod tests {
         let exit_code = serve(Cursor::new(input), &mut output, &mut log);
 
         assert_eq!(exit_code, 1);
-        assert!(output.get_ref().is_empty());
+        let responses = String::from_utf8(output.get_ref().clone()).unwrap();
+        assert_eq!(responses.matches("textDocument/publishDiagnostics").count(), 3);
         assert!(log.is_empty());
     }
 }

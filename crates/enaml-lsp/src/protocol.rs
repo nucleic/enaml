@@ -1,9 +1,12 @@
 use lsp_types::{
     DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
     InitializeParams, InitializeResult, InitializedParams, ServerCapabilities, ServerInfo,
+    PublishDiagnosticsParams, TextDocumentSyncCapability, TextDocumentSyncKind, Uri,
 };
 use crate::document::{DocumentStore, DocumentStoreError};
 use crate::snapshot::DocumentSnapshot;
+use crate::diagnostics::diagnostics_for_snapshot;
+use std::str::FromStr;
 
 pub const INVALID_REQUEST: i32 = -32600;
 pub const SERVER_NOT_INITIALIZED: i32 = -32002;
@@ -93,7 +96,12 @@ impl ProtocolServer {
             Lifecycle::Created => {
                 self.lifecycle = Lifecycle::InitializeReceived;
                 Ok(InitializeResult {
-                    capabilities: ServerCapabilities::default(),
+                    capabilities: ServerCapabilities {
+                        text_document_sync: Some(TextDocumentSyncCapability::Kind(
+                            TextDocumentSyncKind::FULL,
+                        )),
+                        ..ServerCapabilities::default()
+                    },
                     server_info: Some(ServerInfo {
                         name: "enaml-lsp".to_string(),
                         version: Some(env!("CARGO_PKG_VERSION").to_string()),
@@ -185,6 +193,29 @@ impl ProtocolServer {
         self.documents.get(uri)
     }
 
+    pub fn set_target_version(&mut self, target_version: (u8, u8)) {
+        self.documents.set_target_version(target_version);
+    }
+
+    pub fn publish_diagnostics(
+        &self,
+        uri: &str,
+    ) -> Option<PublishDiagnosticsParams> {
+        let snapshot = self.documents.get(uri)?;
+        let parsed_uri = Uri::from_str(uri).ok()?;
+        let version = i32::try_from(snapshot.version()).ok();
+        Some(PublishDiagnosticsParams::new(
+            parsed_uri,
+            diagnostics_for_snapshot(snapshot),
+            version,
+        ))
+    }
+
+    pub fn clear_diagnostics(&self, uri: &str) -> Option<PublishDiagnosticsParams> {
+        let parsed_uri = Uri::from_str(uri).ok()?;
+        Some(PublishDiagnosticsParams::new(parsed_uri, Vec::new(), None))
+    }
+
     pub fn document_count(&self) -> usize {
         self.documents.len()
     }
@@ -261,7 +292,12 @@ mod tests {
 
         let result = server.initialize(InitializeParams::default()).unwrap();
         assert_eq!(result.server_info.unwrap().name, "enaml-lsp");
-        assert_eq!(result.capabilities, Default::default());
+        assert_eq!(
+            result.capabilities.text_document_sync,
+            Some(lsp_types::TextDocumentSyncCapability::Kind(
+                lsp_types::TextDocumentSyncKind::FULL
+            ))
+        );
 
         server.initialized(InitializedParams {}).unwrap();
         assert_eq!(server.lifecycle, Lifecycle::Initialized);
@@ -346,5 +382,35 @@ mod tests {
         }));
         assert!(server.document("file:///tmp/Main.enaml").is_none());
         assert_eq!(server.document_count(), 0);
+    }
+
+    #[test]
+    fn published_diagnostics_follow_parse_and_target_version() {
+        let mut server = ProtocolServer::new();
+        server.set_target_version((3, 14));
+
+        assert!(server.did_open(did_open(1, "enamldef Broken(\n")));
+        let malformed = server
+            .publish_diagnostics("file:///tmp/Main.enaml")
+            .unwrap();
+        assert_eq!(malformed.version, Some(1));
+        assert!(!malformed.diagnostics.is_empty());
+
+        assert!(server.did_change(did_change(2, "enamldef Main(Window):\n    pass\n")).unwrap());
+        let repaired = server
+            .publish_diagnostics("file:///tmp/Main.enaml")
+            .unwrap();
+        assert_eq!(repaired.version, Some(2));
+        assert!(repaired.diagnostics.is_empty());
+
+        assert!(server.did_change(did_change(3, "lazy import package\n")).unwrap());
+        let target = server
+            .publish_diagnostics("file:///tmp/Main.enaml")
+            .unwrap();
+        assert!(!target.diagnostics.is_empty());
+        assert_eq!(
+            target.diagnostics[0].severity,
+            Some(lsp_types::DiagnosticSeverity::WARNING)
+        );
     }
 }

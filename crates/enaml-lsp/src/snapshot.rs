@@ -1,5 +1,7 @@
 use enaml_lexer::decode_source_bytes;
-use enaml_parser::{Parse, ParserDiagnostic, parse};
+use enaml_parser::{
+    Parse, ParserDiagnostic, ParserOptions, parse, parse_with_options,
+};
 
 #[derive(Debug, Clone)]
 pub struct DocumentSnapshot {
@@ -7,17 +9,35 @@ pub struct DocumentSnapshot {
     version: i64,
     text: String,
     parse: Parse,
+    target_version: (u8, u8),
 }
 
 impl DocumentSnapshot {
     pub fn new(uri: impl Into<String>, version: i64, text: impl Into<String>) -> Self {
+        Self::new_with_target_version(uri, version, text, (3, 15))
+    }
+
+    pub fn new_with_target_version(
+        uri: impl Into<String>,
+        version: i64,
+        text: impl Into<String>,
+        target_version: (u8, u8),
+    ) -> Self {
         let text = text.into();
-        let parse = parse(&text);
+        let parse = if target_version == (3, 15) {
+            parse(&text)
+        } else {
+            parse_with_options(
+                &text,
+                ParserOptions { target_version },
+            )
+        };
         Self {
             uri: uri.into(),
             version,
             text,
             parse,
+            target_version,
         }
     }
 
@@ -42,6 +62,10 @@ impl DocumentSnapshot {
         &self.text
     }
 
+    pub fn target_version(&self) -> (u8, u8) {
+        self.target_version
+    }
+
     pub fn parse(&self) -> &Parse {
         &self.parse
     }
@@ -60,7 +84,12 @@ impl DocumentSnapshot {
         version: i64,
         text: impl Into<String>,
     ) -> DocumentSnapshot {
-        DocumentSnapshot::new(uri, version, text)
+        DocumentSnapshot::new_with_target_version(
+            uri,
+            version,
+            text,
+            self.target_version,
+        )
     }
 }
 
