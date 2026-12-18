@@ -22,101 +22,58 @@ pub enum ConversionError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineIndex {
-    text: String,
-    line_starts: Vec<usize>,
+    map: SourceMap,
 }
 
 impl LineIndex {
     pub fn new(text: impl Into<String>) -> Self {
-        let text = text.into();
-        let mut line_starts = vec![0];
-        let mut offset = 0usize;
-        let bytes = text.as_bytes();
-
-        while offset < bytes.len() {
-            match bytes[offset] {
-                b'\r' => {
-                    offset += 1;
-                    if offset < bytes.len() && bytes[offset] == b'\n' {
-                        offset += 1;
-                    }
-                    line_starts.push(offset);
-                }
-                b'\n' => {
-                    offset += 1;
-                    line_starts.push(offset);
-                }
-                byte => {
-                    let width = utf8_char_width(byte);
-                    offset = (offset + width).min(bytes.len());
-                }
-            }
+        Self {
+            map: SourceMap::new(text),
         }
-
-        Self { text, line_starts }
     }
 
     pub fn line_count(&self) -> u32 {
-        self.line_starts.len() as u32
+        self.map.line_count() as u32
     }
 
     pub fn text(&self) -> &str {
-        &self.text
+        self.map.text()
     }
 
     pub fn line_start(&self, line: u32) -> Option<usize> {
-        self.line_starts.get(line as usize).copied()
+        self.map.line_start(line as usize)
     }
 
     pub fn line_end(&self, line: u32) -> Option<usize> {
-        let start = self.line_start(line)?;
-        if line as usize + 1 < self.line_starts.len() {
-            let next = self.line_starts[line as usize + 1];
-            if next > start {
-                let mut end = next;
-                if end > start && self.text.as_bytes()[end - 1] == b'\n' {
-                    end -= 1;
-                }
-                if end > start && self.text.as_bytes()[end - 1] == b'\r' {
-                    end -= 1;
-                }
-                return Some(end);
-            }
-        }
-
-        Some(self.text.len())
+        self.map.line_end(line as usize)
     }
 
     pub fn line_length_utf16(&self, line: u32) -> Option<u32> {
         let start = self.line_start(line)?;
         let end = self.line_end(line)?;
-        Some(self.text[start..end].encode_utf16().count() as u32)
+        Some(self.map.text()[start..end].encode_utf16().count() as u32)
     }
 
     pub fn offset_to_position(&self, offset: usize) -> Result<Position, ConversionError> {
-        if offset > self.text.len() {
+        if offset > self.map.text().len() {
             return Err(ConversionError::OffsetOutOfRange {
                 offset,
-                len: self.text.len(),
+                len: self.map.text().len(),
             });
         }
-        if !self.text.is_char_boundary(offset) {
+        if !self.map.text().is_char_boundary(offset) {
             return Err(ConversionError::OffsetNotCharBoundary { offset });
         }
-
-        let line = self
-            .line_starts
-            .partition_point(|start| *start <= offset)
-            .saturating_sub(1);
-
-        let start = self.line_starts[line];
-        let end = self.line_end(line as u32).unwrap_or(self.text.len());
-        let prefix_end = offset.min(end);
-        let character = self.text[start..prefix_end].encode_utf16().count() as u32;
-
+        let position =
+            self.map
+                .offset_to_utf16(offset)
+                .ok_or(ConversionError::OffsetOutOfRange {
+                    offset,
+                    len: self.map.text().len(),
+                })?;
         Ok(Position {
-            line: line as u32,
-            character,
+            line: position.line,
+            character: position.character,
         })
     }
 
@@ -129,9 +86,16 @@ impl LineIndex {
             });
         }
 
-        let start = self.line_starts[position.line as usize];
-        let end = self.line_end(position.line).unwrap_or(self.text.len());
-        let line_length = self.text[start..end].encode_utf16().count() as u32;
+        let start = self
+            .line_start(position.line)
+            .ok_or(ConversionError::LineOutOfRange {
+                line: position.line,
+                line_count,
+            })?;
+        let end = self
+            .line_end(position.line)
+            .unwrap_or(self.map.text().len());
+        let line_length = self.map.text()[start..end].encode_utf16().count() as u32;
 
         if position.character > line_length {
             return Err(ConversionError::CharacterOutOfRange {
@@ -145,7 +109,7 @@ impl LineIndex {
         }
 
         let mut utf16_offset = 0u32;
-        for (relative, ch) in self.text[start..end].char_indices() {
+        for (relative, ch) in self.map.text()[start..end].char_indices() {
             let next = utf16_offset + ch.len_utf16() as u32;
             if position.character == utf16_offset {
                 return Ok(start + relative);
@@ -186,18 +150,6 @@ impl LineIndex {
             return Err(ConversionError::ReversedRange);
         }
         Ok((start, end))
-    }
-}
-
-fn utf8_char_width(first: u8) -> usize {
-    if first & 0x80 == 0 {
-        1
-    } else if first & 0xe0 == 0xc0 {
-        2
-    } else if first & 0xf0 == 0xe0 {
-        3
-    } else {
-        4
     }
 }
 
@@ -436,3 +388,4 @@ mod tests {
         }
     }
 }
+use enaml_source::SourceMap;
