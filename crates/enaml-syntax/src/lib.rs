@@ -151,6 +151,11 @@ pub enum SyntaxKind {
     TemplateInstBinding,
     TemplateArg,
     TemplateArgList,
+    NotExpr,
+    BoolExpr,
+    CompareExpr,
+    CompareOp,
+    CondExpr,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -310,6 +315,11 @@ impl rowan::Language for EnamlLanguage {
             1074 => SyntaxKind::TemplateInstBinding,
             1075 => SyntaxKind::TemplateArg,
             1076 => SyntaxKind::TemplateArgList,
+            1077 => SyntaxKind::NotExpr,
+            1078 => SyntaxKind::BoolExpr,
+            1079 => SyntaxKind::CompareExpr,
+            1080 => SyntaxKind::CompareOp,
+            1081 => SyntaxKind::CondExpr,
             _ => SyntaxKind::Unknown,
         }
     }

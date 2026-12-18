@@ -401,6 +401,59 @@ impl<'a> Parser<'a> {
                 break;
             }
 
+            let keyword_operator = match self.current_kind() {
+                Some(SyntaxKind::Keyword) => self.current().and_then(|token| match token.kind {
+                    TokenKind::Keyword(text) => Some(text),
+                    _ => None,
+                }),
+                _ => None,
+            };
+
+            if matches!(keyword_operator, Some("and" | "or")) {
+                self.start_node_at(checkpoint, SyntaxKind::BoolExpr);
+                self.bump();
+                let right_binding_power = match associativity {
+                    Associativity::Left => binding_power + 1,
+                    Associativity::Right => binding_power,
+                };
+                if !self.parse_expression(right_binding_power) {
+                    self.error(
+                        "expected expression after boolean operator",
+                        current_span(self.current()),
+                        current_text(self.current()),
+                    );
+                }
+                self.finish_node();
+                continue;
+            }
+
+            let is_comparison = matches!(
+                self.current_kind(),
+                Some(
+                    SyntaxKind::Less
+                        | SyntaxKind::LessEqual
+                        | SyntaxKind::Greater
+                        | SyntaxKind::GreaterEqual
+                        | SyntaxKind::EqualEqual
+                        | SyntaxKind::NotEqual
+                )
+            ) || matches!(keyword_operator, Some("in" | "is" | "not"));
+
+            if is_comparison {
+                self.start_node_at(checkpoint, SyntaxKind::CompareExpr);
+                self.parse_comparison_operator();
+                let right_binding_power = binding_power + 1;
+                if !self.parse_expression(right_binding_power) {
+                    self.error(
+                        "expected expression after comparison operator",
+                        current_span(self.current()),
+                        current_text(self.current()),
+                    );
+                }
+                self.finish_node();
+                continue;
+            }
+
             self.start_node_at(checkpoint, SyntaxKind::BinaryExpr);
             self.bump();
             let right_binding_power = match associativity {
@@ -417,7 +470,63 @@ impl<'a> Parser<'a> {
             self.finish_node();
         }
 
+        if minimum_binding_power <= CONDITIONAL_BINDING_POWER
+            && self.keyword_text_at_current() == Some("if")
+        {
+            self.start_node_at(checkpoint, SyntaxKind::CondExpr);
+            self.bump();
+            if !self.parse_expression(CONJUNCTION_BINDING_POWER) {
+                self.error(
+                    "expected condition after if",
+                    current_span(self.current()),
+                    current_text(self.current()),
+                );
+            }
+            if self.keyword_text_at_current() == Some("else") {
+                self.bump();
+            } else {
+                self.error(
+                    "expected else in conditional expression",
+                    current_span(self.current()),
+                    current_text(self.current()),
+                );
+            }
+            if !self.parse_expression(CONDITIONAL_BINDING_POWER) {
+                self.error(
+                    "expected expression after else",
+                    current_span(self.current()),
+                    current_text(self.current()),
+                );
+            }
+            self.finish_node();
+        }
+
         true
+    }
+
+    fn parse_comparison_operator(&mut self) {
+        self.start_node(SyntaxKind::CompareOp);
+        if self.keyword_text_at_current() == Some("not") {
+            self.bump();
+            if self.keyword_text_at_current() == Some("in") {
+                self.bump();
+            }
+        } else if self.keyword_text_at_current() == Some("is") {
+            self.bump();
+            if self.keyword_text_at_current() == Some("not") {
+                self.bump();
+            }
+        } else {
+            self.bump();
+        }
+        self.finish_node();
+    }
+
+    fn keyword_text_at_current(&self) -> Option<&'a str> {
+        match self.current()?.kind {
+            TokenKind::Keyword(text) => Some(text),
+            _ => None,
+        }
     }
 
     fn parse_prefix(&mut self) -> bool {
@@ -445,6 +554,13 @@ impl<'a> Parser<'a> {
                         _ => None,
                     })
                     .unwrap_or(false);
+                let is_not = self
+                    .current()
+                    .and_then(|token| match token.kind {
+                        TokenKind::Keyword(text) => Some(text == "not"),
+                        _ => None,
+                    })
+                    .unwrap_or(false);
                 if is_await {
                     let checkpoint = self.builder.checkpoint();
                     self.bump();
@@ -453,6 +569,20 @@ impl<'a> Parser<'a> {
                         let span = current_span(self.current());
                         self.error(
                             "expected expression after await",
+                            span,
+                            current_text(self.current()),
+                        );
+                    }
+                    self.finish_node();
+                    true
+                } else if is_not {
+                    let checkpoint = self.builder.checkpoint();
+                    self.bump();
+                    self.start_node_at(checkpoint, SyntaxKind::NotExpr);
+                    if !self.parse_expression(COMPARISON_BINDING_POWER) {
+                        let span = current_span(self.current());
+                        self.error(
+                            "expected expression after not",
                             span,
                             current_text(self.current()),
                         );
@@ -829,6 +959,7 @@ const BITWISE_OR_BINDING_POWER: u8 = 7;
 const COMPARISON_BINDING_POWER: u8 = 6;
 const CONJUNCTION_BINDING_POWER: u8 = 4;
 const DISJUNCTION_BINDING_POWER: u8 = 3;
+const CONDITIONAL_BINDING_POWER: u8 = 2;
 
 fn current_span(token: Option<&Token<'_>>) -> Span {
     token.map(|token| token.span).unwrap_or_else(|| Span {

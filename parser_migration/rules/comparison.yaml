@@ -26,33 +26,40 @@ evidence:
     - "Compare"
   version_gates: []
 migration:
-  status: "needs-review"
+  status: "implemented"
   classification:
     suggested: "pratt-special"
-    confirmed: null
+    confirmed: "pratt-special"
   parser:
-    entry: null
+    entry: "parse_expression"
     strategy: "pratt-special"
-    binding_power: null
+    binding_power: 6
     associativity: null
     expression_context: null
   syntax:
     nodes:
       - "COMPARE_EXPR"
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+      - "COMPARE_OP"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "COMPARISON_OPERATOR"
+    follow_tokens:
+      - "AND"
+      - "OR"
+      - "IF"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
     route: "direct-python-ast"
-    reviewed: false
+    reviewed: true
   tests:
-    valid_fixtures: []
-    invalid_fixtures: []
-    round_trip: false
-    precedence: false
+    valid_fixtures:
+      - "tests/core/parser/valid/python/expressions/boolean_and_conditional.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/malformed/missing_comma_after_first_expression.py"
+    round_trip: true
+    precedence: true
     version_gate: false
   review:
     owner: null

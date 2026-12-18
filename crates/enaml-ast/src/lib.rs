@@ -136,6 +136,10 @@ impl<'py> AstConversion<'py> {
             SyntaxKind::StringExpr => self.lower_string(node),
             SyntaxKind::BinaryExpr => self.lower_binary(node),
             SyntaxKind::UnaryExpr => self.lower_unary(node),
+            SyntaxKind::NotExpr => self.lower_not(node),
+            SyntaxKind::BoolExpr => self.lower_bool(node),
+            SyntaxKind::CompareExpr => self.lower_compare(node),
+            SyntaxKind::CondExpr => self.lower_conditional(node),
             SyntaxKind::GroupExpr => self.lower_group(node),
             SyntaxKind::TupleExpr => self.lower_tuple(node),
             SyntaxKind::ListExpr => self.lower_list(node),
@@ -251,6 +255,104 @@ impl<'py> AstConversion<'py> {
         self.constructor(
             "UnaryOp",
             &[("op", operator), ("operand", operand)],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_not(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let operand = node
+            .children()
+            .next()
+            .ok_or_else(|| PySyntaxError::new_err("missing operand after not"))?;
+        let operand = self.lower_expression(&operand)?;
+        let operator = self.ast.getattr("Not")?.call0()?;
+        self.constructor(
+            "UnaryOp",
+            &[("op", operator), ("operand", operand)],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_bool(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let mut operator = None;
+        for element in node.children_with_tokens() {
+            if let NodeOrToken::Token(token) = element
+                && let SyntaxKind::Keyword = token.kind()
+            {
+                match token.text().to_string().as_str() {
+                    "and" => operator = Some("And"),
+                    "or" => operator = Some("Or"),
+                    _ => {}
+                }
+            }
+        }
+        let operator_name =
+            operator.ok_or_else(|| PySyntaxError::new_err("missing boolean operator"))?;
+
+        let mut operands = Vec::new();
+        collect_bool_operands(node, operator_name, &mut operands);
+        let mut values = Vec::new();
+        for operand in operands {
+            values.push(self.lower_expression(&operand)?);
+        }
+        let values = PyList::new(self.py, values)?;
+        let operator = self.ast.getattr(operator_name)?.call0()?;
+        self.constructor(
+            "BoolOp",
+            &[("op", operator), ("values", values.into_any())],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_compare(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let mut operands = Vec::new();
+        let mut operators = Vec::new();
+        collect_compare_parts(node, &mut operands, &mut operators);
+        if operands.len() != operators.len() + 1 {
+            return Err(PySyntaxError::new_err(
+                "comparison expression requires initial and following operands",
+            ));
+        }
+
+        let initial = self.lower_expression(&operands[0])?;
+        let mut comparators = Vec::new();
+        let mut py_operators = Vec::new();
+        for (index, operator) in operators.iter().enumerate() {
+            let operator_name = comparison_operator_name(operator).ok_or_else(|| {
+                PySyntaxError::new_err(format!("unsupported comparison: {operator}"))
+            })?;
+            py_operators.push(self.ast.getattr(operator_name)?.call0()?);
+            comparators.push(self.lower_expression(&operands[index + 1])?);
+        }
+        let comparators = PyList::new(self.py, comparators)?;
+        let py_operators = PyList::new(self.py, py_operators)?;
+        self.constructor(
+            "Compare",
+            &[
+                ("left", initial),
+                ("ops", py_operators.into_any()),
+                ("comparators", comparators.into_any()),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_conditional(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let children: Vec<_> = node
+            .children()
+            .filter(|child| is_expression_kind(child.kind()))
+            .collect();
+        if children.len() != 3 {
+            return Err(PySyntaxError::new_err(
+                "conditional expression requires body, test, and else expression",
+            ));
+        }
+        let body = self.lower_expression(&children[0])?;
+        let test = self.lower_expression(&children[1])?;
+        let orelse = self.lower_expression(&children[2])?;
+        self.constructor(
+            "IfExp",
+            &[("body", body), ("test", test), ("orelse", orelse)],
             self.semantic_range(node),
         )
     }
@@ -570,6 +672,95 @@ impl<'py> AstConversion<'py> {
     }
 }
 
+fn collect_bool_operands(node: &SyntaxNode, operator_name: &str, operands: &mut Vec<SyntaxNode>) {
+    for element in node.children_with_tokens() {
+        if let NodeOrToken::Node(child) = element {
+            if child.kind() == SyntaxKind::BoolExpr {
+                if bool_operator_name(&child) == Some(operator_name) {
+                    collect_bool_operands(&child, operator_name, operands);
+                } else {
+                    operands.push(child);
+                }
+            } else if is_expression_kind(child.kind()) {
+                operands.push(child);
+            }
+        }
+    }
+}
+
+fn bool_operator_name(node: &SyntaxNode) -> Option<&'static str> {
+    for element in node.children_with_tokens() {
+        if let NodeOrToken::Token(token) = element
+            && matches!(token.kind(), SyntaxKind::Keyword)
+        {
+            return match token.text().to_string().as_str() {
+                "and" => Some("And"),
+                "or" => Some("Or"),
+                _ => None,
+            };
+        }
+    }
+    None
+}
+
+fn collect_compare_parts(
+    node: &SyntaxNode,
+    operands: &mut Vec<SyntaxNode>,
+    operators: &mut Vec<String>,
+) {
+    for element in node.children_with_tokens() {
+        if let NodeOrToken::Node(child) = element {
+            match child.kind() {
+                SyntaxKind::CompareExpr => {
+                    collect_compare_parts(&child, operands, operators);
+                }
+                SyntaxKind::CompareOp => {
+                    let parts = child
+                        .descendants_with_tokens()
+                        .filter_map(|element| match element {
+                            NodeOrToken::Token(token)
+                                if !matches!(
+                                    token.kind(),
+                                    SyntaxKind::Whitespace
+                                        | SyntaxKind::Comment
+                                        | SyntaxKind::Nl
+                                        | SyntaxKind::Newline
+                                        | SyntaxKind::Indent
+                                        | SyntaxKind::Dedent
+                                ) =>
+                            {
+                                Some(token.text().to_string())
+                            }
+                            NodeOrToken::Node(_) => None,
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    let text = parts.join(" ");
+                    operators.push(text);
+                }
+                kind if is_expression_kind(kind) => operands.push(child),
+                _ => {}
+            }
+        }
+    }
+}
+
+fn comparison_operator_name(operator: &str) -> Option<&'static str> {
+    match operator {
+        "==" => Some("Eq"),
+        "!=" => Some("NotEq"),
+        "<" => Some("Lt"),
+        "<=" => Some("LtE"),
+        ">" => Some("Gt"),
+        ">=" => Some("GtE"),
+        "in" => Some("In"),
+        "not in" => Some("NotIn"),
+        "is" => Some("Is"),
+        "is not" => Some("IsNot"),
+        _ => None,
+    }
+}
+
 fn is_expression_kind(kind: SyntaxKind) -> bool {
     matches!(
         kind,
@@ -583,6 +774,10 @@ fn is_expression_kind(kind: SyntaxKind) -> bool {
             | SyntaxKind::SetExpr
             | SyntaxKind::BinaryExpr
             | SyntaxKind::UnaryExpr
+            | SyntaxKind::NotExpr
+            | SyntaxKind::BoolExpr
+            | SyntaxKind::CompareExpr
+            | SyntaxKind::CondExpr
             | SyntaxKind::CallExpr
             | SyntaxKind::AttrExpr
             | SyntaxKind::IndexExpr

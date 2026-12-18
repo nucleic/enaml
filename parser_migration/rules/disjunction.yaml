@@ -28,33 +28,37 @@ evidence:
     - "Or"
   version_gates: []
 migration:
-  status: "needs-review"
+  status: "implemented"
   classification:
     suggested: "pratt-special"
-    confirmed: null
+    confirmed: "pratt-special"
   parser:
-    entry: null
+    entry: "parse_expression"
     strategy: "pratt-special"
-    binding_power: null
+    binding_power: 3
     associativity: null
     expression_context: null
   syntax:
     nodes:
       - "BOOL_EXPR"
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "OR"
+    follow_tokens:
+      - "IF"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
     route: "direct-python-ast"
-    reviewed: false
+    reviewed: true
   tests:
-    valid_fixtures: []
-    invalid_fixtures: []
-    round_trip: false
-    precedence: false
+    valid_fixtures:
+      - "tests/core/parser/valid/python/expressions/boolean_and_conditional.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/malformed/missing_comma_in_conditional_group.py"
+    round_trip: true
+    precedence: true
     version_gate: false
   review:
     owner: null
