@@ -7,6 +7,149 @@ use crate::{
     snapshot::DocumentSnapshot,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SyntacticContext {
+    Module,
+    EnamlBody,
+    ChildBody,
+    Binding,
+    TemplateInstantiation,
+}
+
+fn syntactic_context(text: &str, position: LspPosition) -> SyntacticContext {
+    let lines = text.split_inclusive('\n').collect::<Vec<_>>();
+    let line_index = position.line as usize;
+    let current = lines
+        .get(line_index)
+        .map(|line| line.trim_end_matches(['\r', '\n']))
+        .unwrap_or("");
+    let indentation = current
+        .chars()
+        .take_while(|ch| matches!(ch, ' ' | '\t'))
+        .count();
+
+    if indentation == 0 {
+        return SyntacticContext::Module;
+    }
+
+    if current.contains("<<")
+        || current.contains(">>")
+        || current.contains(":=")
+        || current.contains("=")
+    {
+        return SyntacticContext::Binding;
+    }
+
+    let mut previous = String::new();
+    for line in lines.iter().take(line_index).rev() {
+        let line = line.trim_end_matches(['\r', '\n']);
+        if !line.trim().is_empty() {
+            previous = line.to_string();
+            break;
+        }
+    }
+    let previous_trimmed = previous.trim_start();
+    if previous_trimmed.starts_with("template ")
+        && previous_trimmed.ends_with(':')
+    {
+        return SyntacticContext::TemplateInstantiation;
+    }
+
+    if previous_trimmed.ends_with(':') {
+        let previous_indentation = previous
+            .chars()
+            .take_while(|ch| matches!(ch, ' ' | '\t'))
+            .count();
+        if previous_indentation < indentation {
+            return SyntacticContext::ChildBody;
+        }
+    }
+
+    SyntacticContext::EnamlBody
+}
+
+fn syntactic_completion_items(
+    snapshot: &DocumentSnapshot,
+    position: LspPosition,
+) -> Vec<CompletionItem> {
+    let prefix = snapshot
+        .text()
+        .split_inclusive('\n')
+        .nth(position.line as usize)
+        .map(|line| line.trim_end_matches(['\r', '\n']))
+        .unwrap_or("");
+    let prefix = prefix
+        .chars()
+        .skip_while(|ch| matches!(ch, ' ' | '\t'))
+        .collect::<String>();
+    let prefix = prefix
+        .chars()
+        .rev()
+        .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect::<String>();
+
+    let keywords = match syntactic_context(snapshot.text(), position) {
+        SyntacticContext::Module => vec![
+            ("enamldef", "Enaml component declaration"),
+            ("template", "Enaml template declaration"),
+            ("pragma", "Enaml pragma"),
+            ("import", "Python import"),
+            ("from", "Python from-import"),
+            ("def", "Python function"),
+            ("async", "Python async function"),
+            ("class", "Python class"),
+        ],
+        SyntacticContext::EnamlBody => vec![
+            ("attr", "Enaml attribute declaration"),
+            ("event", "Enaml event declaration"),
+            ("const", "Enaml const declaration"),
+            ("alias", "Enaml alias declaration"),
+            ("func", "Declarative function"),
+            ("template", "Nested template declaration"),
+            ("pass", "Empty suite"),
+        ],
+        SyntacticContext::ChildBody => vec![
+            ("attr", "Enaml attribute declaration"),
+            ("event", "Enaml event declaration"),
+            ("const", "Enaml const declaration"),
+            ("alias", "Enaml alias declaration"),
+            ("func", "Declarative function"),
+            ("pass", "Empty child suite"),
+        ],
+        SyntacticContext::Binding => vec![
+            ("<<", "One-way binding operator"),
+            (">>", "Notification binding operator"),
+            (":=", "Two-way binding operator"),
+        ],
+        SyntacticContext::TemplateInstantiation => vec![
+            ("pass", "Empty template-instantiation suite"),
+            ("const", "Template-local const"),
+            ("attr", "Template-local attribute"),
+        ],
+    };
+
+    keywords
+        .into_iter()
+        .filter(|(keyword, _)| keyword.starts_with(&prefix))
+        .map(|(keyword, detail)| CompletionItem {
+            label: keyword.to_string(),
+            kind: Some(if matches!(keyword, "enamldef" | "template" | "def" | "class" | "func") {
+                CompletionItemKind::KEYWORD
+            } else if matches!(keyword, "<<" | ">>" | ":=" | "=" | "<<=" | ">>=") {
+                CompletionItemKind::OPERATOR
+            } else {
+                CompletionItemKind::KEYWORD
+            }),
+            detail: Some(detail.to_string()),
+            insert_text: Some(keyword.to_string()),
+            ..CompletionItem::default()
+        })
+        .collect()
+}
+
 fn kind_for_symbol(kind: PythonSymbolKind) -> CompletionItemKind {
     match kind {
         PythonSymbolKind::Function
@@ -152,7 +295,9 @@ pub fn completion_items_for_position(
             ..CompletionItem::default()
         })
         .collect::<Vec<_>>();
+    items.extend(syntactic_completion_items(snapshot, position));
     items.sort_by(|left, right| left.label.cmp(&right.label));
+    items.dedup_by(|left, right| left.label == right.label);
     items
 }
 
@@ -247,5 +392,56 @@ print(resource)
         let items = completion_items(&snapshot, Position::new(1, 6));
         assert!(items.iter().any(|item| item.label == "a"));
         assert!(items.iter().any(|item| item.label == "b"));
+    }
+
+    #[test]
+    fn syntactic_completion_offers_context_keywords_and_operators() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            4,
+            r#"enamldef MainWindow(Window):
+    text <<
+    Label:
+        
+"#,
+        );
+
+        let module = completion_items(
+            &snapshot,
+            Position::new(0, 0),
+        );
+        assert!(module.iter().any(|item| item.label == "enamldef"));
+        assert!(module.iter().any(|item| item.label == "template"));
+        assert!(!module.iter().any(|item| item.label == "attr"));
+
+        let enaml_body = completion_items(
+            &snapshot,
+            Position::new(1, 4),
+        );
+        assert!(enaml_body.iter().any(|item| item.label == "<<"));
+
+        let child_body = completion_items(
+            &snapshot,
+            Position::new(3, 8),
+        );
+        assert!(child_body.iter().any(|item| item.label == "attr"));
+    }
+
+    #[test]
+    fn incomplete_operator_and_template_instantiation_get_syntax_items() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            5,
+            r#"template Panel(item):
+    Label:
+"#,
+        );
+
+        let template = completion_items(
+            &snapshot,
+            Position::new(1, 10),
+        );
+        assert!(template.iter().any(|item| item.label == "attr"));
+        assert!(template.iter().any(|item| item.label == "pass"));
     }
 }
