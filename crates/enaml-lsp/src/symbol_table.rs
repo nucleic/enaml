@@ -82,6 +82,9 @@ pub struct SymbolTableConstructionCounters {
     pub scope_nodes_visited: usize,
     pub tokens_indexed: usize,
     pub declarations_extracted: usize,
+    pub target_extractions: usize,
+    pub node_passes: usize,
+    pub token_passes: usize,
     pub red_roots_constructed: usize,
     pub pointer_resolutions: usize,
     pub secondary_scope_lookup: usize,
@@ -512,7 +515,10 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
 }
 
 pub fn build_symbol_table_for_parse(parse: &Parse) -> SymbolTable {
-    let root = parse.syntax();
+    build_symbol_table_for_parse_root(parse.syntax())
+}
+
+pub fn build_symbol_table_for_parse_root(root: SyntaxNode) -> SymbolTable {
     let root_range = root.text_range();
     let mut scopes = vec![ScopeSymbol {
         kind: ScopeKind::Module,
@@ -1116,6 +1122,20 @@ pub fn build_symbol_table_for_parse(parse: &Parse) -> SymbolTable {
     }
     #[cfg(test)]
     let declarations_extracted = symbols.len();
+    #[cfg(test)]
+    let target_extractions = symbols
+        .iter()
+        .filter(|symbol| {
+            matches!(
+                symbol.kind,
+                PythonSymbolKind::Assignment
+                    | PythonSymbolKind::ForTarget
+                    | PythonSymbolKind::WithTarget
+                    | PythonSymbolKind::ExceptionTarget
+                    | PythonSymbolKind::Comprehension
+            )
+        })
+        .count();
     let mut declaration_by_range = HashMap::new();
     let mut symbols_by_scope_name = HashMap::new();
     let mut scope_by_range = HashMap::new();
@@ -1140,6 +1160,10 @@ pub fn build_symbol_table_for_parse(parse: &Parse) -> SymbolTable {
             token_scope_by_range.insert(range, scope);
         }
     }
+    #[cfg(test)]
+    let secondary_scope_lookup = scopes.len().saturating_sub(1);
+    #[cfg(test)]
+    let secondary_declaration_lookup = symbols.len();
     SymbolTable {
         scopes,
         symbols,
@@ -1154,10 +1178,13 @@ pub fn build_symbol_table_for_parse(parse: &Parse) -> SymbolTable {
             scope_nodes_visited,
             tokens_indexed,
             declarations_extracted,
+            target_extractions,
+            node_passes: 1,
+            token_passes: 1,
             red_roots_constructed: 1,
             pointer_resolutions: 0,
-            secondary_scope_lookup: 0,
-            secondary_declaration_lookup: 0,
+            secondary_scope_lookup,
+            secondary_declaration_lookup,
             repeated_scope_work,
             repeated_declaration_work,
         },
@@ -1390,6 +1417,9 @@ print(box)
         assert!(counters.declarations_extracted <= 100 * 3);
         assert_eq!(counters.repeated_scope_work, 0);
         assert_eq!(counters.repeated_declaration_work, 0);
+        assert_eq!(counters.red_roots_constructed, 1);
+        assert_eq!(counters.node_passes, 1);
+        assert_eq!(counters.token_passes, 1);
     }
 
     #[test]

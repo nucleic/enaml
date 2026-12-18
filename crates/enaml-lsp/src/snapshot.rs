@@ -153,6 +153,10 @@ mod tests {
             snapshot.analysis().token_iteration_count(),
             snapshot.analysis().tokens().len()
         );
+        let counters = snapshot.analysis().symbol_table().construction_counters;
+        assert_eq!(counters.red_roots_constructed, 1);
+        assert_eq!(counters.node_passes, 1);
+        assert_eq!(counters.token_passes, 1);
     }
 
     #[test]

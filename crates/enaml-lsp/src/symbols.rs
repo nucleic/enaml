@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use crate::{
     queries::{DeclarationKind, query_rowan},
     snapshot::DocumentSnapshot,
-    symbol_table::{PythonSymbolKind, SymbolTable, build_symbol_table_for_parse},
+    symbol_table::{PythonSymbolKind, SymbolTable, build_symbol_table_for_parse_root},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -134,6 +134,10 @@ impl SymbolResolver {
     }
 
     pub fn for_symbol_table(parse: &enaml_parser::Parse, table: &SymbolTable) -> Self {
+        Self::for_symbol_table_root(parse.syntax(), table)
+    }
+
+    pub fn for_symbol_table_root(root: SyntaxNode, table: &SymbolTable) -> Self {
         fn legacy_kind(kind: PythonSymbolKind) -> SymbolKind {
             match kind {
                 PythonSymbolKind::EnamlComponent => SymbolKind::EnamlDef,
@@ -160,7 +164,6 @@ impl SymbolResolver {
             }
         }
 
-        let root = parse.syntax();
         let mut declarations = Vec::new();
         for symbol in &table.symbols {
             let scope_range = table
@@ -335,8 +338,9 @@ impl SymbolResolver {
     }
 
     pub fn for_parse(parse: &enaml_parser::Parse) -> Self {
-        let table = build_symbol_table_for_parse(parse);
-        Self::for_symbol_table(parse, &table)
+        let root = parse.syntax();
+        let table = build_symbol_table_for_parse_root(root.clone());
+        Self::for_symbol_table_root(root, &table)
     }
 
     #[allow(dead_code)]
