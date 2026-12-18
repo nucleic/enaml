@@ -233,6 +233,7 @@ pub struct ProtocolServer {
     document_generations: Arc<RwLock<HashMap<String, u64>>>,
     semantic_refresh_pending: Arc<AtomicBool>,
     semantic_signatures: Arc<RwLock<HashMap<String, String>>>,
+    semantic_signature_generations: Arc<RwLock<HashMap<String, u64>>>,
     #[cfg(test)]
     analysis_barrier: Option<Arc<AnalysisBarrier>>,
 }
@@ -263,6 +264,7 @@ impl ProtocolServer {
             document_generations: Arc::new(RwLock::new(HashMap::new())),
             semantic_refresh_pending: Arc::new(AtomicBool::new(false)),
             semantic_signatures: Arc::new(RwLock::new(HashMap::new())),
+            semantic_signature_generations: Arc::new(RwLock::new(HashMap::new())),
             #[cfg(test)]
             analysis_barrier: None,
         }
@@ -381,7 +383,41 @@ impl ProtocolServer {
     }
 
     async fn record_semantic_change(&self, uri: &str, snapshot: &DocumentSnapshot) {
-        let signature = semantic_classification_signature(snapshot);
+        let generation = self.document_generation(uri).await;
+        let signature = self
+            .run_blocking_analysis(
+                uri,
+                snapshot.clone(),
+                generation,
+                semantic_classification_signature,
+            )
+            .await;
+        let Some(signature) = signature else {
+            return;
+        };
+
+        let current_generation = self.document_generation(uri).await;
+        if current_generation != generation
+            || self.shutdown_received.load(Ordering::SeqCst)
+            || !self.documents.read().await.get(uri).is_some_and(|current| {
+                current.version() == snapshot.version()
+                    && current.text() == snapshot.text()
+                    && current.target_version() == snapshot.target_version()
+            })
+        {
+            return;
+        }
+
+        let mut signature_generations = self.semantic_signature_generations.write().await;
+        if signature_generations
+            .get(uri)
+            .is_some_and(|committed| *committed > generation)
+        {
+            return;
+        }
+        signature_generations.insert(uri.to_string(), generation);
+        drop(signature_generations);
+
         let mut signatures = self.semantic_signatures.write().await;
         let changed = signatures
             .get(uri)
@@ -602,22 +638,8 @@ impl LanguageServer for ProtocolServer {
         }
         drop(_lifecycle);
 
-        let mut classification_changed = false;
-        let mut signatures = self.semantic_signatures.write().await;
         for (uri, snapshot) in retargeted {
-            let signature = semantic_classification_signature(&snapshot);
-            let changed = signatures
-                .get(&uri)
-                .is_some_and(|previous| previous != &signature);
-            if changed {
-                classification_changed = true;
-            }
-            signatures.insert(uri, signature);
-        }
-        drop(signatures);
-        if classification_changed {
-            self.semantic_refresh_pending.store(true, Ordering::SeqCst);
-            self.send_semantic_refresh_if_supported().await;
+            self.record_semantic_change(&uri, &snapshot).await;
         }
         for (uri, version) in affected_uris {
             if let Ok(uri) = tower_lsp::lsp_types::Url::parse(&uri) {
@@ -641,6 +663,7 @@ impl LanguageServer for ProtocolServer {
     async fn shutdown(&self) -> Result<()> {
         let _lifecycle = self.lifecycle.lock().await;
         self.shutdown_received.store(true, Ordering::SeqCst);
+        self.semantic_refresh_pending.store(false, Ordering::SeqCst);
         self.client
             .send_notification::<ProcessExitNotification>(ProcessExitParams {
                 code: 0,
@@ -733,6 +756,13 @@ impl LanguageServer for ProtocolServer {
         self.increment_document_generation(uri.as_str()).await;
         self.documents.write().await.close(uri.as_str());
         self.semantic_signatures.write().await.remove(uri.as_str());
+        self.semantic_signature_generations
+            .write()
+            .await
+            .remove(uri.as_str());
+        if self.semantic_signatures.read().await.is_empty() {
+            self.semantic_refresh_pending.store(false, Ordering::SeqCst);
+        }
         self.client.publish_diagnostics(uri, Vec::new(), None).await;
     }
 
@@ -875,6 +905,7 @@ impl LanguageServer for ProtocolServer {
 
 #[cfg(test)]
 mod tower_lsp_tests {
+    use crate::snapshot::DocumentSnapshot;
     use futures::{SinkExt, StreamExt};
     use serde_json::json;
     use std::sync::Arc;
@@ -1526,6 +1557,66 @@ mod tower_lsp_tests {
             .finish();
         let response = service.ready().await.unwrap().call(new_request).await;
         assert!(matches!(response, Ok(Some(response)) if response.error().is_none()));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_newer_signature_commit_invalidates_older_version() {
+        let (mut service, mut socket) = LspService::new(ProtocolServer::new);
+        let _ = service
+            .ready()
+            .await
+            .unwrap()
+            .call(initialize_request(1))
+            .await;
+        let open = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/SignatureRace.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": "enamldef Main(Window):\n    attr title: str\n"
+                }
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(open).await;
+        let _ = tokio::time::timeout(Duration::from_secs(1), socket.next())
+            .await
+            .expect("initial signature diagnostic")
+            .expect("client socket");
+        assert!(service.inner().take_semantic_refresh());
+
+        let server = service.inner();
+        let older = server
+            .document_store()
+            .read()
+            .await
+            .get("file:///tmp/SignatureRace.enaml")
+            .cloned()
+            .unwrap();
+        let newer = DocumentSnapshot::new(
+            "file:///tmp/SignatureRace.enaml",
+            2,
+            "enamldef Main(Window):\n    event newest\n",
+        );
+        server
+            .document_store()
+            .write()
+            .await
+            .change_snapshot(newer.clone());
+        server
+            .increment_document_generation("file:///tmp/SignatureRace.enaml")
+            .await;
+
+        server
+            .record_semantic_change("file:///tmp/SignatureRace.enaml", &older)
+            .await;
+        assert!(!server.take_semantic_refresh());
+
+        server
+            .record_semantic_change("file:///tmp/SignatureRace.enaml", &newer)
+            .await;
+        assert!(server.take_semantic_refresh());
+        assert!(!server.take_semantic_refresh());
     }
 
     #[tokio::test(flavor = "current_thread")]
