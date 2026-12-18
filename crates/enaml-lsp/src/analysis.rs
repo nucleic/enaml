@@ -8,6 +8,7 @@ use rowan::{NodeOrToken, TextRange};
 
 use crate::symbol_table::{SymbolTable, build_symbol_table_for_parse_root};
 use crate::symbols::SymbolResolver;
+use crate::syntax::explicit_self_member_ranges;
 
 #[derive(Debug)]
 pub struct AnalysisControl {
@@ -79,6 +80,7 @@ pub struct SnapshotAnalysis {
     child_type_ranges: HashSet<TextRange>,
     enaml_base_ranges: HashSet<TextRange>,
     scope_by_range: std::collections::HashMap<TextRange, TextRange>,
+    explicit_self_member_ranges: HashSet<TextRange>,
     declaration_count: usize,
     token_iteration_count: usize,
 }
@@ -94,6 +96,7 @@ impl SnapshotAnalysis {
         let mut child_type_ranges = HashSet::new();
         let mut enaml_base_ranges = HashSet::new();
         let mut scope_by_range = HashMap::new();
+        let explicit_self_member_ranges = explicit_self_member_ranges(&root);
 
         for element in root.descendants_with_tokens() {
             let NodeOrToken::Token(token) = element else {
@@ -202,6 +205,7 @@ impl SnapshotAnalysis {
             child_type_ranges,
             enaml_base_ranges,
             scope_by_range,
+            explicit_self_member_ranges,
             declaration_count,
             token_iteration_count,
         }
@@ -231,7 +235,16 @@ impl SnapshotAnalysis {
     }
 
     pub fn scope_for_range(&self, range: TextRange) -> Option<TextRange> {
+        if let Some(scope) = self.symbol_table.token_scope_by_range.get(&range)
+            && let Some(scope_symbol) = self.symbol_table.scopes.get(*scope)
+        {
+            return Some(scope_symbol.range);
+        }
         self.scope_by_range.get(&range).copied()
+    }
+
+    pub fn is_explicit_self_member(&self, range: TextRange) -> bool {
+        self.explicit_self_member_ranges.contains(&range)
     }
 
     pub fn declaration_count(&self) -> usize {

@@ -1,11 +1,18 @@
 use enaml_syntax::SyntaxKind;
 use enaml_syntax::SyntaxNode;
-use rowan::{NodeOrToken, TextRange};
+use rowan::TextRange;
 use tower_lsp::lsp_types::{
     DocumentSymbol, Position as LspPosition, Range as LspRange, SymbolKind,
 };
 
-use crate::{LineIndex, snapshot::DocumentSnapshot};
+use crate::{
+    LineIndex,
+    snapshot::DocumentSnapshot,
+    syntax::{
+        binding_lhs, child_name as syntax_child_name, direct_name as syntax_direct_name,
+        explicit_child_id, storage_kind,
+    },
+};
 
 fn lsp_range(index: &LineIndex, range: TextRange) -> Option<LspRange> {
     let start = u32::from(range.start()) as usize;
@@ -16,106 +23,6 @@ fn lsp_range(index: &LineIndex, range: TextRange) -> Option<LspRange> {
         start: LspPosition::new(start.line, start.character),
         end: LspPosition::new(end.line, end.character),
     })
-}
-
-fn first_direct_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
-    let mut saw_keyword = false;
-    for element in node.children_with_tokens() {
-        let token = match element {
-            NodeOrToken::Token(token) => token,
-            NodeOrToken::Node(_) => continue,
-        };
-        if matches!(
-            token.text(),
-            "enamldef"
-                | "template"
-                | "def"
-                | "class"
-                | "async"
-                | "attr"
-                | "event"
-                | "const"
-                | "alias"
-                | "func"
-        ) {
-            saw_keyword = true;
-            continue;
-        }
-        if saw_keyword && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
-            return Some((token.text().to_string(), token.text_range()));
-        }
-    }
-
-    node.children_with_tokens()
-        .find_map(|element| match element {
-            NodeOrToken::Token(token)
-                if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
-            {
-                Some((token.text().to_string(), token.text_range()))
-            }
-            _ => None,
-        })
-}
-
-fn binding_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
-    let mut name = String::new();
-    let mut start = None;
-    let mut end = None;
-    for element in node.children_with_tokens() {
-        match element {
-            NodeOrToken::Token(token)
-                if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Dot) =>
-            {
-                if start.is_none() {
-                    start = Some(token.text_range().start());
-                }
-                end = Some(token.text_range().end());
-                name.push_str(token.text());
-            }
-            NodeOrToken::Node(child) if child.kind() == SyntaxKind::OperatorExpr => break,
-            _ => {}
-        }
-    }
-    let range = start
-        .zip(end)
-        .map(|(start, end)| TextRange::new(start, end));
-    let range = range?;
-    if name.is_empty() {
-        None
-    } else {
-        Some((name, range))
-    }
-}
-
-fn child_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
-    let identifiers = node
-        .children_with_tokens()
-        .filter_map(|element| match element {
-            NodeOrToken::Token(token)
-                if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
-            {
-                Some((token.text().to_string(), token.text_range()))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    identifiers
-        .get(1)
-        .cloned()
-        .or_else(|| identifiers.first().cloned())
-}
-
-fn direct_storage_keyword(node: &SyntaxNode) -> Option<&str> {
-    for element in node.children_with_tokens() {
-        if let NodeOrToken::Token(token) = element {
-            match token.text() {
-                "attr" => return Some("attr"),
-                "event" => return Some("event"),
-                _ => {}
-            }
-        }
-    }
-    None
 }
 
 #[allow(deprecated)]
@@ -163,7 +70,7 @@ fn nested_children(index: &LineIndex, node: &SyntaxNode) -> Option<Vec<DocumentS
     for child in body.children() {
         let (name, kind, name_range, fallback) = match child.kind() {
             SyntaxKind::StorageExpr => {
-                let kind = if direct_storage_keyword(&child) == Some("event") {
+                let kind = if storage_kind(&child) == Some("event") {
                     SymbolKind::EVENT
                 } else {
                     SymbolKind::PROPERTY
@@ -173,7 +80,7 @@ fn nested_children(index: &LineIndex, node: &SyntaxNode) -> Option<Vec<DocumentS
                 } else {
                     "<attr>"
                 };
-                let name = first_direct_name(&child);
+                let name = syntax_direct_name(&child);
                 (
                     name.as_ref().map(|(name, _)| name.clone()),
                     kind,
@@ -182,7 +89,7 @@ fn nested_children(index: &LineIndex, node: &SyntaxNode) -> Option<Vec<DocumentS
                 )
             }
             SyntaxKind::ConstExpr => {
-                let name = first_direct_name(&child);
+                let name = syntax_direct_name(&child);
                 (
                     name.as_ref().map(|(name, _)| name.clone()),
                     SymbolKind::CONSTANT,
@@ -191,7 +98,7 @@ fn nested_children(index: &LineIndex, node: &SyntaxNode) -> Option<Vec<DocumentS
                 )
             }
             SyntaxKind::AliasExpr => {
-                let name = first_direct_name(&child);
+                let name = syntax_direct_name(&child);
                 (
                     name.as_ref().map(|(name, _)| name.clone()),
                     SymbolKind::VARIABLE,
@@ -200,7 +107,7 @@ fn nested_children(index: &LineIndex, node: &SyntaxNode) -> Option<Vec<DocumentS
                 )
             }
             SyntaxKind::Binding | SyntaxKind::ExBinding => {
-                let name = binding_name(&child);
+                let name = binding_lhs(&child);
                 (
                     name.as_ref().map(|(name, _)| name.clone()),
                     SymbolKind::PROPERTY,
@@ -209,7 +116,7 @@ fn nested_children(index: &LineIndex, node: &SyntaxNode) -> Option<Vec<DocumentS
                 )
             }
             SyntaxKind::ChildDef => {
-                let name = child_name(&child);
+                let name = explicit_child_id(&child).or_else(|| syntax_child_name(&child));
                 (
                     name.as_ref().map(|(name, _)| name.clone()),
                     SymbolKind::CLASS,
@@ -218,7 +125,7 @@ fn nested_children(index: &LineIndex, node: &SyntaxNode) -> Option<Vec<DocumentS
                 )
             }
             SyntaxKind::DeclFunc => {
-                let name = first_direct_name(&child);
+                let name = syntax_direct_name(&child);
                 (
                     name.as_ref().map(|(name, _)| name.clone()),
                     SymbolKind::FUNCTION,
@@ -227,7 +134,7 @@ fn nested_children(index: &LineIndex, node: &SyntaxNode) -> Option<Vec<DocumentS
                 )
             }
             SyntaxKind::Template => {
-                let name = first_direct_name(&child);
+                let name = syntax_direct_name(&child);
                 (
                     name.as_ref().map(|(name, _)| name.clone()),
                     SymbolKind::FUNCTION,
@@ -236,7 +143,7 @@ fn nested_children(index: &LineIndex, node: &SyntaxNode) -> Option<Vec<DocumentS
                 )
             }
             SyntaxKind::EnamlDef => {
-                let name = first_direct_name(&child);
+                let name = syntax_direct_name(&child);
                 (
                     name.as_ref().map(|(name, _)| name.clone()),
                     SymbolKind::CLASS,
@@ -276,11 +183,11 @@ pub fn document_symbols(snapshot: &DocumentSnapshot) -> Vec<DocumentSymbol> {
 
     for node in items {
         let (kind, name_range) = match node.kind() {
-            SyntaxKind::EnamlDef => (SymbolKind::CLASS, first_direct_name(&node)),
-            SyntaxKind::Template => (SymbolKind::FUNCTION, first_direct_name(&node)),
-            SyntaxKind::ClassDef => (SymbolKind::CLASS, first_direct_name(&node)),
+            SyntaxKind::EnamlDef => (SymbolKind::CLASS, syntax_direct_name(&node)),
+            SyntaxKind::Template => (SymbolKind::FUNCTION, syntax_direct_name(&node)),
+            SyntaxKind::ClassDef => (SymbolKind::CLASS, syntax_direct_name(&node)),
             SyntaxKind::FunctionDef | SyntaxKind::AsyncFunctionDef => {
-                (SymbolKind::FUNCTION, first_direct_name(&node))
+                (SymbolKind::FUNCTION, syntax_direct_name(&node))
             }
             _ => continue,
         };

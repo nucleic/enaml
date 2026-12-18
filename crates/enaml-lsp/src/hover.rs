@@ -11,32 +11,6 @@ use crate::{
     snapshot::DocumentSnapshot,
 };
 
-fn explicit_self_member_at(snapshot: &DocumentSnapshot, token_range: TextRange) -> bool {
-    snapshot
-        .parse()
-        .syntax()
-        .descendants()
-        .filter(|node| node.kind() == SyntaxKind::AttrExpr)
-        .any(|node| {
-            if !node.text_range().contains_range(token_range) {
-                return false;
-            }
-            let mut saw_self = false;
-            for element in node.descendants_with_tokens() {
-                match element {
-                    NodeOrToken::Token(token) if token.text() == "self" => {
-                        saw_self = true;
-                    }
-                    NodeOrToken::Token(token) if saw_self && token.text_range() == token_range => {
-                        return true;
-                    }
-                    _ => {}
-                }
-            }
-            false
-        })
-}
-
 fn lsp_range(index: &LineIndex, range: TextRange) -> Option<LspRange> {
     let start = u32::from(range.start()) as usize;
     let end = u32::from(range.end()) as usize;
@@ -110,7 +84,7 @@ pub fn hover_for_position(snapshot: &DocumentSnapshot, position: LspPosition) ->
     let name = name?;
     let range = lsp_range(&index, token_range)?;
     let table = snapshot.analysis().symbol_table();
-    let resolution = if explicit_self_member_at(snapshot, token_range) {
+    let resolution = if snapshot.analysis().is_explicit_self_member(token_range) {
         if table
             .resolve_explicit_self_member_in_document(snapshot, &name, offset as usize)
             .is_some()
@@ -158,7 +132,7 @@ Declared as an Enaml attribute or event in the enclosing definition."
         }
     };
 
-    let explicit_self_member = explicit_self_member_at(snapshot, token_range);
+    let explicit_self_member = snapshot.analysis().is_explicit_self_member(token_range);
     let resolved_symbol = if explicit_self_member {
         table.resolve_explicit_self_member_in_document(snapshot, &name, offset as usize)
     } else {

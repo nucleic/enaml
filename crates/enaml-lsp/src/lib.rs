@@ -55,8 +55,10 @@ pub use symbol_table::{
     SymbolTableSymbol, build_symbol_table_for_parse,
 };
 pub use syntax::{
-    OwnedSyntaxKind, OwnedSyntaxPointer, OwnedSyntaxRecord, make_pointer,
-    records as syntax_records, resolve_pointer,
+    OwnedSyntaxKind, OwnedSyntaxPointer, OwnedSyntaxRecord, binding_lhs, bound_target_names,
+    child_name as syntax_child_name, direct_name as syntax_direct_name, direct_parameter_names,
+    enaml_name as syntax_enaml_name, explicit_child_id, explicit_self_member_ranges, make_pointer,
+    records as syntax_records, resolve_pointer, storage_kind,
 };
 pub use uri::{path_to_uri, uri_to_path};
 

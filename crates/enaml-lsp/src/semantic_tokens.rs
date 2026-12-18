@@ -189,32 +189,6 @@ fn is_string(kind: SyntaxKind) -> bool {
     )
 }
 
-fn explicit_self_member_at(snapshot: &DocumentSnapshot, token_range: TextRange) -> bool {
-    snapshot
-        .parse()
-        .syntax()
-        .descendants()
-        .filter(|node| node.kind() == SyntaxKind::AttrExpr)
-        .any(|node| {
-            if !node.text_range().contains_range(token_range) {
-                return false;
-            }
-            let mut saw_self = false;
-            for element in node.descendants_with_tokens() {
-                match element {
-                    NodeOrToken::Token(token) if token.text() == "self" => {
-                        saw_self = true;
-                    }
-                    NodeOrToken::Token(token) if saw_self && token.text_range() == token_range => {
-                        return true;
-                    }
-                    _ => {}
-                }
-            }
-            false
-        })
-}
-
 struct SemanticSubtypeContext<'a> {
     analysis: &'a SnapshotAnalysis,
     implicit_member_ranges: HashMap<TextRange, SemanticTokenType>,
@@ -291,7 +265,9 @@ fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext<'_> {
                 continue;
             }
             let offset = u32::from(token.text_range().start()) as usize;
-            let explicit_self = explicit_self_member_at(snapshot, token.text_range());
+            let explicit_self = snapshot
+                .analysis()
+                .is_explicit_self_member(token.text_range());
             if explicit_self
                 && let Some(symbol) =
                     table.resolve_explicit_self_member_in_document(snapshot, token.text(), offset)

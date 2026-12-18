@@ -1,9 +1,11 @@
 use enaml_syntax::SyntaxKind;
-use rowan::{NodeOrToken, TextRange};
+use rowan::TextRange;
 
 use crate::{
     NameResolutionKind, OwnedSyntaxKind, OwnedSyntaxPointer, PythonSymbolKind,
-    parent_scope::infer_parent_scope_contracts, snapshot::DocumentSnapshot, syntax::make_pointer,
+    parent_scope::infer_parent_scope_contracts,
+    snapshot::DocumentSnapshot,
+    syntax::{child_name, enaml_name, make_pointer},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,40 +60,6 @@ pub struct AggregatedRequirementMatch {
     pub use_ranges: Vec<TextRange>,
     pub child_use: TextRange,
     pub outcomes: Vec<ConcreteRequirementOutcome>,
-}
-
-fn child_name(node: &enaml_syntax::SyntaxNode) -> Option<(String, TextRange)> {
-    let identifiers = node
-        .children_with_tokens()
-        .filter_map(|element| match element {
-            NodeOrToken::Token(token)
-                if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
-            {
-                Some((token.text().to_string(), token.text_range()))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    identifiers.first().cloned()
-}
-
-fn enaml_name(node: &enaml_syntax::SyntaxNode) -> Option<(String, TextRange)> {
-    let mut saw_keyword = false;
-    for element in node.children_with_tokens() {
-        match element {
-            NodeOrToken::Token(token) if token.text() == "enamldef" => {
-                saw_keyword = true;
-            }
-            NodeOrToken::Token(token)
-                if saw_keyword
-                    && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
-            {
-                return Some((token.text().to_string(), token.text_range()));
-            }
-            _ => {}
-        }
-    }
-    None
 }
 
 fn attr_providers(
