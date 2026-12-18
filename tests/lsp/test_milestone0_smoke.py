@@ -495,6 +495,191 @@ def test_milestone0_executable_unicode_crlf_and_coding_cookie():
         assert process.stderr.read() == b""
 
 
+def test_milestone0_executable_normalized_bom_pep263_unicode_exact():
+    sources = (
+        (
+            "bom",
+            "\ufeffenamldef MainWindow(Window):\r\n"
+            "    attr title: str\r\n",
+            [
+                (0, 0, 8, 3, 0),
+                (0, 9, 10, 7, 1),
+                (0, 20, 6, 7, 0),
+                (1, 4, 4, 3, 0),
+                (1, 9, 5, 9, 1),
+            ],
+        ),
+        (
+            "pep263-crlf-unicode",
+            "# -*- coding: utf-8 -*-\r\n"
+            "enamldef MainWindow(Window):\r\n"
+            "    attr name: str = \"A😀e\u0301\"\r\n",
+            [
+                (0, 0, 23, 0, 0),
+                (1, 0, 8, 3, 0),
+                (1, 9, 10, 7, 1),
+                (1, 20, 6, 7, 0),
+                (2, 4, 4, 3, 0),
+                (2, 9, 4, 9, 1),
+                (2, 19, 1, 5, 0),
+                (2, 21, 7, 1, 0),
+            ],
+        ),
+    )
+    for name, text, expected in sources:
+        process = subprocess.Popen(
+            [str(EXE)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        send_frame(
+            process.stdin,
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "processId": None,
+                    "rootUri": None,
+                    "workspaceFolders": None,
+                    "capabilities": {},
+                },
+            },
+        )
+        assert read_frame(process.stdout)["id"] == 1
+        send_frame(
+            process.stdin,
+            {"jsonrpc": "2.0", "method": "initialized", "params": {}},
+        )
+        send_frame(
+            process.stdin,
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {
+                    "textDocument": {
+                        "uri": f"file:///tmp/{name}.enaml",
+                        "languageId": "enaml",
+                        "version": 1,
+                        "text": text,
+                    }
+                },
+            },
+        )
+        send_frame(
+            process.stdin,
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "textDocument/semanticTokens/full",
+                "params": {
+                    "textDocument": {"uri": f"file:///tmp/{name}.enaml"}
+                },
+            },
+        )
+        semantic = None
+        while True:
+            frame = read_frame(process.stdout)
+            if frame is None:
+                break
+            if frame.get("id") == 2:
+                semantic = frame
+                break
+        assert semantic is not None
+        data = decode_semantic_tokens(semantic["result"]["data"])
+        if expected is not None:
+            assert data == expected
+        else:
+            assert False, "normalized fixture is missing exact expected tokens"
+
+        send_frame(
+            process.stdin,
+            {"jsonrpc": "2.0", "id": 3, "method": "shutdown"},
+        )
+        while True:
+            shutdown = read_frame(process.stdout)
+            if shutdown is None or shutdown.get("id") == 3:
+                break
+        assert shutdown["id"] == 3
+        send_frame(
+            process.stdin,
+            {"jsonrpc": "2.0", "method": "exit", "params": None},
+        )
+        process.stdin.close()
+        assert process.wait(timeout=10) == 0
+
+
+def test_milestone0_executable_bom_malformed_diagnostic_exact():
+    process = subprocess.Popen(
+        [str(EXE)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    send_frame(
+        process.stdin,
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "processId": None,
+                "rootUri": None,
+                "workspaceFolders": None,
+                "capabilities": {},
+            },
+        },
+    )
+    assert read_frame(process.stdout)["id"] == 1
+    send_frame(
+        process.stdin,
+        {"jsonrpc": "2.0", "method": "initialized", "params": {}},
+    )
+    send_frame(
+        process.stdin,
+        {
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": "file:///tmp/BomMalformed.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": "\ufeffenamldef Broken(\r\n",
+                }
+            },
+        },
+    )
+    diagnostic = None
+    while diagnostic is None:
+        frame = read_frame(process.stdout)
+        if frame is None:
+            break
+        if frame.get("method") == "textDocument/publishDiagnostics":
+            diagnostic = frame
+    assert diagnostic is not None
+    assert diagnostic["params"]["diagnostics"][0]["range"] == {
+        "start": {"line": 1, "character": 0},
+        "end": {"line": 1, "character": 0},
+    }
+    send_frame(
+        process.stdin,
+        {"jsonrpc": "2.0", "id": 2, "method": "shutdown"},
+    )
+    while True:
+        shutdown = read_frame(process.stdout)
+        if shutdown is None or shutdown.get("id") == 2:
+            break
+    assert shutdown["id"] == 2
+    send_frame(
+        process.stdin,
+        {"jsonrpc": "2.0", "method": "exit", "params": None},
+    )
+    process.stdin.close()
+    assert process.wait(timeout=10) == 0
+
+
 def test_milestone0_repeated_process_shutdown_cycles():
     for _ in range(3):
         process = subprocess.Popen(

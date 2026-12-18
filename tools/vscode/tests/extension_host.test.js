@@ -49,6 +49,22 @@ function isProcessAlive(pid) {
     }
 }
 
+function evidenceError(extensionModule, error) {
+    if (!extensionModule) {
+        return error;
+    }
+    const evidence = {
+        lifecycle: extensionModule._getLifecycleSnapshot(),
+        transitions: extensionModule._getLifecycleTransitions(),
+        activePid: extensionModule._getActiveServerPid(),
+        exitCode: extensionModule._getLastChildExitCode(),
+        output: extensionModule._getOutputLog()
+    };
+    return new Error(
+        `${error.message}\nextension-host evidence=${JSON.stringify(evidence, null, 2)}`
+    );
+}
+
 async function run() {
     const config = vscode.workspace.getConfiguration("enaml-lsp");
     const executableName = process.platform === "win32"
@@ -85,11 +101,16 @@ async function run() {
     assert(extension.isActive, "Enaml extension did not activate");
     const commands = await vscode.commands.getCommands(true);
     assert(commands.includes("enaml-lsp.restart"), "Restart command was not registered");
+    const extensionModule = extension.exports;
 
-    await waitFor(async () => {
-        const diagnostics = vscode.languages.getDiagnostics(document.uri);
-        return diagnostics.length > 0 ? diagnostics : null;
-    });
+    try {
+        await waitFor(async () => {
+            const diagnostics = vscode.languages.getDiagnostics(document.uri);
+            return diagnostics.length > 0 ? diagnostics : null;
+        });
+    } catch (error) {
+        throw evidenceError(extensionModule, error);
+    }
     const beforeTokens = await vscode.commands.executeCommand(
         "vscode.executeDocumentSemanticTokensProvider",
         document.uri
@@ -140,7 +161,6 @@ async function run() {
         && token[3] === 1 && token[4] === 0
     ), "Repaired string token was not returned exactly");
 
-    const extensionModule = extension.exports;
     const firstPid = await waitFor(async () =>
         extensionModule && extensionModule._getActiveServerPid()
     );

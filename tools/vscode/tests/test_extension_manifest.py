@@ -91,6 +91,28 @@ def test_extension_host_acceptance_asserts_lsp_features():
     assert "enaml-lsp.restart" in test
 
 
+def test_extension_host_configures_before_open_and_has_startup_race():
+    runner = (EXTENSION_ROOT / "tests" / "run_extension_host.js").read_text(
+        encoding="utf-8"
+    )
+    startup = (EXTENSION_ROOT / "tests" / "startup_race.test.js").read_text(
+        encoding="utf-8"
+    )
+    assert "launchArgs: []" in runner
+    assert "startup_race.test.js" in runner
+    assert "executeCommand(\"enaml-lsp.restart\")" in startup
+    assert "_getLifecycleTransitions" in startup
+
+
+def test_extension_serializes_startup_restart_and_dispose():
+    extension = (EXTENSION_ROOT / "extension.js").read_text(encoding="utf-8")
+    assert "lifecycle.startPromise" in extension
+    assert "markStartFailed" in extension
+    assert "markDisposed" in extension
+    assert "client.dispose()" in extension
+    assert "await lifecycle.startPromise" in extension
+
+
 def test_trace_extra_environment_and_commands(package):
     properties = package["contributes"]["configuration"]["properties"]
     assert properties["enaml-lsp.trace"]["default"] == "messages"

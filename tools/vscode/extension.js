@@ -19,6 +19,21 @@ let outputChannel = null;
 const lifecycle = new ServerLifecycle();
 let stopPromise = null;
 let restartPromise = null;
+let lifecycleTransitions = [];
+let lastChildPid = null;
+let lastChildExitCode = null;
+let outputLog = [];
+
+function recordLifecycleTransition(generation, state, detail) {
+    lifecycleTransitions.push({
+        generation,
+        state,
+        detail: detail === undefined ? null : detail
+    });
+    if (lifecycleTransitions.length > 100) {
+        lifecycleTransitions.shift();
+    }
+}
 
 function traceLevel(trace) {
     if (trace === "verbose") {
@@ -31,6 +46,10 @@ function traceLevel(trace) {
 }
 
 function logMessage(message) {
+    outputLog.push(message);
+    if (outputLog.length > 200) {
+        outputLog.shift();
+    }
     if (outputChannel) {
         outputChannel.appendLine(message);
     }
@@ -40,6 +59,25 @@ async function stopCurrentClient(generation) {
     if (!languageClient) {
         lifecycle.markStopped(generation);
         return;
+    }
+
+    async function disposeCurrentClient(generation) {
+        if (!languageClient) {
+            lifecycle.markDisposed(generation);
+            lifecycle.markStopped(generation);
+            return;
+        }
+        const client = languageClient;
+        try {
+            client.dispose();
+        } catch (_) {
+        }
+        if (languageClient === client) {
+            languageClient = null;
+        }
+        lifecycle.markDisposed(generation);
+        lifecycle.markStopped(generation);
+        recordLifecycleTransition(generation, "disposed");
     }
     const client = languageClient;
     lifecycle.beginStop(generation);
@@ -113,55 +151,105 @@ async function startServer(context, executable, extraEnvironment, trace) {
         clientOptions
     );
     languageClient = client;
+    recordLifecycleTransition(generation, "starting", executable);
     client.onDidChangeState(event => {
         if (lifecycle.generation !== generation) {
             return;
         }
         if (event.newState === State.Running) {
             lifecycle.markRunning(generation);
+            recordLifecycleTransition(generation, "running");
         } else if (event.newState === State.Stopped) {
-            lifecycle.markStopped(generation);
-            if (languageClient === client) {
-                languageClient = null;
+            if (lifecycle.state !== "startFailed" && lifecycle.state !== "disposed") {
+                lifecycle.markStopped(generation);
+                recordLifecycleTransition(generation, "stopped");
+                if (languageClient === client) {
+                    languageClient = null;
+                }
             }
         }
     });
 
-    try {
-        await client.start();
-        await client.setTrace(traceLevel(trace));
-    } catch (error) {
+    const startPromise = (async () => {
         try {
-            await client.stop();
-        } catch (_) {
-        }
-        try {
-            client.dispose();
-        } catch (_) {
-        }
-        if (lifecycle.generation === generation) {
-            lifecycle.markStopped(generation);
+            await client.start();
+            await client.setTrace(traceLevel(trace));
+            if (lifecycle.generation === generation) {
+                const serverProcess = client._serverProcess;
+                if (serverProcess) {
+                    lastChildPid = serverProcess.pid || null;
+                    serverProcess.stderr.on("data", data => {
+                        logMessage(`stderr: ${data.toString()}`);
+                    });
+                    serverProcess.once("exit", (code, signal) => {
+                        if (lifecycle.generation === generation) {
+                            lastChildExitCode = code;
+                            recordLifecycleTransition(
+                                generation,
+                                "exited",
+                                signal === null ? `code=${code}` : `signal=${signal}`
+                            );
+                        }
+                    });
+                }
+            }
+        } catch (error) {
+            if (lifecycle.generation !== generation) {
+                return;
+            }
+            lifecycle.markStartFailed(generation);
+            recordLifecycleTransition(generation, "startFailed", String(error));
+            try {
+                client.dispose();
+            } catch (_) {
+            }
+            lifecycle.markDisposed(generation);
+            recordLifecycleTransition(generation, "disposed");
             if (languageClient === client) {
                 languageClient = null;
             }
+            logMessage(`Failed to start enaml-lsp: ${String(error)}`);
         }
-        logMessage(`Failed to start enaml-lsp: ${String(error)}`);
-    }
+    })();
+    lifecycle.setStartPromise(generation, startPromise);
+    await startPromise;
+    lifecycle.clearStartPromise(generation);
 }
 
 async function restartServer(context, executable, extraEnvironment, trace) {
     restartPromise = lifecycle.coalesceRestart(async () => {
+        if (lifecycle.state === "starting" && lifecycle.startPromise) {
+            try {
+                await lifecycle.startPromise;
+            } catch (_) {
+            }
+        }
+        const latest = readServerSettings(context);
         const generation = lifecycle.generation;
         if (languageClient) {
-            if (!lifecycle.beginStop(generation)) {
-                return;
+            if (lifecycle.state === "running") {
+                if (!lifecycle.beginStop(generation)) {
+                    return;
+                }
+                stopPromise = stopCurrentClient(generation);
+                await stopPromise;
+                stopPromise = null;
+            } else {
+                try {
+                    languageClient.dispose();
+                } catch (_) {
+                }
+                languageClient = null;
+                lifecycle.markDisposed(generation);
             }
-            stopPromise = stopCurrentClient(generation);
-            await stopPromise;
-            stopPromise = null;
         }
         lifecycle.markStopped(generation);
-        await startServer(context, executable, extraEnvironment, trace);
+        await startServer(
+            context,
+            latest.executable,
+            latest.extraEnvironment,
+            latest.trace
+        );
     });
     try {
         await restartPromise;
@@ -234,8 +322,22 @@ function activate(context) {
             if (languageClient) {
                 const client = languageClient;
                 const generation = lifecycle.generation;
-                lifecycle.beginStop(generation);
-                Promise.resolve(stopCurrentClient(generation));
+                if (lifecycle.state === "starting" && lifecycle.startPromise) {
+                    Promise.resolve(lifecycle.startPromise)
+                        .catch(() => {})
+                        .then(() => {
+                            if (lifecycle.state === "running") {
+                                lifecycle.beginStop(generation);
+                                return stopCurrentClient(generation);
+                            }
+                            return disposeCurrentClient(generation);
+                        });
+                } else if (lifecycle.state === "running") {
+                    lifecycle.beginStop(generation);
+                    Promise.resolve(stopCurrentClient(generation));
+                } else {
+                    Promise.resolve(disposeCurrentClient(generation));
+                }
             }
         }
     });
@@ -244,10 +346,24 @@ function activate(context) {
 }
 
 function deactivate() {
+    const generation = lifecycle.generation;
+    if (lifecycle.state === "starting" && lifecycle.startPromise) {
+        return Promise.resolve(lifecycle.startPromise)
+            .catch(() => {})
+            .then(() => {
+                if (lifecycle.state === "running") {
+                    lifecycle.beginStop(generation);
+                    return stopCurrentClient(generation);
+                }
+                return disposeCurrentClient(generation);
+            });
+    }
     if (languageClient) {
-        const generation = lifecycle.generation;
-        lifecycle.beginStop(generation);
-        return stopCurrentClient(generation);
+        if (lifecycle.state === "running") {
+            lifecycle.beginStop(generation);
+            return stopCurrentClient(generation);
+        }
+        return disposeCurrentClient(generation);
     }
     return undefined;
 }
@@ -258,5 +374,12 @@ module.exports = {
     _getActiveServerPid: () => languageClient && languageClient._serverProcess
         ? languageClient._serverProcess.pid
         : null,
-    _getActiveLanguageClient: () => languageClient
+    _getActiveLanguageClient: () => languageClient,
+    _getLifecycleSnapshot: () => ({
+        ...lifecycle.snapshot(),
+        startPending: lifecycle.startPromise !== null
+    }),
+    _getLifecycleTransitions: () => lifecycleTransitions.slice(),
+    _getLastChildExitCode: () => lastChildExitCode,
+    _getOutputLog: () => outputLog.slice()
 };

@@ -7,6 +7,7 @@ class ServerLifecycle {
         this.restartPromise = null;
         this.stopPromise = null;
         this.pendingRestart = null;
+        this.startPromise = null;
     }
 
     beginStart() {
@@ -30,6 +31,30 @@ class ServerLifecycle {
         }
     }
 
+    markStartFailed(generation) {
+        if (generation === this.generation) {
+            this.state = "startFailed";
+        }
+    }
+
+    markDisposed(generation) {
+        if (generation === this.generation) {
+            this.state = "disposed";
+        }
+    }
+
+    setStartPromise(generation, promise) {
+        if (generation === this.generation) {
+            this.startPromise = promise;
+        }
+    }
+
+    clearStartPromise(generation) {
+        if (generation === this.generation) {
+            this.startPromise = null;
+        }
+    }
+
     beginStop(generation) {
         if (generation !== this.generation) {
             return false;
@@ -40,29 +65,11 @@ class ServerLifecycle {
 
     coalesceRestart(restart) {
         if (this.restartPromise) {
-            this.pendingRestart = restart;
             return this.restartPromise;
         }
-        const execute = async () => {
-            let firstError = null;
-            let current = restart;
-            while (current) {
-                try {
-                    await current();
-                } catch (error) {
-                    if (firstError === null) {
-                        firstError = error;
-                    }
-                }
-                current = this.pendingRestart;
-                this.pendingRestart = null;
-            }
-            if (firstError !== null) {
-                throw firstError;
-            }
-        };
-        this.restartPromise = execute().finally(() => {
+        this.restartPromise = Promise.resolve(restart()).finally(() => {
             this.restartPromise = null;
+            this.pendingRestart = null;
         });
         return this.restartPromise;
     }

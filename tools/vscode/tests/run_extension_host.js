@@ -9,15 +9,22 @@ async function main() {
         __dirname,
         "extension_host.test.js"
     );
-    const launchArgs = [
-        path.resolve(__dirname, "..", "..", "..", "tests", "lsp", "milestone0.enaml")
-    ];
+    const startupRaceTestsPath = path.resolve(
+        __dirname,
+        "startup_race.test.js"
+    );
 
     await runTests({
         version: "1.85.0",
         extensionDevelopmentPath,
         extensionTestsPath,
-        launchArgs
+        launchArgs: []
+    });
+    await runTests({
+        version: "1.85.0",
+        extensionDevelopmentPath,
+        extensionTestsPath: startupRaceTestsPath,
+        launchArgs: []
     });
 }
 

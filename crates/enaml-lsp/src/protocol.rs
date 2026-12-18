@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::RwLock;
 use tower_lsp::jsonrpc::Result;
@@ -177,7 +177,6 @@ pub struct ProtocolServer {
     client: Client,
     documents: Arc<RwLock<DocumentStore>>,
     shutdown_received: Arc<AtomicBool>,
-    generation: Arc<AtomicU64>,
     initialization: Arc<RwLock<InitializationState>>,
     lifecycle: Arc<tokio::sync::Mutex<()>>,
     document_generations: Arc<RwLock<HashMap<String, u64>>>,
@@ -206,7 +205,6 @@ impl ProtocolServer {
             client,
             documents: Arc::new(RwLock::new(DocumentStore::new())),
             shutdown_received,
-            generation: Arc::new(AtomicU64::new(0)),
             initialization,
             lifecycle: Arc::new(tokio::sync::Mutex::new(())),
             document_generations: Arc::new(RwLock::new(HashMap::new())),
@@ -246,14 +244,12 @@ impl ProtocolServer {
     async fn publish_current_diagnostics(&self, uri: tower_lsp::lsp_types::Url, _version: i32) {
         let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
         if let Some(snapshot) = snapshot {
-            let generation = self.generation.load(Ordering::SeqCst);
             let document_generation = self.document_generation(uri.as_str()).await;
             #[cfg(test)]
             if let Some(barrier) = &self.analysis_barrier {
                 barrier.pause().await;
             }
             if self.shutdown_received.load(Ordering::SeqCst)
-                || generation != self.generation.load(Ordering::SeqCst)
                 || document_generation != self.document_generation(uri.as_str()).await
             {
                 return;
@@ -261,7 +257,6 @@ impl ProtocolServer {
             let diagnostics = diagnostics_for_snapshot(&snapshot);
             let _lifecycle = self.lifecycle.lock().await;
             if self.shutdown_received.load(Ordering::SeqCst)
-                || generation != self.generation.load(Ordering::SeqCst)
                 || document_generation != self.document_generation(uri.as_str()).await
             {
                 return;
@@ -270,7 +265,6 @@ impl ProtocolServer {
             let is_current = documents.get(uri.as_str()).is_some_and(|current| {
                 current.version() == snapshot.version()
                     && current.text() == snapshot.text()
-                    && generation == self.generation.load(Ordering::SeqCst)
                     && document_generation
                         == self
                             .document_generations
@@ -381,7 +375,6 @@ impl LanguageServer for ProtocolServer {
     async fn shutdown(&self) -> Result<()> {
         let _lifecycle = self.lifecycle.lock().await;
         self.shutdown_received.store(true, Ordering::SeqCst);
-        self.generation.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 
@@ -402,7 +395,6 @@ impl LanguageServer for ProtocolServer {
         }
         let changed = self.documents.write().await.open_snapshot(snapshot);
         if changed {
-            self.generation.fetch_add(1, Ordering::SeqCst);
             self.increment_document_generation(uri.as_str()).await;
         }
         drop(_lifecycle);
@@ -446,7 +438,6 @@ impl LanguageServer for ProtocolServer {
         }
         let changed = self.documents.write().await.change_snapshot(snapshot);
         if changed {
-            self.generation.fetch_add(1, Ordering::SeqCst);
             self.increment_document_generation(uri.as_str()).await;
         }
         drop(_lifecycle);
@@ -475,14 +466,12 @@ impl LanguageServer for ProtocolServer {
         let Some(snapshot) = snapshot else {
             return Err(tower_lsp::jsonrpc::Error::request_cancelled());
         };
-        let generation = self.generation.load(Ordering::SeqCst);
         let document_generation = self.document_generation(uri.as_str()).await;
         #[cfg(test)]
         if let Some(barrier) = &self.analysis_barrier {
             barrier.pause().await;
         }
         if self.shutdown_received.load(Ordering::SeqCst)
-            || generation != self.generation.load(Ordering::SeqCst)
             || document_generation != self.document_generation(uri.as_str()).await
         {
             return Err(tower_lsp::jsonrpc::Error::request_cancelled());
@@ -490,7 +479,6 @@ impl LanguageServer for ProtocolServer {
         let tokens = full_semantic_tokens(&snapshot);
         let _lifecycle = self.lifecycle.lock().await;
         if self.shutdown_received.load(Ordering::SeqCst)
-            || generation != self.generation.load(Ordering::SeqCst)
             || document_generation != self.document_generation(uri.as_str()).await
         {
             return Err(tower_lsp::jsonrpc::Error::request_cancelled());
@@ -499,7 +487,13 @@ impl LanguageServer for ProtocolServer {
         let is_current = documents.get(uri.as_str()).is_some_and(|current| {
             current.version() == snapshot.version()
                 && current.text() == snapshot.text()
-                && generation == self.generation.load(Ordering::SeqCst)
+                && document_generation
+                    == self
+                        .document_generations
+                        .try_read()
+                        .ok()
+                        .and_then(|generations| generations.get(uri.as_str()).copied())
+                        .unwrap_or(0)
                 && !self.shutdown_received.load(Ordering::SeqCst)
         });
         drop(documents);
@@ -710,6 +704,108 @@ mod tower_lsp_tests {
         assert_eq!(params["uri"], "file:///tmp/Overlap.enaml");
         assert_eq!(params["version"], 3);
         assert_eq!(params["diagnostics"], json!([]));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_cross_document_overlap_is_isolated() {
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let barrier = Arc::new(AnalysisBarrier::new());
+        let barrier_for_server = Arc::clone(&barrier);
+        let (mut service, mut socket) = LspService::new(move |client| {
+            let mut server = ProtocolServer::with_shutdown_state(client, Arc::clone(&shutdown));
+            server.set_analysis_barrier(Arc::clone(&barrier_for_server));
+            server
+        });
+        let _ = service
+            .ready()
+            .await
+            .unwrap()
+            .call(initialize_request(1))
+            .await;
+
+        barrier.disable();
+        let open_a = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/A.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": "enamldef A(Window):\n    pass\n"
+                }
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(open_a).await;
+        let _ = tokio::time::timeout(Duration::from_secs(1), socket.next())
+            .await
+            .expect("document A diagnostic");
+
+        let open_b = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/B.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": "enamldef B(Window):\n"
+                }
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(open_b).await;
+        let _ = tokio::time::timeout(Duration::from_secs(1), socket.next())
+            .await
+            .expect("document B diagnostic");
+
+        barrier.enable();
+        let held_a = Request::build("textDocument/semanticTokens/full")
+            .params(json!({"textDocument":{"uri":"file:///tmp/A.enaml"}}))
+            .id(2)
+            .finish();
+        let held_future = service.ready().await.unwrap().call(held_a);
+        let held_task = tokio::spawn(held_future);
+        barrier.wait_entered().await;
+
+        barrier.disable();
+        let change_b = Request::build("textDocument/didChange")
+            .params(json!({
+                "textDocument":{"uri":"file:///tmp/B.enaml","version":2},
+                "contentChanges":[{"text":"enamldef B(Window):\n    pass\n"}]
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(change_b).await;
+        let _ = tokio::time::timeout(Duration::from_secs(1), socket.next())
+            .await
+            .expect("document B repaired diagnostic");
+        barrier.release();
+
+        let response_a = held_task.await.unwrap();
+        assert!(matches!(response_a, Ok(Some(response)) if response.error().is_none()));
+
+        let semantic_b = Request::build("textDocument/semanticTokens/full")
+            .params(json!({"textDocument":{"uri":"file:///tmp/B.enaml"}}))
+            .id(3)
+            .finish();
+        let response_b = service.ready().await.unwrap().call(semantic_b).await;
+        assert!(matches!(response_b, Ok(Some(response)) if response.error().is_none()));
+
+        let close_b = Request::build("textDocument/didClose")
+            .params(json!({"textDocument":{"uri":"file:///tmp/B.enaml"}}))
+            .finish();
+        let _ = service.ready().await.unwrap().call(close_b).await;
+        let _ = tokio::time::timeout(Duration::from_secs(1), socket.next())
+            .await
+            .expect("document B close diagnostic");
+
+        barrier.enable();
+        let held_a_after_close = Request::build("textDocument/semanticTokens/full")
+            .params(json!({"textDocument":{"uri":"file:///tmp/A.enaml"}}))
+            .id(4)
+            .finish();
+        let held_future = service.ready().await.unwrap().call(held_a_after_close);
+        let held_task = tokio::spawn(held_future);
+        barrier.wait_entered().await;
+        barrier.disable();
+        barrier.release();
+        let response_a = held_task.await.unwrap();
+        assert!(matches!(response_a, Ok(Some(response)) if response.error().is_none()));
     }
 
     #[tokio::test(flavor = "current_thread")]

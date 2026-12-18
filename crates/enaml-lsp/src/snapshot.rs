@@ -22,6 +22,7 @@ impl DocumentSnapshot {
         target_version: (u8, u8),
     ) -> Self {
         let text = text.into();
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
         let parse = if target_version == (3, 15) {
             parse(&text)
         } else {
@@ -124,6 +125,21 @@ mod tests {
         assert_eq!(second.version(), 2);
         assert_eq!(second.text(), "value << source\n");
         assert_ne!(first.text(), second.text());
+    }
+
+    #[test]
+    fn leading_bom_is_removed_before_rowan_and_position_conversion() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/bom.enaml",
+            12,
+            "\u{feff}enamldef Main(Window):\r\n    attr title: str\r\n",
+        );
+        assert_eq!(
+            snapshot.text(),
+            "enamldef Main(Window):\r\n    attr title: str\r\n"
+        );
+        assert_eq!(snapshot.parse().text(), snapshot.text());
+        assert!(!snapshot.text().starts_with('\u{feff}'));
     }
 
     #[test]
