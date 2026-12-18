@@ -1,7 +1,10 @@
 use enaml_lexer::{Position, Span};
 use enaml_parser::{ParserDiagnostic, ParserDiagnosticKind, parse};
 use enaml_source::SourceMap;
-use enaml_syntax::{SyntaxKind, SyntaxNode};
+use enaml_syntax::{
+    AstNode, AsyncFunctionDef, ClassDef, FunctionDef, KwargParam, Param, SyntaxKind, SyntaxNode,
+    VarargParam,
+};
 use pyo3::exceptions::{PySyntaxError, PySyntaxWarning};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyDictMethods, PyList, PyModule, PyTuple};
@@ -2184,15 +2187,17 @@ impl<'py> AstConversion<'py> {
     }
 
     fn lower_param_name(&self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
-        let name = node
-            .descendants_with_tokens()
-            .find_map(|element| match element {
-                NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::Ident) => {
-                    Some(token.text().to_string())
-                }
-                _ => None,
-            })
-            .ok_or_else(|| PySyntaxError::new_err("missing parameter name"))?;
+        let name = if let Some(param) = Param::cast(node.clone()) {
+            param.name()
+        } else if let Some(param) = VarargParam::cast(node.clone()) {
+            param.name()
+        } else if let Some(param) = KwargParam::cast(node.clone()) {
+            param.name()
+        } else {
+            None
+        }
+        .map(|token| token.text().to_string())
+        .ok_or_else(|| PySyntaxError::new_err("missing parameter name"))?;
         Ok(name.into_pyobject(self.py)?.into_any())
     }
 
@@ -2389,15 +2394,16 @@ impl<'py> AstConversion<'py> {
         async_function: bool,
         decorators: Option<SyntaxNode>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let name = node
-            .children_with_tokens()
-            .find_map(|element| match element {
-                NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::Ident) => {
-                    Some(token.text().to_string())
-                }
-                _ => None,
-            })
-            .ok_or_else(|| PySyntaxError::new_err("missing function name"))?;
+        let name = if async_function {
+            AsyncFunctionDef::cast(node.clone())
+                .and_then(|typed| typed.name())
+                .map(|token| token.text().to_string())
+        } else {
+            FunctionDef::cast(node.clone())
+                .and_then(|typed| typed.name())
+                .map(|token| token.text().to_string())
+        }
+        .ok_or_else(|| PySyntaxError::new_err("missing function name"))?;
         let param_list = node
             .children()
             .find(|child| child.kind() == SyntaxKind::ParamList)
@@ -2442,14 +2448,9 @@ impl<'py> AstConversion<'py> {
         node: &SyntaxNode,
         decorators: Option<SyntaxNode>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let name = node
-            .children_with_tokens()
-            .find_map(|element| match element {
-                NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::Ident) => {
-                    Some(token.text().to_string())
-                }
-                _ => None,
-            })
+        let name = ClassDef::cast(node.clone())
+            .and_then(|typed| typed.name())
+            .map(|token| token.text().to_string())
             .ok_or_else(|| PySyntaxError::new_err("missing class name"))?;
         let expressions: Vec<_> = node
             .children()

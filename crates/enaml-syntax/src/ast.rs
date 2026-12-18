@@ -166,8 +166,11 @@ typed_node!(CallExpr, CallExpr);
 typed_node!(DeclFunc, DeclFunc);
 typed_node!(FunctionDef, FunctionDef);
 typed_node!(AsyncFunctionDef, AsyncFunctionDef);
+typed_node!(ClassDef, ClassDef);
 typed_node!(ImportStmt, ImportStmt);
 typed_node!(Param, Param);
+typed_node!(VarargParam, VarargParam);
+typed_node!(KwargParam, KwargParam);
 typed_node!(ParamList, ParamList);
 typed_node!(TypeParam, TypeParam);
 typed_node!(TypeParamList, TypeParamList);
@@ -316,6 +319,12 @@ impl AsyncFunctionDef {
     }
 }
 
+impl ClassDef {
+    pub fn name(&self) -> Option<SyntaxToken> {
+        named_after_keyword(&self.syntax, "class")
+    }
+}
+
 impl ImportStmt {
     pub fn names(&self) -> Vec<SyntaxToken> {
         let mut result = Vec::new();
@@ -357,6 +366,18 @@ impl Param {
         self.syntax
             .children()
             .find(|node| node.kind() == SyntaxKind::DefaultValue)
+    }
+}
+
+impl VarargParam {
+    pub fn name(&self) -> Option<SyntaxToken> {
+        first_ident_or_keyword(&self.syntax)
+    }
+}
+
+impl KwargParam {
+    pub fn name(&self) -> Option<SyntaxToken> {
+        first_ident_or_keyword(&self.syntax)
     }
 }
 
@@ -684,6 +705,14 @@ impl AstSeparatedList<Param> {
     pub fn items(&self) -> impl Iterator<Item = Param> + '_ {
         self.elements()
     }
+}
+
+fn first_ident_or_keyword(node: &SyntaxNode) -> Option<SyntaxToken> {
+    node.children_with_tokens().find_map(|element| {
+        element
+            .into_token()
+            .filter(|token| matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword))
+    })
 }
 
 fn binding_target_text(node: &SyntaxNode) -> Option<String> {
