@@ -29,11 +29,7 @@ fn fuzzy_match(query: &str, name: &str) -> bool {
     true
 }
 
-pub fn workspace_symbols(
-    index: &ProjectIndex,
-    query: &str,
-    limit: usize,
-) -> Vec<ProjectSymbol> {
+pub fn workspace_symbols(index: &ProjectIndex, query: &str, limit: usize) -> Vec<ProjectSymbol> {
     let mut symbols = Vec::new();
     for (path, file) in index.entries() {
         for export in &file.exports {
@@ -49,8 +45,11 @@ pub fn workspace_symbols(
         }
     }
     symbols.sort_by(|left, right| {
-        (&left.path, left.name.as_str(), left.start)
-            .cmp(&(&right.path, right.name.as_str(), right.start))
+        (&left.path, left.name.as_str(), left.start).cmp(&(
+            &right.path,
+            right.name.as_str(),
+            right.start,
+        ))
     });
     symbols.truncate(limit);
     symbols
@@ -59,7 +58,7 @@ pub fn workspace_symbols(
 #[cfg(test)]
 mod tests {
     use super::workspace_symbols;
-    use crate::ProjectIndex;
+    use crate::{DocumentStore, ProjectIndex};
     use std::fs;
 
     #[test]
@@ -71,11 +70,7 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         let source = root.join("main.enaml");
-        fs::write(
-            &source,
-            "enamldef MainWindow(Window):\n    pass\n",
-        )
-        .unwrap();
+        fs::write(&source, "enamldef MainWindow(Window):\n    pass\n").unwrap();
 
         let mut index = ProjectIndex::new();
         index.reindex_paths(&[source]);
@@ -87,5 +82,27 @@ mod tests {
         assert!(bounded.is_empty());
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn thousand_file_project_symbol_lookup_is_bounded() {
+        if cfg!(debug_assertions) {
+            return;
+        }
+        let store = DocumentStore::new();
+        let mut index = ProjectIndex::new();
+        for file in 0..1000 {
+            let path = std::env::temp_dir().join(format!("project-{file}.py"));
+            let snapshot = store.snapshot(
+                format!("file:///project-{file}.py"),
+                1,
+                format!("class Model{file}:\n    pass\n"),
+            );
+            index.reindex_snapshot(&path, &snapshot);
+        }
+        let started = std::time::Instant::now();
+        let symbols = workspace_symbols(&index, "Model999", 10);
+        assert_eq!(symbols.len(), 1);
+        assert!(started.elapsed() < std::time::Duration::from_millis(100));
     }
 }

@@ -25,8 +25,14 @@ fn glob_match(pattern: &str, path: &str) -> bool {
     let path = path.replace('\\', "/");
     let pattern = pattern.trim_start_matches("./");
     let path = path.trim_start_matches("./");
-    let pattern_parts = pattern.split('/').filter(|part| !part.is_empty()).collect::<Vec<_>>();
-    let path_parts = path.split('/').filter(|part| !part.is_empty()).collect::<Vec<_>>();
+    let pattern_parts = pattern
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>();
+    let path_parts = path
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>();
 
     fn component_match(pattern: &str, path: &str) -> bool {
         let pattern = pattern.as_bytes();
@@ -87,10 +93,9 @@ fn excluded(path: &Path, root: &Path, patterns: &[String]) -> bool {
     let relative = path.strip_prefix(root).unwrap_or(path);
     let relative = relative.to_string_lossy().replace('\\', "/");
     let absolute = path.to_string_lossy().replace('\\', "/");
-    patterns.iter().any(|pattern| {
-        glob_match(pattern, &relative)
-            || glob_match(pattern, &absolute)
-    })
+    patterns
+        .iter()
+        .any(|pattern| glob_match(pattern, &relative) || glob_match(pattern, &absolute))
 }
 
 fn included(path: &Path, root: &Path, patterns: &[String]) -> bool {
@@ -103,10 +108,9 @@ fn included(path: &Path, root: &Path, patterns: &[String]) -> bool {
     let relative = path.strip_prefix(root).unwrap_or(path);
     let relative = relative.to_string_lossy().replace('\\', "/");
     let absolute = path.to_string_lossy().replace('\\', "/");
-    patterns.iter().any(|pattern| {
-        glob_match(pattern, &relative)
-            || glob_match(pattern, &absolute)
-    })
+    patterns
+        .iter()
+        .any(|pattern| glob_match(pattern, &relative) || glob_match(pattern, &absolute))
 }
 
 fn visit(
@@ -119,9 +123,7 @@ fn visit(
     let Ok(entries) = fs::read_dir(directory) else {
         return;
     };
-    let mut entries = entries
-        .filter_map(|entry| entry.ok())
-        .collect::<Vec<_>>();
+    let mut entries = entries.filter_map(|entry| entry.ok()).collect::<Vec<_>>();
     entries.sort_by_key(|entry| entry.file_name());
 
     for entry in entries {
@@ -160,8 +162,16 @@ pub fn discover_project_files(
         if root.is_dir() {
             visit(&root, &root, options, &mut files, &mut symlinks);
         } else if root.is_file()
-            && included(&root, root.parent().unwrap_or(Path::new("")), &options.include)
-            && !excluded(&root, root.parent().unwrap_or(Path::new("")), &options.exclude)
+            && included(
+                &root,
+                root.parent().unwrap_or(Path::new("")),
+                &options.include,
+            )
+            && !excluded(
+                &root,
+                root.parent().unwrap_or(Path::new("")),
+                &options.exclude,
+            )
         {
             files.push(root);
         }
@@ -180,10 +190,7 @@ mod tests {
 
     #[test]
     fn discovery_is_exact_deterministic_and_skips_symlinks() {
-        let root = std::env::temp_dir().join(format!(
-            "enaml-lsp-discovery-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("enaml-lsp-discovery-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("src")).unwrap();
         fs::create_dir_all(root.join("target")).unwrap();
@@ -192,10 +199,8 @@ mod tests {
         fs::write(root.join("src/ignore.txt"), "ignore").unwrap();
         fs::write(root.join("target/generated.py"), "x = 1\n").unwrap();
 
-        let (files, symlinks) = discover_project_files(
-            &[root.clone()],
-            &DiscoveryOptions::default(),
-        );
+        let (files, symlinks) =
+            discover_project_files(&[root.clone()], &DiscoveryOptions::default());
         assert_eq!(files.len(), 2);
         assert!(files.iter().any(|path| path.ends_with("src/Main.enaml")));
         assert!(files.iter().any(|path| path.ends_with("src/model.py")));
@@ -207,10 +212,7 @@ mod tests {
 
     #[test]
     fn overlapping_roots_deduplicate_results() {
-        let root = std::env::temp_dir().join(format!(
-            "enaml-lsp-overlap-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("enaml-lsp-overlap-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("sub")).unwrap();
         fs::write(root.join("sub/Main.enaml"), "enamldef Main(Window):\n").unwrap();
@@ -226,10 +228,7 @@ mod tests {
 
     #[test]
     fn include_and_exclude_patterns_are_honoured() {
-        let root = std::env::temp_dir().join(format!(
-            "enaml-lsp-patterns-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("enaml-lsp-patterns-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("pkg")).unwrap();
         fs::write(root.join("pkg/keep.enaml"), "").unwrap();

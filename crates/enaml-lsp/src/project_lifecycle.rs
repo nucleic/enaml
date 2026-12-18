@@ -82,9 +82,7 @@ impl IndexLifecycle {
     }
 
     pub fn partial(&mut self, processed: usize) -> Option<IndexProgress> {
-        if self.progress.status != IndexStatus::Running
-            || self.cancellation_requested
-        {
+        if self.progress.status != IndexStatus::Running || self.cancellation_requested {
             return None;
         }
         self.progress = self.progress.partial(processed);
@@ -92,9 +90,7 @@ impl IndexLifecycle {
     }
 
     pub fn complete(&mut self) -> Option<IndexProgress> {
-        if self.progress.status != IndexStatus::Running
-            || self.cancellation_requested
-        {
+        if self.progress.status != IndexStatus::Running || self.cancellation_requested {
             return None;
         }
         self.progress = self.progress.completed();
@@ -125,8 +121,7 @@ impl IndexLifecycle {
     }
 
     pub fn is_running(&self) -> bool {
-        self.progress.status == IndexStatus::Running
-            && !self.cancellation_requested
+        self.progress.status == IndexStatus::Running && !self.cancellation_requested
     }
 }
 

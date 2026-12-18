@@ -37,11 +37,7 @@ impl WorkspaceRoot {
 pub fn workspace_folder_path(uri: &str) -> Option<PathBuf> {
     let uri = uri.strip_prefix("file://")?;
     let uri = uri.replace("%20", " ");
-    if cfg!(windows)
-        && uri.len() >= 3
-        && uri.as_bytes()[0] == b'/'
-        && uri.as_bytes()[2] == b':'
-    {
+    if cfg!(windows) && uri.len() >= 3 && uri.as_bytes()[0] == b'/' && uri.as_bytes()[2] == b':' {
         return Some(PathBuf::from(&uri[1..]));
     }
     Some(PathBuf::from(uri))
@@ -51,9 +47,10 @@ pub fn workspace_uri_is_member(uri: &str, roots: &[WorkspaceRoot]) -> bool {
     let Some(path) = workspace_folder_path(uri) else {
         return false;
     };
-    roots.iter().filter_map(|root| root.path.as_deref()).any(|root| {
-        path.starts_with(root)
-    })
+    roots
+        .iter()
+        .filter_map(|root| root.path.as_deref())
+        .any(|root| path.starts_with(root))
 }
 
 #[derive(Debug, Clone, Default)]
@@ -109,17 +106,18 @@ impl WorkspaceRoots {
     }
 
     pub fn contains_path(&self, path: &Path) -> bool {
-        self.roots.values().filter_map(|root| root.path.as_deref()).any(|root| {
-            path.starts_with(root)
-        })
+        self.roots
+            .values()
+            .filter_map(|root| root.path.as_deref())
+            .any(|root| path.starts_with(root))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{WorkspaceRoot, WorkspaceRoots, workspace_uri_is_member};
-    use tower_lsp::lsp_types::{Url, WorkspaceFolder};
     use std::str::FromStr;
+    use tower_lsp::lsp_types::{Url, WorkspaceFolder};
 
     fn folder(uri: &str, name: &str) -> WorkspaceFolder {
         WorkspaceFolder {
@@ -131,19 +129,13 @@ mod tests {
     #[test]
     fn initial_editor_folders_and_legacy_root_are_supported() {
         let mut roots = WorkspaceRoots::new();
-        roots.set_initial(
-            Some(vec![folder("file:///C:/project", "project")]),
-            None,
-        );
+        roots.set_initial(Some(vec![folder("file:///C:/project", "project")]), None);
 
         assert_eq!(roots.len(), 1);
         assert!(roots.contains_uri("file:///C:/project"));
 
         let mut fallback = WorkspaceRoots::new();
-        fallback.set_initial(
-            None,
-            Some(&Url::from_str("file:///C:/legacy").unwrap()),
-        );
+        fallback.set_initial(None, Some(&Url::from_str("file:///C:/legacy").unwrap()));
         assert_eq!(fallback.len(), 1);
     }
 

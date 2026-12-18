@@ -62,7 +62,10 @@ currently provides:
 | Outline/document symbols | Enaml definitions, templates, Python definitions, child definitions, declarations, bindings, and declarative functions appear in VS Code's Outline. |
 | Hover | Known local/Enaml symbols and aliases link to their declaration. Implicit `self` and notification `change` receive concise context; keywords, builtins, and uncertain names do not show noisy resolution hover. |
 | Completion | Visible Python/Enaml names and local/ancestor parent-scope requirements are offered at supported contexts. |
-| Go to Definition | Current-file local, Enaml, inherited-member, and unambiguous parent-provider declarations can be navigated to. |
+| Go to Definition | Local, Enaml, imported, inherited-member, and unambiguous parent-provider declarations can be navigated to across the indexed workspace. |
+| Workspace symbols | Module-level Python and Enaml declarations are searchable across indexed workspace files. |
+| References | References to indexed declaration identities are available across Enaml and Python project files. |
+| Type hierarchy | Enaml and Python class hierarchies expose indexed supertypes and subtypes. |
 | Document highlights | Declaration and reference ranges with the same semantic identity are highlighted. |
 | Selection ranges | Smart selection expands through token, expression, binding/declaration, child, and definition levels. |
 | Folding | Python blocks and Enaml definition, child, template, and operator bodies can be folded, including some incomplete blocks. |
@@ -103,14 +106,13 @@ the extension process to be restarted.
 
 ## Current limitations
 
-The extension is currently a single-document and M2-level language service. The
-following are planned but not implemented:
+The extension now performs cancellable, read-only background project indexing.
+It never executes project code. The following are planned but not implemented:
 
-- cross-file/project indexing and workspace navigation;
-- cross-file imports, references, rename, and type hierarchy;
+- rename and project-wide refactoring;
 - signature help, richer type/documentation metadata, and completion resolve;
 - formatting, range formatting, on-type formatting, and code actions;
-- workspace symbols, code lenses, inlay hints, and document links;
+- code lenses, inlay hints, and document links;
 - component-tree, binding-graph, preview, debugger, and packaging features.
 
 The extension-host acceptance suite specifically covers Python keyword

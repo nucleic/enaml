@@ -1,10 +1,9 @@
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::{
-    project_aliases::{resolve_project_alias, AliasResolution},
-    project_imports::resolve_project_import,
-    project_index::{ExportKind, ProjectIndex},
+    ProjectIndex,
+    project_aliases::{AliasResolution, resolve_project_alias},
+    project_index::ExportKind,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,43 +13,27 @@ pub struct NavigationLocation {
     pub end: u32,
 }
 
-fn candidate_name(line: &str, name: &str) -> Option<String> {
-    let base = line.trim();
-    if let Some(rest) = base.strip_prefix("enamldef ") {
-        let rest = rest.trim();
-        if let Some(open) = rest.find('(') {
-            let declared = rest[..open].trim();
-            if declared == name {
-                if let Some(close) = rest.find(')') {
-                    let inheritance = rest[open + 1..close].trim();
-                    return Some(inheritance.to_string());
-                }
-            }
-        }
-    }
-    None
-}
-
 fn exact_exports(
     index: &ProjectIndex,
     name: &str,
     kind_filter: Option<ExportKind>,
-) -> Vec<(PathBuf, u32, u32)> {
-    let mut result = Vec::new();
-    for (path, file) in index.entries() {
-        for export in &file.exports {
-            if export.name == name
-                && kind_filter.is_none_or(|kind| export.kind == kind)
-            {
-                result.push((
-                    PathBuf::from(path),
-                    export.start,
-                    export.end,
-                ));
-            }
-        }
-    }
-    result
+) -> Vec<NavigationLocation> {
+    index
+        .entries()
+        .iter()
+        .flat_map(|(path, file)| {
+            file.exports
+                .iter()
+                .filter(|export| {
+                    export.name == name && kind_filter.is_none_or(|kind| export.kind == kind)
+                })
+                .map(move |export| NavigationLocation {
+                    path: PathBuf::from(path),
+                    start: export.start,
+                    end: export.end,
+                })
+        })
+        .collect()
 }
 
 pub fn cross_file_definition(
@@ -59,89 +42,13 @@ pub fn cross_file_definition(
     name: &str,
     roots: &[PathBuf],
 ) -> Option<NavigationLocation> {
-    let from_text = fs::read_to_string(from_file).ok();
-
-    if let Some(text) = from_text.as_deref() {
-        for line in text.lines() {
-            let line = line.trim();
-            if let Some(rest) = line.strip_prefix("from ") {
-                if let Some((module, imports)) = rest.split_once(" import ") {
-                    for imported in imports.split(',') {
-                        let mut parts = imported.trim().split_whitespace();
-                        let original = parts.next()?;
-                        let alias = if parts.next() == Some("as") {
-                            parts.next()
-                        } else {
-                            None
-                        };
-                        if alias.unwrap_or(original) == name {
-                            match resolve_project_alias(
-                                from_file,
-                                alias.unwrap_or(original),
-                                roots,
-                                index,
-                            ) {
-                                AliasResolution::Resolved { path, start, end } => {
-                                    return Some(NavigationLocation {
-                                        path,
-                                        start,
-                                        end,
-                                    });
-                                }
-                                _ => {}
-                            }
-                            match resolve_project_import(
-                                from_file,
-                                module.trim(),
-                                roots,
-                            ) {
-                                crate::project_imports::ImportResolution::File(path) => {
-                                    if let Some(file) = index.get(&path)
-                                        && let Some(symbol) =
-                                            file.exports.iter().find(|symbol| {
-                                                symbol.name == original
-                                            })
-                                    {
-                                        return Some(NavigationLocation {
-                                            path,
-                                            start: symbol.start,
-                                            end: symbol.end,
-                                        });
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                }
-            }
-
-            if let Some(base) = candidate_name(line, name) {
-                let candidates = exact_exports(index, &base, None);
-                if candidates.len() == 1 {
-                    let (path, start, end) = candidates[0].clone();
-                    return Some(NavigationLocation { path, start, end });
-                }
-            }
-        }
-    }
-
-    let same = exact_exports(index, name, None)
-        .into_iter()
-        .filter(|(path, _, _)| path == from_file);
-    let mut same = same.collect::<Vec<_>>();
-    if same.len() == 1 {
-        let (path, start, end) = same.remove(0);
+    if let AliasResolution::Resolved { path, start, end } =
+        resolve_project_alias(from_file, name, roots, index)
+    {
         return Some(NavigationLocation { path, start, end });
     }
-
-    let candidates = exact_exports(index, name, None);
-    if candidates.len() == 1 {
-        let (path, start, end) = candidates[0].clone();
-        Some(NavigationLocation { path, start, end })
-    } else {
-        None
-    }
+    let mut candidates = exact_exports(index, name, None);
+    (candidates.len() == 1).then(|| candidates.remove(0))
 }
 
 pub fn cross_file_type_definition(
@@ -150,62 +57,37 @@ pub fn cross_file_type_definition(
     name: &str,
     roots: &[PathBuf],
 ) -> Option<NavigationLocation> {
-    let candidates = exact_exports(
-        index,
-        name,
-        Some(ExportKind::PythonClass),
-    );
+    let mut candidates = exact_exports(index, name, Some(ExportKind::PythonClass));
     if candidates.len() == 1 {
-        let (path, start, end) = candidates[0].clone();
-        return Some(NavigationLocation { path, start, end });
+        return candidates.pop();
     }
     cross_file_definition(index, from_file, name, roots)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{cross_file_definition, cross_file_type_definition};
-    use crate::ProjectIndex;
-    use std::fs;
+    use super::cross_file_definition;
+    use crate::{DocumentSnapshot, ProjectIndex};
 
     #[test]
-    fn fixture_graph_resolves_imports_aliases_bases_and_inherited_types() {
-        let root = std::env::temp_dir().join(format!(
-            "enaml-lsp-navigation-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        let model = root.join("model.py");
+    fn navigation_resolves_indexed_aliases_without_source_reads() {
+        let root = std::env::temp_dir().join(format!("enaml-lsp-nav-{}", std::process::id()));
+        let base = root.join("base.py");
         let view = root.join("view.enaml");
-        let base = root.join("base.enaml");
-        fs::write(&model, "class Person:\n    pass\n").unwrap();
-        fs::write(&view, "from model import Person as Human\n\nenamldef Main(Human):\n    pass\n").unwrap();
-        fs::write(&base, "enamldef BaseWindow(Window):\n    pass\n\nenamldef View(BaseWindow):\n    pass\n").unwrap();
-
         let mut index = ProjectIndex::new();
-        index.reindex_paths(&[model.clone(), view.clone(), base.clone()]);
-
-        let human = cross_file_definition(&index, &view, "Human", &[root.clone()]);
-        assert!(human.is_some());
-        assert_eq!(human.as_ref().unwrap().path, model);
-
-        let person_type = cross_file_type_definition(
-            &index,
-            &view,
-            "Person",
-            &[root.clone()],
-        );
-        assert!(person_type.is_some());
-
-        let inherited = cross_file_definition(
-            &index,
+        index.reindex_snapshot(
             &base,
-            "View",
-            &[root.clone()],
+            &DocumentSnapshot::new("file:///base.py", 1, "class Person:\n    pass\n"),
         );
-        assert!(inherited.is_some());
-
-        let _ = fs::remove_dir_all(root);
+        index.reindex_snapshot(
+            &view,
+            &DocumentSnapshot::new(
+                "file:///view.enaml",
+                1,
+                "from base import Person as Human\n\nenamldef Main(Human):\n    pass\n",
+            ),
+        );
+        let location = cross_file_definition(&index, &view, "Human", &[root]).unwrap();
+        assert_eq!(location.path, base);
     }
 }

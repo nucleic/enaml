@@ -15,6 +15,18 @@ pub mod folding_ranges;
 pub mod hover;
 pub mod parent_matching;
 pub mod parent_scope;
+pub mod project_aliases;
+pub mod project_discovery;
+pub mod project_hierarchy;
+pub mod project_imports;
+pub mod project_index;
+pub mod project_inheritance;
+pub mod project_lifecycle;
+pub mod project_navigation;
+pub mod project_references;
+pub mod project_service;
+pub mod project_symbols;
+pub mod project_watcher;
 pub mod queries;
 pub mod selection_ranges;
 pub mod semantic_tokens;
@@ -22,17 +34,6 @@ pub mod symbol_table;
 pub mod symbols;
 pub mod uri;
 pub mod workspace;
-pub mod project_discovery;
-pub mod project_index;
-pub mod project_imports;
-pub mod project_aliases;
-pub mod project_navigation;
-pub mod project_symbols;
-pub mod project_references;
-pub mod project_inheritance;
-pub mod project_hierarchy;
-pub mod project_watcher;
-pub mod project_lifecycle;
 
 pub use completions::{completion_items, completion_items_for_position};
 pub use definitions::{definition_for_position, definition_for_snapshot};
@@ -53,6 +54,23 @@ pub use parent_scope::{
     ParentRequirement, ParentScopeContract, infer_parent_scope_contracts, is_ancestor_requirement,
 };
 pub use position::{ConversionError, LineIndex, Position, Range};
+pub use project_aliases::{AliasResolution, resolve_project_alias};
+pub use project_discovery::{DiscoveryOptions, discover_project_files};
+pub use project_hierarchy::{HierarchyLocation, type_hierarchy};
+pub use project_imports::{ImportResolution, resolve_project_import_indexed};
+pub use project_index::{
+    ExportKind, ExportSymbol, FileExport, PROJECT_INDEX_SCHEMA_VERSION, ProjectCacheError,
+    ProjectImport, ProjectIndex, ProjectIndexCache, ProjectOccurrence,
+};
+pub use project_inheritance::{InheritedMember, inherited_members};
+pub use project_lifecycle::{IndexLifecycle, IndexProgress, IndexStatus};
+pub use project_navigation::{
+    NavigationLocation, cross_file_definition, cross_file_type_definition,
+};
+pub use project_references::{ReferenceLocation, project_references};
+pub use project_service::ProjectService;
+pub use project_symbols::{ProjectSymbol, workspace_symbols};
+pub use project_watcher::invalidate_watched_changes;
 pub use protocol::ProtocolServer;
 pub use queries::{
     BindingQuery, DeclarationKind, DeclarationQuery, RowanQueries, TemplateParamQuery,
@@ -76,29 +94,6 @@ pub use syntax::{
 pub use uri::{path_to_uri, uri_to_path};
 pub use workspace::{
     WorkspaceRoot, WorkspaceRoots, workspace_folder_path, workspace_uri_is_member,
-};
-pub use project_discovery::{
-    DiscoveryOptions, discover_project_files,
-};
-pub use project_index::{
-    ExportKind, ExportSymbol, FileExport, ProjectIndex, ProjectIndexCache,
-};
-pub use project_imports::{
-    ImportResolution, resolve_project_import,
-};
-pub use project_aliases::{
-    AliasResolution, resolve_project_alias,
-};
-pub use project_navigation::{
-    NavigationLocation, cross_file_definition, cross_file_type_definition,
-};
-pub use project_symbols::{ProjectSymbol, workspace_symbols};
-pub use project_references::{ReferenceLocation, project_references};
-pub use project_inheritance::{InheritedMember, inherited_members};
-pub use project_hierarchy::{HierarchyLocation, type_hierarchy};
-pub use project_watcher::invalidate_watched_changes;
-pub use project_lifecycle::{
-    IndexLifecycle, IndexProgress, IndexStatus,
 };
 
 pub fn version() -> &'static str {

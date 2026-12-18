@@ -9,19 +9,22 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::notification::Notification;
+use tower_lsp::lsp_types::request::{GotoTypeDefinitionParams, GotoTypeDefinitionResponse};
 use tower_lsp::lsp_types::{
     ClientCapabilities, CompletionOptions, CompletionParams, CompletionResponse,
-    DidChangeConfigurationParams, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidChangeWorkspaceFoldersParams,
-    DidOpenTextDocumentParams, DocumentHighlight, DocumentHighlightParams, DocumentSymbolParams,
-    DocumentSymbolResponse, FoldingRange, FoldingRangeParams, FoldingRangeProviderCapability,
-    GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverParams, HoverProviderCapability,
-    InitializeParams, InitializeResult, InitializedParams, OneOf, SelectionRange,
+    DidChangeConfigurationParams, DidChangeTextDocumentParams, DidChangeWatchedFilesParams,
+    DidChangeWorkspaceFoldersParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    DocumentHighlight, DocumentHighlightParams, DocumentSymbolParams, DocumentSymbolResponse,
+    FoldingRange, FoldingRangeParams, FoldingRangeProviderCapability, GotoDefinitionParams,
+    GotoDefinitionResponse, Hover, HoverParams, HoverProviderCapability, InitializeParams,
+    InitializeResult, InitializedParams, Location, OneOf, ReferenceParams, SelectionRange,
     SelectionRangeParams, SelectionRangeProviderCapability, SemanticTokensFullOptions,
     SemanticTokensOptions, SemanticTokensParams, SemanticTokensRangeParams,
     SemanticTokensRangeResult, SemanticTokensResult, SemanticTokensServerCapabilities,
-    ServerCapabilities, ServerInfo, TextDocumentSyncCapability, TextDocumentSyncKind, Url,
-    WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities,
+    ServerCapabilities, ServerInfo, SymbolInformation, TextDocumentSyncCapability,
+    TextDocumentSyncKind, TypeDefinitionProviderCapability, TypeHierarchyItem,
+    TypeHierarchyPrepareParams, TypeHierarchySubtypesParams, TypeHierarchySupertypesParams, Url,
+    WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities, WorkspaceSymbolParams,
 };
 use tower_lsp::{Client, LanguageServer};
 
@@ -37,6 +40,8 @@ use crate::document_highlights::document_highlights;
 use crate::document_symbols::document_symbols;
 use crate::folding_ranges::folding_ranges;
 use crate::hover::hover_for_position;
+use crate::project_discovery::DiscoveryOptions;
+use crate::project_service::ProjectService;
 use crate::selection_ranges::selection_ranges;
 use crate::semantic_tokens::{
     full_semantic_tokens_cancellable, range_semantic_tokens, semantic_classification_signature,
@@ -77,6 +82,7 @@ pub struct InitializationState {
     pub root_uri: Option<Url>,
     pub target_version: (u8, u8),
     pub strict_dynamic_diagnostics: bool,
+    pub discovery: DiscoveryOptions,
     pub client_capabilities: ClientCapabilities,
 }
 
@@ -88,6 +94,7 @@ impl Default for InitializationState {
             root_uri: None,
             target_version: (3, 15),
             strict_dynamic_diagnostics: false,
+            discovery: DiscoveryOptions::default(),
             client_capabilities: ClientCapabilities::default(),
         }
     }
@@ -142,6 +149,21 @@ fn parse_target_version(value: &serde_json::Value) -> std::result::Result<(u8, u
         ));
     }
     Ok(target)
+}
+
+fn parse_string_array(
+    object: &serde_json::Map<String, serde_json::Value>,
+    name: &str,
+) -> Option<Vec<String>> {
+    object
+        .get(name)
+        .and_then(|value| value.as_array())
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(|value| value.as_str().map(str::to_string))
+                .collect()
+        })
 }
 
 fn configured_target_version(
@@ -268,6 +290,7 @@ pub struct ProtocolServer {
     semantic_signatures: Arc<RwLock<HashMap<String, String>>>,
     semantic_signature_generations: Arc<RwLock<HashMap<String, u64>>>,
     semantic_signature_states: Arc<RwLock<HashMap<String, SemanticSignatureState>>>,
+    project: ProjectService,
     #[cfg(test)]
     analysis_barrier: Option<Arc<AnalysisBarrier>>,
     #[cfg(test)]
@@ -291,9 +314,15 @@ impl ProtocolServer {
         shutdown_received: Arc<AtomicBool>,
         initialization: Arc<RwLock<InitializationState>>,
     ) -> Self {
+        let documents = Arc::new(RwLock::new(DocumentStore::new()));
+        let project = ProjectService::new(
+            client.clone(),
+            Arc::clone(&documents),
+            Arc::clone(&initialization),
+        );
         Self {
             client,
-            documents: Arc::new(RwLock::new(DocumentStore::new())),
+            documents,
             shutdown_received,
             initialization,
             document_generations: Arc::new(RwLock::new(HashMap::new())),
@@ -301,6 +330,7 @@ impl ProtocolServer {
             semantic_signatures: Arc::new(RwLock::new(HashMap::new())),
             semantic_signature_generations: Arc::new(RwLock::new(HashMap::new())),
             semantic_signature_states: Arc::new(RwLock::new(HashMap::new())),
+            project,
             #[cfg(test)]
             analysis_barrier: None,
             #[cfg(test)]
@@ -681,18 +711,21 @@ impl LanguageServer for ProtocolServer {
                 }
             }
         }
-        if let (Some(root_uri), Some(folders)) =
-            (params.root_uri.as_ref(), params.workspace_folders.as_ref())
-            && !folders.iter().any(|folder| &folder.uri == root_uri)
-        {
-            return Err(tower_lsp::jsonrpc::Error::invalid_params(
-                "conflicting rootUri and workspaceFolders",
-            ));
-        }
         let workspace_paths = workspace_roots
             .iter()
             .filter_map(|uri| uri_to_path(uri).ok())
             .collect();
+        let discovery = params
+            .initialization_options
+            .as_ref()
+            .and_then(|options| options.as_object())
+            .map(|object| DiscoveryOptions {
+                include: parse_string_array(object, "projectInclude")
+                    .unwrap_or_else(|| DiscoveryOptions::default().include),
+                exclude: parse_string_array(object, "projectExclude")
+                    .unwrap_or_else(|| DiscoveryOptions::default().exclude),
+            })
+            .unwrap_or_default();
 
         {
             let mut documents = self.documents.write().await;
@@ -706,6 +739,7 @@ impl LanguageServer for ProtocolServer {
                 root_uri: params.root_uri.clone(),
                 target_version,
                 strict_dynamic_diagnostics,
+                discovery,
                 client_capabilities: params.capabilities,
             };
         }
@@ -721,6 +755,12 @@ impl LanguageServer for ProtocolServer {
                 }),
                 document_symbol_provider: Some(OneOf::Left(true)),
                 definition_provider: Some(OneOf::Left(true)),
+                type_definition_provider: Some(TypeDefinitionProviderCapability::Simple(true)),
+                references_provider: Some(OneOf::Left(true)),
+                workspace_symbol_provider: Some(OneOf::Left(true)),
+                experimental: Some(serde_json::json!({
+                    "typeHierarchyProvider": true
+                })),
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
                 folding_range_provider: Some(FoldingRangeProviderCapability::Simple(true)),
                 document_highlight_provider: Some(OneOf::Left(true)),
@@ -762,6 +802,7 @@ impl LanguageServer for ProtocolServer {
                 "enaml-lsp initialized",
             )
             .await;
+        self.project.start_indexing().await;
     }
 
     async fn did_change_configuration(&self, params: DidChangeConfigurationParams) {
@@ -928,10 +969,13 @@ impl LanguageServer for ProtocolServer {
             .iter()
             .filter_map(|uri| uri_to_path(uri).ok())
             .collect();
+        drop(initialization);
+        self.project.start_indexing().await;
     }
 
     async fn shutdown(&self) -> Result<()> {
         self.shutdown_received.store(true, Ordering::SeqCst);
+        self.project.shutdown().await;
         self.semantic_refresh_pending.store(false, Ordering::SeqCst);
         self.semantic_signature_states.write().await.clear();
         self.client
@@ -966,7 +1010,10 @@ impl LanguageServer for ProtocolServer {
             self.publish_current_diagnostics(uri.clone(), version).await;
             self.schedule_semantic_change(uri.to_string(), snapshot);
         } else {
-            self.publish_current_diagnostics(uri, version).await;
+            self.publish_current_diagnostics(uri.clone(), version).await;
+        }
+        if let Ok(path) = uri_to_path(&uri) {
+            self.project.reindex_changed(&[path]).await;
         }
     }
 
@@ -1008,7 +1055,10 @@ impl LanguageServer for ProtocolServer {
                 self.publish_current_diagnostics(uri.clone(), version).await;
                 self.schedule_semantic_change(uri.to_string(), snapshot);
             } else {
-                self.publish_current_diagnostics(uri, version).await;
+                self.publish_current_diagnostics(uri.clone(), version).await;
+            }
+            if let Ok(path) = uri_to_path(&uri) {
+                self.project.reindex_changed(&[path]).await;
             }
         }
     }
@@ -1032,7 +1082,19 @@ impl LanguageServer for ProtocolServer {
         if self.semantic_signatures.read().await.is_empty() {
             self.semantic_refresh_pending.store(false, Ordering::SeqCst);
         }
+        if let Ok(path) = uri_to_path(&uri) {
+            self.project.reindex_changed(&[path]).await;
+        }
         self.client.publish_diagnostics(uri, Vec::new(), None).await;
+    }
+
+    async fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {
+        let changed = params
+            .changes
+            .into_iter()
+            .filter_map(|change| uri_to_path(&change.uri).ok())
+            .collect::<Vec<_>>();
+        self.project.reindex_changed(&changed).await;
     }
 
     async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
@@ -1073,18 +1135,119 @@ impl LanguageServer for ProtocolServer {
         };
         let document_generation = self.document_generation(uri.as_str()).await;
         let position = position_params.position;
+        let project = self.project.clone();
         let definition = self
             .run_blocking_analysis(
                 uri.as_str(),
                 snapshot,
                 document_generation,
-                move |snapshot, _control| Some(definition_for_position(snapshot, position)),
+                move |snapshot, _control| {
+                    Some(
+                        project
+                            .definition(snapshot, position)
+                            .or_else(|| definition_for_position(snapshot, position)),
+                    )
+                },
             )
             .await;
         match definition {
             Some(location) => Ok(location.map(GotoDefinitionResponse::Scalar)),
             None => Err(tower_lsp::jsonrpc::Error::request_cancelled()),
         }
+    }
+
+    async fn goto_type_definition(
+        &self,
+        params: GotoTypeDefinitionParams,
+    ) -> Result<Option<GotoTypeDefinitionResponse>> {
+        let params = params.text_document_position_params;
+        let uri = params.text_document.uri;
+        let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
+        let Some(snapshot) = snapshot else {
+            return Err(tower_lsp::jsonrpc::Error::invalid_params(
+                "document is not open",
+            ));
+        };
+        let generation = self.document_generation(uri.as_str()).await;
+        let project = self.project.clone();
+        let position = params.position;
+        let result = self
+            .run_blocking_analysis(
+                uri.as_str(),
+                snapshot,
+                generation,
+                move |snapshot, _control| Some(project.definition(snapshot, position)),
+            )
+            .await;
+        match result {
+            Some(location) => Ok(location.map(GotoTypeDefinitionResponse::Scalar)),
+            None => Err(tower_lsp::jsonrpc::Error::request_cancelled()),
+        }
+    }
+
+    async fn references(&self, params: ReferenceParams) -> Result<Option<Vec<Location>>> {
+        let uri = params.text_document_position.text_document.uri;
+        let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
+        let Some(snapshot) = snapshot else {
+            return Err(tower_lsp::jsonrpc::Error::invalid_params(
+                "document is not open",
+            ));
+        };
+        let generation = self.document_generation(uri.as_str()).await;
+        let position = params.text_document_position.position;
+        let include_declaration = params.context.include_declaration;
+        let project = self.project.clone();
+        let result = self
+            .run_blocking_analysis(
+                uri.as_str(),
+                snapshot,
+                generation,
+                move |snapshot, _control| {
+                    Some(project.references(snapshot, position, include_declaration))
+                },
+            )
+            .await;
+        result
+            .map(Some)
+            .ok_or_else(tower_lsp::jsonrpc::Error::request_cancelled)
+    }
+
+    async fn symbol(
+        &self,
+        params: WorkspaceSymbolParams,
+    ) -> Result<Option<Vec<SymbolInformation>>> {
+        Ok(Some(self.project.workspace_symbols(params)))
+    }
+
+    async fn prepare_type_hierarchy(
+        &self,
+        params: TypeHierarchyPrepareParams,
+    ) -> Result<Option<Vec<TypeHierarchyItem>>> {
+        let uri = params.text_document_position_params.text_document.uri;
+        let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
+        let Some(snapshot) = snapshot else {
+            return Err(tower_lsp::jsonrpc::Error::invalid_params(
+                "document is not open",
+            ));
+        };
+        Ok(self
+            .project
+            .prepare_type_hierarchy(&snapshot, params.text_document_position_params.position)
+            .map(|item| vec![item]))
+    }
+
+    async fn supertypes(
+        &self,
+        params: TypeHierarchySupertypesParams,
+    ) -> Result<Option<Vec<TypeHierarchyItem>>> {
+        Ok(Some(self.project.supertypes(&params.item)))
+    }
+
+    async fn subtypes(
+        &self,
+        params: TypeHierarchySubtypesParams,
+    ) -> Result<Option<Vec<TypeHierarchyItem>>> {
+        Ok(Some(self.project.subtypes(&params.item)))
     }
 
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
@@ -1292,6 +1455,185 @@ mod tower_lsp_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_indexes_project_protocol_features_and_emits_progress() {
+        let root =
+            std::env::temp_dir().join(format!("enaml-lsp-project-protocol-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let model = root.join("model.py");
+        let view = root.join("view.enaml");
+        std::fs::write(&model, "class Person:\n    pass\n").unwrap();
+        let view_text =
+            "from model import Person\n\nenamldef View(Person):\n    attr person: Person\n";
+        std::fs::write(&view, view_text).unwrap();
+        let root_uri = crate::path_to_uri(&root).unwrap();
+        let view_uri = crate::path_to_uri(&view).unwrap();
+
+        let (mut service, mut socket) = LspService::new(ProtocolServer::new);
+        let initialize = Request::build("initialize")
+            .params(json!({
+                "processId": null,
+                "rootUri": root_uri,
+                "workspaceFolders": [{
+                    "uri": root_uri,
+                    "name": "project"
+                }],
+                "capabilities": {}
+            }))
+            .id(1)
+            .finish();
+        let response = service
+            .ready()
+            .await
+            .unwrap()
+            .call(initialize)
+            .await
+            .unwrap();
+        assert!(response.unwrap().error().is_none());
+        let initialized = Request::build("initialized").params(json!({})).finish();
+        let initialized_call = service.ready().await.unwrap().call(initialized);
+        let first_notification = socket.next();
+        let (_, first_notification) = tokio::join!(initialized_call, first_notification);
+        assert!(first_notification.is_some());
+
+        let mut saw_progress = false;
+        while !saw_progress {
+            let notification = tokio::time::timeout(Duration::from_secs(2), socket.next())
+                .await
+                .expect("index progress notification")
+                .expect("notification stream closed");
+            saw_progress = notification.method() == "$/progress";
+        }
+        let drain = tokio::spawn(async move { while socket.next().await.is_some() {} });
+
+        let open = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": view_uri,
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": view_text
+                }
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(open).await;
+
+        let mut workspace_symbols = Vec::new();
+        for id in 2..100 {
+            let request = Request::build("workspace/symbol")
+                .params(json!({"query": "Person"}))
+                .id(id)
+                .finish();
+            let result = service
+                .ready()
+                .await
+                .unwrap()
+                .call(request)
+                .await
+                .unwrap()
+                .unwrap();
+            workspace_symbols = result
+                .result()
+                .and_then(|value| value.as_array())
+                .cloned()
+                .unwrap_or_default();
+            if !workspace_symbols.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(!workspace_symbols.is_empty());
+
+        let definition = Request::build("textDocument/definition")
+            .params(json!({
+                "textDocument": {"uri": view_uri},
+                "position": {"line": 2, "character": 15}
+            }))
+            .id(30)
+            .finish();
+        let response = service
+            .ready()
+            .await
+            .unwrap()
+            .call(definition)
+            .await
+            .unwrap()
+            .unwrap();
+        let location = response.result().expect("cross-file definition result");
+        assert_eq!(
+            location["uri"],
+            crate::path_to_uri(&model).unwrap().to_string()
+        );
+
+        let references = Request::build("textDocument/references")
+            .params(json!({
+                "textDocument": {"uri": view_uri},
+                "position": {"line": 2, "character": 15},
+                "context": {"includeDeclaration": true}
+            }))
+            .id(31)
+            .finish();
+        let response = service
+            .ready()
+            .await
+            .unwrap()
+            .call(references)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            response
+                .result()
+                .and_then(|value| value.as_array())
+                .is_some_and(|items| !items.is_empty())
+        );
+
+        let hierarchy = Request::build("textDocument/prepareTypeHierarchy")
+            .params(json!({
+                "textDocument": {"uri": view_uri},
+                "position": {"line": 2, "character": 11}
+            }))
+            .id(32)
+            .finish();
+        let response = service
+            .ready()
+            .await
+            .unwrap()
+            .call(hierarchy)
+            .await
+            .unwrap()
+            .unwrap();
+        let item = response
+            .result()
+            .and_then(|result| result.as_array())
+            .and_then(|items| items.first())
+            .cloned()
+            .expect("prepared hierarchy item");
+
+        let supertypes = Request::build("typeHierarchy/supertypes")
+            .params(json!({"item": item}))
+            .id(33)
+            .finish();
+        let response = service
+            .ready()
+            .await
+            .unwrap()
+            .call(supertypes)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            response
+                .result()
+                .and_then(|result| result.as_array())
+                .is_some_and(|items| !items.is_empty())
+        );
+
+        drain.abort();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn tower_lsp_initialize_is_routed_once() {
         let (mut service, _) = LspService::new(ProtocolServer::new);
         let initialize = initialize_request(1);
@@ -1390,6 +1732,51 @@ mod tower_lsp_tests {
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(diagnostics[0]["severity"], 2);
         assert_eq!(diagnostics[0]["code"], "TargetVersion");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_updates_workspace_folders_after_initialization() {
+        let root_a = std::env::temp_dir().join("enaml-lsp-workspace-a");
+        let root_b = std::env::temp_dir().join("enaml-lsp-workspace-b");
+        let initialization = Arc::new(tokio::sync::RwLock::new(InitializationState::default()));
+        let state = Arc::clone(&initialization);
+        let (mut service, mut socket) = LspService::new(move |client| {
+            ProtocolServer::with_shared_state(
+                client,
+                Arc::new(AtomicBool::new(false)),
+                Arc::clone(&state),
+            )
+        });
+        let root_a_uri = crate::path_to_uri(&root_a).unwrap();
+        let root_b_uri = crate::path_to_uri(&root_b).unwrap();
+        let initialize = Request::build("initialize")
+            .params(json!({
+                "processId": null,
+                "rootUri": root_a_uri,
+                "workspaceFolders": [{
+                    "uri": root_a_uri,
+                    "name": "a"
+                }],
+                "capabilities": {}
+            }))
+            .id(1)
+            .finish();
+        let _ = service.ready().await.unwrap().call(initialize).await;
+
+        let change = Request::build("workspace/didChangeWorkspaceFolders")
+            .params(json!({
+                "event": {
+                    "added": [{"uri": root_b_uri, "name": "b"}],
+                    "removed": [{"uri": root_a_uri, "name": "a"}]
+                }
+            }))
+            .finish();
+        let change_call = service.ready().await.unwrap().call(change);
+        let notification = socket.next();
+        let _ = tokio::join!(change_call, notification);
+        let state = initialization.read().await;
+        assert_eq!(state.workspace_roots, vec![root_b_uri.clone()]);
+        assert_eq!(state.workspace_paths, vec![root_b]);
     }
 
     #[tokio::test(flavor = "current_thread")]
