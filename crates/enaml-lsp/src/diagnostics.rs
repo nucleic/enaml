@@ -1,4 +1,4 @@
-use lsp_types::{
+use tower_lsp::lsp_types::{
     Diagnostic, DiagnosticSeverity, NumberOrString, Position as LspPosition,
     Range as LspRange,
 };
@@ -52,7 +52,7 @@ pub fn diagnostics_for_snapshot(snapshot: &DocumentSnapshot) -> Vec<Diagnostic> 
 mod tests {
     use super::diagnostics_for_snapshot;
     use crate::snapshot::DocumentSnapshot;
-    use lsp_types::DiagnosticSeverity;
+    use tower_lsp::lsp_types::DiagnosticSeverity;
 
     #[test]
     fn valid_document_has_no_diagnostics() {

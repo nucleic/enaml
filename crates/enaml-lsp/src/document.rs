@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use lsp_types::TextDocumentContentChangeEvent;
+use tower_lsp::lsp_types::TextDocumentContentChangeEvent;
 
 use crate::snapshot::DocumentSnapshot;
 
@@ -136,7 +136,7 @@ impl DocumentStore {
 #[cfg(test)]
 mod tests {
     use super::DocumentStore;
-    use lsp_types::TextDocumentContentChangeEvent;
+    use tower_lsp::lsp_types::TextDocumentContentChangeEvent;
 
     fn full_change(text: &str) -> TextDocumentContentChangeEvent {
         TextDocumentContentChangeEvent {
@@ -198,10 +198,10 @@ mod tests {
     fn incremental_changes_are_explicitly_rejected() {
         let mut store = DocumentStore::new();
         store.open("file:///Main.enaml", 1, "text");
-        let change = lsp_types::TextDocumentContentChangeEvent {
-            range: Some(lsp_types::Range {
-                start: lsp_types::Position::new(0, 0),
-                end: lsp_types::Position::new(0, 1),
+        let change = tower_lsp::lsp_types::TextDocumentContentChangeEvent {
+            range: Some(tower_lsp::lsp_types::Range {
+                start: tower_lsp::lsp_types::Position::new(0, 0),
+                end: tower_lsp::lsp_types::Position::new(0, 1),
             }),
             range_length: None,
             text: "T".to_string(),

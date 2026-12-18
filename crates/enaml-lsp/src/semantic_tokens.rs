@@ -1,5 +1,5 @@
 use enaml_syntax::SyntaxKind;
-use lsp_types::{
+use tower_lsp::lsp_types::{
     SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens,
     SemanticTokensLegend,
 };
