@@ -22,6 +22,21 @@ fn assert_node(source: &str, kind: SyntaxKind) {
 }
 
 #[test]
+fn type_alias_parser_diagnostics() {
+    for source in [
+        "type TA1 = int\n",
+        "type Generic[A] = dict[A, A]\n",
+        "type T[X: (int, str)] = tuple[X, ...]\n",
+        "type T[*Ts, **P] = tuple[*Ts]\n",
+    ] {
+        let parsed = parse(source);
+        println!("{}{}", source, parsed.dump());
+        assert_eq!(parsed.text(), source);
+        assert!(!parsed.has_errors(), "{}", parsed.dump());
+    }
+}
+
+#[test]
 fn simple_statements_round_trip() {
     for source in [
         "x = 1\n",
@@ -37,6 +52,9 @@ fn simple_statements_round_trip() {
         "nonlocal x\n",
         "del value\n",
         "yield value\n",
+        "type TA1 = int\n",
+        "type Generic[A] = dict[A, A]\n",
+        "type T[*Ts, **P] = tuple[*Ts]\n",
         "import os\n",
         "from pkg.mod import name\n",
         "lazy import pkg\n",

@@ -71,6 +71,19 @@ impl<'py> AstConversion<'py> {
         constructor.call((), Some(&kwargs))
     }
 
+    fn constructor_plain(
+        &self,
+        name: &str,
+        fields: &[(&str, Bound<'py, PyAny>)],
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let constructor = self.ast.getattr(name)?;
+        let kwargs = PyDict::new(self.py);
+        for (key, value) in fields {
+            kwargs.set_item(*key, value)?;
+        }
+        constructor.call((), Some(&kwargs))
+    }
+
     fn lower_simple_statement(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
         match node.kind() {
             SyntaxKind::PassStmt => self.constructor("Pass", &[], self.semantic_range(node)),
@@ -90,6 +103,7 @@ impl<'py> AstConversion<'py> {
             SyntaxKind::AnnAssignStmt => self.lower_ann_assign(node),
             SyntaxKind::ImportStmt => self.lower_import_stmt(node),
             SyntaxKind::ExprStmt => self.lower_expr_stmt(node),
+            SyntaxKind::TypeAliasStmt => self.lower_type_alias(node),
             other => Err(PySyntaxError::new_err(format!(
                 "unsupported simple statement: {other:?}"
             ))),
@@ -857,10 +871,9 @@ impl<'py> AstConversion<'py> {
                 .transpose()?
                 .unwrap_or_else(|| self.py.None().into_bound(self.py));
             let body = self.lower_suite(&case)?;
-            cases.push(self.constructor(
+            cases.push(self.constructor_plain(
                 "match_case",
                 &[("pattern", pattern), ("guard", guard), ("body", body)],
-                self.semantic_range(&case),
             )?);
         }
         self.constructor(
@@ -1489,6 +1502,121 @@ impl<'py> AstConversion<'py> {
                 "unsupported delete target: {other:?}"
             ))),
         }
+    }
+
+    fn lower_type_alias(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let name_node = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::NameExpr)
+            .ok_or_else(|| PySyntaxError::new_err("type alias requires a name"))?;
+        let name = name_node
+            .descendants_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::Ident) => {
+                    Some(token.text().to_string())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| PySyntaxError::new_err("missing type alias name"))?;
+        let store = self.ast.getattr("Store")?.call0()?;
+        let name = self.constructor(
+            "Name",
+            &[
+                ("id", name.into_pyobject(self.py)?.into_any()),
+                ("ctx", store),
+            ],
+            self.semantic_range(&name_node),
+        )?;
+
+        let mut type_params = Vec::new();
+        if let Some(param_list) = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::TypeParamList)
+        {
+            for param in param_list.children() {
+                if param.kind() != SyntaxKind::TypeParam {
+                    continue;
+                }
+                let param_name = param
+                    .descendants_with_tokens()
+                    .find_map(|element| match element {
+                        NodeOrToken::Token(token)
+                            if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+                        {
+                            Some(token.text().to_string())
+                        }
+                        _ => None,
+                    })
+                    .ok_or_else(|| PySyntaxError::new_err("missing type parameter name"))?;
+                let prefix = param.descendants_with_tokens().find_map(|element| {
+                    if let NodeOrToken::Token(token) = element {
+                        match token.kind() {
+                            SyntaxKind::StarStar => Some("ParamSpec"),
+                            SyntaxKind::Star => Some("TypeVarTuple"),
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    }
+                });
+                match prefix {
+                    Some("ParamSpec") => {
+                        let type_param = self.constructor(
+                            "ParamSpec",
+                            &[("name", param_name.into_pyobject(self.py)?.into_any())],
+                            self.semantic_range(&param),
+                        )?;
+                        type_params.push(type_param);
+                    }
+                    Some("TypeVarTuple") => {
+                        let type_param = self.constructor(
+                            "TypeVarTuple",
+                            &[("name", param_name.into_pyobject(self.py)?.into_any())],
+                            self.semantic_range(&param),
+                        )?;
+                        type_params.push(type_param);
+                    }
+                    _ => {
+                        let bound = param
+                            .children()
+                            .find(|child| child.kind() == SyntaxKind::TypeParamBound)
+                            .and_then(|bound| {
+                                bound
+                                    .children()
+                                    .find(|child| is_expression_kind(child.kind()))
+                            })
+                            .map(|bound| self.lower_expression(&bound))
+                            .transpose()?
+                            .unwrap_or_else(|| self.py.None().into_bound(self.py));
+                        let type_param = self.constructor(
+                            "TypeVar",
+                            &[
+                                ("name", param_name.into_pyobject(self.py)?.into_any()),
+                                ("bound", bound),
+                            ],
+                            self.semantic_range(&param),
+                        )?;
+                        type_params.push(type_param);
+                    }
+                }
+            }
+        }
+
+        let value = node
+            .children()
+            .filter(|child| is_expression_kind(child.kind()))
+            .last()
+            .ok_or_else(|| PySyntaxError::new_err("type alias requires a value"))?;
+        let value = self.lower_expression(&value)?;
+        self.constructor(
+            "TypeAlias",
+            &[
+                ("name", name),
+                ("type_params", PyList::new(self.py, type_params)?.into_any()),
+                ("value", value),
+            ],
+            self.semantic_range(node),
+        )
     }
 
     fn lower_yield_statement(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
@@ -3084,7 +3212,20 @@ impl<'py> AstConversion<'py> {
                 range,
             )?
         } else if let Some(slice_node) = children.get(1) {
-            self.lower_expression(slice_node)?
+            if slice_node.kind() == SyntaxKind::StarredExpr {
+                let starred = self.lower_expression(slice_node)?;
+                let load = self.ast.getattr("Load")?.call0()?;
+                self.constructor(
+                    "Tuple",
+                    &[
+                        ("elts", PyList::new(self.py, [starred])?.into_any()),
+                        ("ctx", load),
+                    ],
+                    self.semantic_range(slice_node),
+                )?
+            } else {
+                self.lower_expression(slice_node)?
+            }
         } else {
             return Err(PySyntaxError::new_err("missing subscription expression"));
         };
@@ -3534,6 +3675,7 @@ pub fn lower_simple_statement_ast(py: Python<'_>, source: &str) -> PyResult<Py<P
                 | SyntaxKind::BreakStmt
                 | SyntaxKind::ContinueStmt
                 | SyntaxKind::YieldStmt
+                | SyntaxKind::TypeAliasStmt
         ) {
             body.push(conversion.lower_simple_statement(&node)?);
         }

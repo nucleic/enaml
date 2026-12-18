@@ -238,6 +238,67 @@ impl<'a> Parser<'a> {
                     self.finish_node();
                     return;
                 }
+                "type" => {
+                    self.start_node(SyntaxKind::TypeAliasStmt);
+                    self.bump();
+                    if matches!(
+                        self.current_kind(),
+                        Some(SyntaxKind::Ident | SyntaxKind::Keyword)
+                    ) {
+                        self.start_node(SyntaxKind::NameExpr);
+                        self.bump();
+                        self.finish_node();
+                    }
+                    if matches!(self.current_kind(), Some(SyntaxKind::LBracket)) {
+                        self.start_node(SyntaxKind::TypeParamList);
+                        self.bump();
+                        loop {
+                            if matches!(
+                                self.current_kind(),
+                                Some(SyntaxKind::RBracket | SyntaxKind::Comma)
+                            ) {
+                                if matches!(self.current_kind(), Some(SyntaxKind::Comma)) {
+                                    self.bump();
+                                    continue;
+                                }
+                                break;
+                            }
+                            self.start_node(SyntaxKind::TypeParam);
+                            if matches!(
+                                self.current_kind(),
+                                Some(SyntaxKind::Star | SyntaxKind::StarStar)
+                            ) {
+                                self.bump();
+                            }
+                            if matches!(
+                                self.current_kind(),
+                                Some(SyntaxKind::Ident | SyntaxKind::Keyword)
+                            ) {
+                                self.bump();
+                            }
+                            if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
+                                self.start_node(SyntaxKind::TypeParamBound);
+                                self.bump();
+                                let _ = self.parse_expression(0);
+                                self.finish_node();
+                            }
+                            self.finish_node();
+                            if matches!(self.current_kind(), Some(SyntaxKind::Comma)) {
+                                self.bump();
+                            } else {
+                                break;
+                            }
+                        }
+                        self.expect(SyntaxKind::RBracket, "expected ']' after type parameters");
+                        self.finish_node();
+                    }
+                    if matches!(self.current_kind(), Some(SyntaxKind::Equal)) {
+                        self.bump();
+                        let _ = self.parse_expression(0);
+                    }
+                    self.finish_node();
+                    return;
+                }
                 "import" | "from" => {
                     self.parse_import_stmt();
                     return;

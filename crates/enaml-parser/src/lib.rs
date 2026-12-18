@@ -836,11 +836,23 @@ impl<'a> Parser<'a> {
                             let _ = self.parse_expression(0);
                         }
                     } else {
+                        let slice_checkpoint = self.builder.checkpoint();
                         let _ = self.parse_expression(0);
                         if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
                             self.bump();
                             if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
                                 let _ = self.parse_expression(0);
+                            }
+                        } else {
+                            let mut has_comma = false;
+                            while matches!(self.current_kind(), Some(SyntaxKind::Comma)) {
+                                has_comma = true;
+                                self.bump();
+                                let _ = self.parse_expression(0);
+                            }
+                            if has_comma {
+                                self.start_node_at(slice_checkpoint, SyntaxKind::TupleExpr);
+                                self.finish_node();
                             }
                         }
                     }

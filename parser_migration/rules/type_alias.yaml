@@ -32,12 +32,12 @@ evidence:
   version_gates:
     - "3.12"
 migration:
-  status: "needs-review"
+  status: "confirmed"
   classification:
     suggested: "recursive-descent"
-    confirmed: null
+    confirmed: "recursive-descent"
   parser:
-    entry: null
+    entry: "parse_simple_stmt_one"
     strategy: "recursive-descent"
     binding_power: null
     associativity: null
@@ -45,19 +45,25 @@ migration:
   syntax:
     nodes:
       - "TYPE_ALIAS_STMT"
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+      - "TYPE_PARAM_LIST"
+      - "TYPE_PARAM"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "TYPE"
+    follow_tokens:
+      - "NEWLINE"
+      - "EOF"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
     route: "direct-python-ast"
-    reviewed: false
+    reviewed: true
   tests:
-    valid_fixtures: []
+    valid_fixtures:
+      - "tests/core/parser/valid/python/type_params/type_alias.py"
     invalid_fixtures: []
-    round_trip: false
+    round_trip: true
     precedence: false
     version_gate: false
   review:

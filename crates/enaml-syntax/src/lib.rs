@@ -202,6 +202,10 @@ pub enum SyntaxKind {
     KeywordPattern,
     PatternList,
     SignedPatternNumber,
+    TypeAliasStmt,
+    TypeParamList,
+    TypeParam,
+    TypeParamBound,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -412,6 +416,10 @@ impl rowan::Language for EnamlLanguage {
             1124 => SyntaxKind::KeywordPattern,
             1125 => SyntaxKind::PatternList,
             1126 => SyntaxKind::SignedPatternNumber,
+            1127 => SyntaxKind::TypeAliasStmt,
+            1128 => SyntaxKind::TypeParamList,
+            1129 => SyntaxKind::TypeParam,
+            1130 => SyntaxKind::TypeParamBound,
             _ => SyntaxKind::Unknown,
         }
     }

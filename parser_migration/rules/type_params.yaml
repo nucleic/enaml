@@ -26,31 +26,37 @@ evidence:
   version_gates:
     - "3.12"
 migration:
-  status: "needs-review"
+  status: "confirmed"
   classification:
     suggested: "list"
-    confirmed: null
+    confirmed: "list"
   parser:
-    entry: null
+    entry: "parse_simple_stmt_one"
     strategy: "list"
     binding_power: null
     associativity: null
     expression_context: null
   syntax:
-    nodes: []
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    nodes:
+      - "TYPE_PARAM_LIST"
+      - "TYPE_PARAM"
+      - "TYPE_PARAM_BOUND"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "LBRACKET"
+    follow_tokens:
+      - "RBRACKET"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
     route: "no-ast"
-    reviewed: false
+    reviewed: true
   tests:
-    valid_fixtures: []
+    valid_fixtures:
+      - "tests/core/parser/valid/python/type_params/generic_type_alias.py"
     invalid_fixtures: []
-    round_trip: false
+    round_trip: true
     precedence: false
     version_gate: false
   review:
