@@ -21,6 +21,7 @@ pub mod semantic_tokens;
 pub mod symbol_table;
 pub mod symbols;
 pub mod uri;
+pub mod workspace;
 
 pub use completions::{completion_items, completion_items_for_position};
 pub use definitions::{definition_for_position, definition_for_snapshot};
@@ -62,6 +63,9 @@ pub use syntax::{
     resolve_pointer, storage_kind,
 };
 pub use uri::{path_to_uri, uri_to_path};
+pub use workspace::{
+    WorkspaceRoot, WorkspaceRoots, workspace_folder_path, workspace_uri_is_member,
+};
 
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")

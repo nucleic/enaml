@@ -12,6 +12,7 @@ use tower_lsp::lsp_types::notification::Notification;
 use tower_lsp::lsp_types::{
     ClientCapabilities, CompletionOptions, CompletionParams, CompletionResponse,
     DidChangeConfigurationParams, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
+    DidChangeWorkspaceFoldersParams,
     DidOpenTextDocumentParams, DocumentHighlight, DocumentHighlightParams, DocumentSymbolParams,
     DocumentSymbolResponse, FoldingRange, FoldingRangeParams, FoldingRangeProviderCapability,
     GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverParams, HoverProviderCapability,
@@ -20,6 +21,7 @@ use tower_lsp::lsp_types::{
     SemanticTokensOptions, SemanticTokensParams, SemanticTokensRangeParams,
     SemanticTokensRangeResult, SemanticTokensResult, SemanticTokensServerCapabilities,
     ServerCapabilities, ServerInfo, TextDocumentSyncCapability, TextDocumentSyncKind, Url,
+    WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities,
 };
 use tower_lsp::{Client, LanguageServer};
 
@@ -733,6 +735,13 @@ impl LanguageServer for ProtocolServer {
                         },
                     ),
                 ),
+                workspace: Some(WorkspaceServerCapabilities {
+                    workspace_folders: Some(WorkspaceFoldersServerCapabilities {
+                        supported: Some(true),
+                        change_notifications: Some(OneOf::Left(true)),
+                    }),
+                    file_operations: None,
+                }),
                 ..ServerCapabilities::default()
             },
             server_info: Some(ServerInfo {
@@ -891,6 +900,34 @@ impl LanguageServer for ProtocolServer {
                 }
             }
         }
+    }
+
+    async fn did_change_workspace_folders(&self, params: DidChangeWorkspaceFoldersParams) {
+        let mut initialization = self.initialization.write().await;
+        let mut roots = initialization.workspace_roots.clone();
+        for removed in params.event.removed {
+            roots.retain(|root| root != &removed.uri);
+        }
+        for added in params.event.added {
+            if added.uri.scheme() != "file" {
+                self.client
+                    .log_message(
+                        tower_lsp::lsp_types::MessageType::ERROR,
+                        "ignored non-file workspace folder".to_string(),
+                    )
+                    .await;
+                continue;
+            }
+            if !roots.contains(&added.uri) {
+                roots.push(added.uri);
+            }
+        }
+        initialization.workspace_roots = roots;
+        initialization.workspace_paths = initialization
+            .workspace_roots
+            .iter()
+            .filter_map(|uri| uri_to_path(uri).ok())
+            .collect();
     }
 
     async fn shutdown(&self) -> Result<()> {
