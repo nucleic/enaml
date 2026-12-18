@@ -2042,10 +2042,17 @@ mod tower_lsp_tests {
             .id(4)
             .finish();
         let completion_response = service.ready().await.unwrap().call(completion).await;
-        assert!(matches!(
-            completion_response,
-            Ok(Some(response)) if response.error().is_none()
-        ));
+        let completion_result = match completion_response {
+            Ok(Some(response)) if response.error().is_none() => {
+                response.result().cloned().expect("completion result")
+            }
+            _ => panic!("completion returned an error"),
+        };
+        assert!(completion_result.as_array().is_some_and(|items| {
+            items
+                .iter()
+                .any(|item| item["label"] == "model" && item["detail"] == "ancestor-provided")
+        }));
 
         let open_ambiguous = Request::build("textDocument/didOpen")
             .params(json!({
@@ -2284,11 +2291,56 @@ enamldef OtherView(Window):
         assert_eq!(initial.method(), "textDocument/publishDiagnostics");
         let initial_params = initial.params().expect("initial diagnostic params");
         let initial_diagnostics = initial_params["diagnostics"].as_array().unwrap();
-        assert!(
-            initial_diagnostics
-                .iter()
-                .all(|diagnostic| { diagnostic["code"] != "MissingParentRequirement" })
-        );
+        assert!(initial_diagnostics.iter().all(|diagnostic| {
+            diagnostic["code"] != "MissingParentRequirement" && diagnostic["code"] != "DynamicName"
+        }));
+        assert!(initial_diagnostics.is_empty());
+
+        let full_tokens = Request::build("textDocument/semanticTokens/full")
+            .params(json!({
+                "textDocument": {"uri": "file:///tmp/ChildView.enaml"}
+            }))
+            .id(2)
+            .finish();
+        let full_tokens_response = service.ready().await.unwrap().call(full_tokens).await;
+        let full_tokens_result = match full_tokens_response {
+            Ok(Some(response)) if response.error().is_none() => {
+                response.result().cloned().expect("semantic token result")
+            }
+            _ => panic!("semantic tokens returned an error"),
+        };
+        let ancestor_provided_index = crate::semantic_tokens_legend()
+            .token_types
+            .iter()
+            .position(|kind| kind.as_str() == "ancestorProvided")
+            .unwrap() as u64;
+        let mut previous_line = 0u64;
+        let mut previous_start = 0u64;
+        let mut model_is_ancestor_provided = false;
+        if let Some(data) = full_tokens_result["data"].as_array() {
+            for (token_index, values) in data.chunks(5).enumerate() {
+                if values.len() != 5 {
+                    break;
+                }
+                let delta_line = values[0].as_u64().unwrap_or(0);
+                let delta_start = values[1].as_u64().unwrap_or(0);
+                let length = values[2].as_u64().unwrap_or(0);
+                let token_type = values[3].as_u64().unwrap_or(0);
+                let line = previous_line + delta_line;
+                let start = if token_index == 0 || delta_line != 0 {
+                    delta_start
+                } else {
+                    previous_start + delta_start
+                };
+                if line == 1 && start == 12 && token_type == ancestor_provided_index && length == 5
+                {
+                    model_is_ancestor_provided = true;
+                }
+                previous_line = line;
+                previous_start = start;
+            }
+        }
+        assert!(model_is_ancestor_provided);
 
         let hover = Request::build("textDocument/hover")
             .params(json!({
@@ -2298,11 +2350,17 @@ enamldef OtherView(Window):
             .id(2)
             .finish();
         let hover_response = service.ready().await.unwrap().call(hover).await;
-        assert!(matches!(
-            hover_response,
-            Ok(Some(response)) if response.error().is_none()
-                && response.result().is_some()
-        ));
+        let hover_result = match hover_response {
+            Ok(Some(response)) if response.error().is_none() => {
+                response.result().cloned().expect("hover result")
+            }
+            _ => panic!("hover returned an error"),
+        };
+        let hover_text = hover_result["contents"]["value"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(hover_text.contains("MainView.model"));
+        assert!(hover_text.contains("#L5"));
 
         let definition = Request::build("textDocument/definition")
             .params(json!({
@@ -2312,11 +2370,24 @@ enamldef OtherView(Window):
             .id(3)
             .finish();
         let definition_response = service.ready().await.unwrap().call(definition).await;
-        assert!(matches!(
-            definition_response,
-            Ok(Some(response)) if response.error().is_none()
-                && response.result().is_some()
-        ));
+        let definition_result = match definition_response {
+            Ok(Some(response)) if response.error().is_none() => {
+                response.result().cloned().expect("definition result")
+            }
+            _ => panic!("definition returned an error"),
+        };
+        assert_eq!(
+            definition_result["uri"].as_str(),
+            Some("file:///tmp/ChildView.enaml")
+        );
+        assert_eq!(
+            definition_result["range"]["start"]["line"].as_u64(),
+            Some(4)
+        );
+        assert_eq!(
+            definition_result["range"]["start"]["character"].as_u64(),
+            Some(9)
+        );
 
         let completion = Request::build("textDocument/completion")
             .params(json!({
@@ -2360,6 +2431,20 @@ enamldef OtherView(Window):
         let diagnostics = removed_params["diagnostics"].as_array().unwrap();
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(diagnostics[0]["code"], "MissingParentRequirement");
+        assert_eq!(diagnostics[0]["range"]["start"]["line"].as_u64(), Some(4));
+        assert_eq!(
+            diagnostics[0]["range"]["start"]["character"].as_u64(),
+            Some(4)
+        );
+        assert_eq!(
+            diagnostics[0]["relatedInformation"][0]["location"]["range"]["start"]["line"].as_u64(),
+            Some(1)
+        );
+        assert_eq!(
+            diagnostics[0]["relatedInformation"][0]["location"]["range"]["start"]["character"]
+                .as_u64(),
+            Some(12)
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]
