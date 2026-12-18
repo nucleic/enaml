@@ -1028,9 +1028,27 @@ impl<'a> Parser<'a> {
                         self.current_kind(),
                         Some(SyntaxKind::ColonColon | SyntaxKind::Colon)
                     ) {
-                        self.bump();
-                        if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
-                            let _ = self.parse_expression(0);
+                        if self.current_kind() == Some(SyntaxKind::ColonColon) {
+                            self.bump();
+                            if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
+                                let _ = self.parse_expression(0);
+                            }
+                        } else {
+                            self.bump();
+                            if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
+                                self.bump();
+                                if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
+                                    let _ = self.parse_expression(0);
+                                }
+                            } else if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
+                                let _ = self.parse_expression(0);
+                                if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
+                                    self.bump();
+                                    if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
+                                        let _ = self.parse_expression(0);
+                                    }
+                                }
+                            }
                         }
                     } else {
                         let slice_checkpoint = self.builder.checkpoint();

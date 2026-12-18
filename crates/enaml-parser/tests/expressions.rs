@@ -167,6 +167,15 @@ fn existing_expression_fixture_files_round_trip() {
 }
 
 #[test]
+fn omitted_slice_bounds_accept_step_components() {
+    for source in ["a[:2:3]", "a[::2]", "a[::]"] {
+        let parsed = parse(source);
+        assert_eq!(parsed.text(), source);
+        assert!(!parsed.has_errors(), "{source}: {}", parsed.dump());
+    }
+}
+
+#[test]
 fn yield_and_fstring_rowan_shapes() {
     use enaml_parser::parse_expression;
 
