@@ -266,6 +266,8 @@ pub struct ProtocolServer {
     semantic_signature_states: Arc<RwLock<HashMap<String, SemanticSignatureState>>>,
     #[cfg(test)]
     analysis_barrier: Option<Arc<AnalysisBarrier>>,
+    #[cfg(test)]
+    semantic_signature_barrier: Option<Arc<AnalysisBarrier>>,
 }
 impl ProtocolServer {
     pub fn new(client: Client) -> Self {
@@ -297,6 +299,8 @@ impl ProtocolServer {
             semantic_signature_states: Arc::new(RwLock::new(HashMap::new())),
             #[cfg(test)]
             analysis_barrier: None,
+            #[cfg(test)]
+            semantic_signature_barrier: None,
         }
     }
 
@@ -315,6 +319,11 @@ impl ProtocolServer {
     #[cfg(test)]
     pub fn set_analysis_barrier(&mut self, barrier: Arc<AnalysisBarrier>) {
         self.analysis_barrier = Some(barrier);
+    }
+
+    #[cfg(test)]
+    pub fn set_semantic_signature_barrier(&mut self, barrier: Arc<AnalysisBarrier>) {
+        self.semantic_signature_barrier = Some(barrier);
     }
 
     async fn document_generation(&self, uri: &str) -> u64 {
@@ -424,6 +433,18 @@ impl ProtocolServer {
     }
 
     async fn record_semantic_change(&self, uri: &str, snapshot: &DocumentSnapshot) {
+        #[cfg(test)]
+        if let Some(barrier) = &self.semantic_signature_barrier
+            && barrier.enabled.load(Ordering::SeqCst)
+        {
+            barrier.entered.add_permits(1);
+            let (lock, condvar) = &*barrier.blocking_release;
+            let mut released = lock.lock().unwrap();
+            while !*released {
+                released = condvar.wait(released).unwrap();
+            }
+            *released = false;
+        }
         let generation = self.document_generation(uri).await;
         let signature = self
             .run_blocking_analysis(uri, snapshot.clone(), generation, |snapshot, _control| {
@@ -839,9 +860,11 @@ impl LanguageServer for ProtocolServer {
             return;
         }
         if let Some(snapshot) = self.documents.read().await.get(uri.as_str()).cloned() {
+            self.publish_current_diagnostics(uri.clone(), version).await;
             self.record_semantic_change(uri.as_str(), &snapshot).await;
+        } else {
+            self.publish_current_diagnostics(uri, version).await;
         }
-        self.publish_current_diagnostics(uri, version).await;
     }
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
@@ -881,9 +904,11 @@ impl LanguageServer for ProtocolServer {
         }
         if changed {
             if let Some(snapshot) = self.documents.read().await.get(uri.as_str()).cloned() {
+                self.publish_current_diagnostics(uri.clone(), version).await;
                 self.record_semantic_change(uri.as_str(), &snapshot).await;
+            } else {
+                self.publish_current_diagnostics(uri, version).await;
             }
-            self.publish_current_diagnostics(uri, version).await;
         }
     }
 
@@ -2265,12 +2290,13 @@ mod tower_lsp_tests {
         let source = r#"enamldef ChildView(Label):
     text << model.title
 
-enamldef MainView(Window):
+enamldef MainA(Window):
     attr model: Person
     ChildView:
         pass
 
 enamldef MainB(Window):
+    attr model: Person
     ChildView:
         pass
 "#;
@@ -2309,14 +2335,14 @@ enamldef MainB(Window):
             }
             _ => panic!("semantic tokens returned an error"),
         };
-        let ambiguous_index = crate::semantic_tokens_legend()
+        let ancestor_provided_index = crate::semantic_tokens_legend()
             .token_types
             .iter()
-            .position(|kind| kind.as_str() == "ambiguousRequirement")
+            .position(|kind| kind.as_str() == "ancestorProvided")
             .unwrap() as u64;
         let mut previous_line = 0u64;
         let mut previous_start = 0u64;
-        let mut model_is_ambiguous = false;
+        let mut model_is_ancestor_provided = false;
         if let Some(data) = full_tokens_result["data"].as_array() {
             for (token_index, values) in data.chunks(5).enumerate() {
                 if values.len() != 5 {
@@ -2332,14 +2358,15 @@ enamldef MainB(Window):
                 } else {
                     previous_start + delta_start
                 };
-                if line == 1 && start == 12 && token_type == ambiguous_index && length == 5 {
-                    model_is_ambiguous = true;
+                if line == 1 && start == 12 && token_type == ancestor_provided_index && length == 5
+                {
+                    model_is_ancestor_provided = true;
                 }
                 previous_line = line;
                 previous_start = start;
             }
         }
-        assert!(model_is_ambiguous);
+        assert!(model_is_ancestor_provided);
 
         let hover = Request::build("textDocument/hover")
             .params(json!({
@@ -2358,7 +2385,7 @@ enamldef MainB(Window):
         let hover_text = hover_result["contents"]["value"]
             .as_str()
             .unwrap_or_default();
-        assert!(hover_text.contains("ambiguous across concrete root instantiations"));
+        assert!(hover_text.contains("MainA.model"));
 
         let definition = Request::build("textDocument/definition")
             .params(json!({
@@ -2368,11 +2395,20 @@ enamldef MainB(Window):
             .id(3)
             .finish();
         let definition_response = service.ready().await.unwrap().call(definition).await;
-        assert!(matches!(
-            definition_response,
-            Ok(Some(response)) if response.error().is_none()
-                && response.result() == Some(&serde_json::Value::Null)
-        ));
+        let definition_result = match definition_response {
+            Ok(Some(response)) if response.error().is_none() => {
+                response.result().cloned().expect("definition result")
+            }
+            _ => panic!("definition returned an error"),
+        };
+        assert_eq!(
+            definition_result["uri"].as_str(),
+            Some("file:///tmp/ChildView.enaml")
+        );
+        assert_eq!(
+            definition_result["range"]["start"]["line"].as_u64(),
+            Some(4)
+        );
 
         let completion = Request::build("textDocument/completion")
             .params(json!({
@@ -2389,9 +2425,9 @@ enamldef MainB(Window):
             _ => panic!("completion returned an error"),
         };
         assert!(completion_result.as_array().is_some_and(|items| {
-            items.iter().any(|item| {
-                item["label"] == "model" && item["detail"] == "ambiguous parent requirement"
-            })
+            items
+                .iter()
+                .any(|item| item["label"] == "model" && item["detail"] == "ancestor-provided")
         }));
 
         let changed = Request::build("textDocument/didChange")
@@ -2404,11 +2440,12 @@ enamldef MainB(Window):
                     "text": r#"enamldef ChildView(Label):
     text << model.title
 
-enamldef MainView(Window):
+enamldef MainA(Window):
     ChildView:
         pass
 
 enamldef MainB(Window):
+    attr model: Person
     ChildView:
         pass
 "#
