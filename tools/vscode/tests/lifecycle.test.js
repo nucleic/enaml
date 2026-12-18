@@ -45,6 +45,23 @@ Promise.resolve(repeated).then(() => {
     Promise.resolve(queuedRestart).then(() => {
         assert.strictEqual(firstCount, 1);
         assert.strictEqual(secondCount, 1);
-        console.log("lifecycle tests passed");
+        const rejected = new ServerLifecycle();
+        rejected.beginStart();
+        rejected.markRunning(1);
+        let queuedCount = 0;
+        const rejection = rejected.coalesceRestart(async () => {
+            throw new Error("first restart failed");
+        });
+        rejected.coalesceRestart(async () => {
+            queuedCount += 1;
+        });
+        Promise.resolve(rejection).then(
+            () => assert.fail("failed restart unexpectedly resolved"),
+            error => {
+                assert.strictEqual(error.message, "first restart failed");
+                assert.strictEqual(queuedCount, 1);
+                console.log("lifecycle tests passed");
+            }
+        );
     });
 });

@@ -44,11 +44,21 @@ class ServerLifecycle {
             return this.restartPromise;
         }
         const execute = async () => {
-            await restart();
-            while (this.pendingRestart) {
-                const next = this.pendingRestart;
+            let firstError = null;
+            let current = restart;
+            while (current) {
+                try {
+                    await current();
+                } catch (error) {
+                    if (firstError === null) {
+                        firstError = error;
+                    }
+                }
+                current = this.pendingRestart;
                 this.pendingRestart = null;
-                await next();
+            }
+            if (firstError !== null) {
+                throw firstError;
             }
         };
         this.restartPromise = execute().finally(() => {

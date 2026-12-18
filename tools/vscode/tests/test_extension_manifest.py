@@ -77,6 +77,15 @@ def test_extension_configures_language_client_trace():
     assert "Trace.Verbose" in extension
 
 
+def test_extension_host_acceptance_asserts_lsp_features():
+    test = (EXTENSION_ROOT / "tests" / "extension_host.test.js").read_text(
+        encoding="utf-8"
+    )
+    assert "getDiagnostics(document.uri)" in test
+    assert "executeDocumentSemanticTokensProvider" in test
+    assert "enaml-lsp.restart" in test
+
+
 def test_trace_extra_environment_and_commands(package):
     properties = package["contributes"]["configuration"]["properties"]
     assert properties["enaml-lsp.trace"]["default"] == "messages"

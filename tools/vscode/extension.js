@@ -125,9 +125,19 @@ async function startServer(context, executable, extraEnvironment, trace) {
         await client.start();
         await client.setTrace(traceLevel(trace));
     } catch (error) {
+        try {
+            await client.stop();
+        } catch (_) {
+        }
+        try {
+            client.dispose();
+        } catch (_) {
+        }
         if (lifecycle.generation === generation) {
             lifecycle.markStopped(generation);
-            languageClient = null;
+            if (languageClient === client) {
+                languageClient = null;
+            }
         }
         logMessage(`Failed to start enaml-lsp: ${String(error)}`);
     }

@@ -14,12 +14,43 @@ on:
       - "examples/**"
       - "tests/**"
       - "crates/**"
+      - "tools/vscode/**"
       - "parser_migration/**"
       - "Cargo.toml"
       - setup.py
       - pyproject.toml
 
 jobs:
+  vscode:
+    name: VS Code extension checks
+    runs-on: windows-latest
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v7
+      - name: Install Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+      - name: Build Enaml language server
+        run: cargo build -p enaml-lsp --bin enaml-lsp
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: tools/vscode/package-lock.json
+      - name: Install VS Code dependencies
+        working-directory: tools/vscode
+        run: npm ci
+      - name: Run launcher and lifecycle tests
+        working-directory: tools/vscode
+        run: npm run test:launcher
+      - name: Run extension manifest tests
+        run: python -m pytest tools/vscode/tests/test_extension_manifest.py -q
+      - name: Run executable smoke tests
+        run: python -m pytest tests/lsp/test_milestone0_smoke.py -q
+      - name: Run extension-host acceptance
+        working-directory: tools/vscode
+        run: npm run test:extension-host
+
   rust:
     name: Rust checks
     runs-on: ubuntu-latest

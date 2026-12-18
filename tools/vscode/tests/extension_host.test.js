@@ -54,6 +54,16 @@ async function run() {
     const commands = await vscode.commands.getCommands(true);
     assert(commands.includes("enaml-lsp.restart"), "Restart command was not registered");
 
+    await waitFor(async () => {
+        const diagnostics = vscode.languages.getDiagnostics(document.uri);
+        return diagnostics.length > 0 ? diagnostics : null;
+    });
+    const semanticTokens = await vscode.commands.executeCommand(
+        "vscode.executeDocumentSemanticTokensProvider",
+        document.uri
+    );
+    assert(semanticTokens, "Semantic tokens were not returned");
+
     await vscode.commands.executeCommand("enaml-lsp.restart");
     await waitFor(async () => {
         return vscode.extensions.getExtension("nucleic.enaml").isActive;
