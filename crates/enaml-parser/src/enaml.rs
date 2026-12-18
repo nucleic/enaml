@@ -347,7 +347,6 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_binding(&mut self) {
-        self.start_node(SyntaxKind::Binding);
         if matches!(self.current_kind(), Some(SyntaxKind::Dot)) {
             self.start_node(SyntaxKind::ExBinding);
             while matches!(self.current_kind(), Some(SyntaxKind::Dot)) {
@@ -358,18 +357,40 @@ impl<'a> Parser<'a> {
             }
             self.parse_operator_expr();
             self.finish_node();
-        } else {
-            if matches!(self.current_kind(), Some(SyntaxKind::Ident)) {
-                self.bump();
-                while matches!(self.current_kind(), Some(SyntaxKind::Dot)) {
+            return;
+        }
+        if matches!(self.current_kind(), Some(SyntaxKind::Ident)) {
+            let has_dot = self.lex.tokens.get(self.index + 1).is_some_and(|token| {
+                matches!(token.kind, enaml_lexer::TokenKind::Punctuation("."))
+            });
+            if has_dot {
+                self.start_node(SyntaxKind::ExBinding);
+                if matches!(self.current_kind(), Some(SyntaxKind::Ident)) {
                     self.bump();
-                    if matches!(self.current_kind(), Some(SyntaxKind::Ident)) {
+                    while matches!(self.current_kind(), Some(SyntaxKind::Dot)) {
                         self.bump();
+                        if matches!(self.current_kind(), Some(SyntaxKind::Ident)) {
+                            self.bump();
+                        }
                     }
                 }
+                self.parse_operator_expr();
+                self.finish_node();
+                return;
             }
-            self.parse_operator_expr();
         }
+
+        self.start_node(SyntaxKind::Binding);
+        if matches!(self.current_kind(), Some(SyntaxKind::Ident)) {
+            self.bump();
+            while matches!(self.current_kind(), Some(SyntaxKind::Dot)) {
+                self.bump();
+                if matches!(self.current_kind(), Some(SyntaxKind::Ident)) {
+                    self.bump();
+                }
+            }
+        }
+        self.parse_operator_expr();
         self.finish_node();
     }
 
@@ -391,6 +412,7 @@ impl<'a> Parser<'a> {
                 self.bump();
                 if matches!(self.current_kind(), Some(SyntaxKind::Indent)) {
                     self.bump();
+                    self.start_node(SyntaxKind::OperatorBlock);
                     while !matches!(
                         self.current_kind(),
                         Some(SyntaxKind::Dedent) | Some(SyntaxKind::Eof)
@@ -405,6 +427,7 @@ impl<'a> Parser<'a> {
                             self.recover_to_sync();
                         }
                     }
+                    self.finish_node();
                     self.expect(SyntaxKind::Dedent, "expected dedent after operator block");
                 }
             } else {

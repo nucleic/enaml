@@ -1164,6 +1164,141 @@ impl<'py> AstConversion<'py> {
         )
     }
 
+    fn lower_operator_expr(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let operator = node
+            .children_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token) => match token.kind() {
+                    SyntaxKind::Equal => Some("="),
+                    SyntaxKind::LShift => Some("<<"),
+                    SyntaxKind::RShift => Some(">>"),
+                    SyntaxKind::Walrus => Some(":="),
+                    SyntaxKind::ColonColon => Some("::"),
+                    SyntaxKind::FatArrow => Some("=>"),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap_or("");
+
+        let value = if let Some(block) = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::OperatorBlock)
+        {
+            let body = self.lower_suite_list(&block)?;
+            let body_list = body.cast::<PyList>()?.clone();
+
+            let arguments = self.constructor_plain(
+                "arguments",
+                &[
+                    ("posonlyargs", PyList::empty(self.py).into_any()),
+                    ("args", PyList::empty(self.py).into_any()),
+                    ("vararg", self.py.None().into_bound(self.py)),
+                    ("kwonlyargs", PyList::empty(self.py).into_any()),
+                    ("kw_defaults", PyList::empty(self.py).into_any()),
+                    ("kwarg", self.py.None().into_bound(self.py)),
+                    ("defaults", PyList::empty(self.py).into_any()),
+                ],
+            )?;
+            let function = self.constructor_plain(
+                "FunctionDef",
+                &[
+                    ("name", "f".into_pyobject(self.py)?.into_any()),
+                    ("args", arguments),
+                    ("body", body_list.into_any()),
+                    ("decorator_list", PyList::empty(self.py).into_any()),
+                    ("returns", self.py.None().into_bound(self.py)),
+                    ("type_comment", self.py.None().into_bound(self.py)),
+                ],
+            )?;
+            let module = self.constructor_plain(
+                "Module",
+                &[
+                    ("body", PyList::new(self.py, [function])?.into_any()),
+                    ("type_ignores", PyList::empty(self.py).into_any()),
+                ],
+            )?;
+            self.constructor_from(
+                &self.enaml_ast,
+                "PythonModule",
+                &[("ast", module)],
+                self.semantic_range(node),
+            )?
+        } else if let Some(expression) = node
+            .children()
+            .find(|child| is_expression_kind(child.kind()))
+        {
+            self.lower_python_expression(&expression)?
+        } else {
+            return Err(PySyntaxError::new_err(
+                "operator expression requires a value",
+            ));
+        };
+
+        self.constructor_from(
+            &self.enaml_ast,
+            "OperatorExpr",
+            &[
+                ("operator", operator.into_pyobject(self.py)?.into_any()),
+                ("value", value),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_binding(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let name = node
+            .children_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token)
+                    if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+                {
+                    Some(token.text().to_string())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| PySyntaxError::new_err("binding requires a name"))?;
+        let operator = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::OperatorExpr)
+            .ok_or_else(|| PySyntaxError::new_err("binding requires an operator expression"))?;
+        let expr = self.lower_operator_expr(&operator)?;
+        self.constructor_from(
+            &self.enaml_ast,
+            "Binding",
+            &[
+                ("name", name.into_pyobject(self.py)?.into_any()),
+                ("expr", expr),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_ex_binding(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let mut chain = Vec::new();
+        for element in node.children_with_tokens() {
+            if let NodeOrToken::Token(token) = element
+                && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+            {
+                chain.push(token.text().to_string());
+            }
+        }
+        let operator = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::OperatorExpr)
+            .ok_or_else(|| {
+                PySyntaxError::new_err("extended binding requires an operator expression")
+            })?;
+        let expr = self.lower_operator_expr(&operator)?;
+        let chain = PyTuple::new(self.py, chain)?;
+        self.constructor_from(
+            &self.enaml_ast,
+            "ExBinding",
+            &[("chain", chain.into_any()), ("expr", expr)],
+            self.semantic_range(node),
+        )
+    }
+
     fn lower_enamldef(
         &mut self,
         node: &SyntaxNode,
@@ -1211,6 +1346,8 @@ impl<'py> AstConversion<'py> {
                     SyntaxKind::StorageExpr => body.push(self.lower_storage_expr(&child)?),
                     SyntaxKind::ConstExpr => body.push(self.lower_const_expr(&child)?),
                     SyntaxKind::AliasExpr => body.push(self.lower_alias_expr(&child)?),
+                    SyntaxKind::Binding => body.push(self.lower_binding(&child)?),
+                    SyntaxKind::ExBinding => body.push(self.lower_ex_binding(&child)?),
                     _ => {}
                 }
             }

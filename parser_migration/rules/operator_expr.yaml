@@ -52,6 +52,7 @@ migration:
       - "RSHIFT"
       - "WALRUS"
       - "COLONCOLON"
+      - "FATARROW"
     follow_tokens:
       - "NEWLINE"
       - "DEDENT"
