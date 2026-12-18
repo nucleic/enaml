@@ -9,9 +9,9 @@ use tokio::task::JoinHandle;
 use tower_lsp::Client;
 use tower_lsp::lsp_types::notification::Progress;
 use tower_lsp::lsp_types::{
-    Location, NumberOrString, Position, ProgressParams, ProgressParamsValue, Range,
-    SymbolInformation, SymbolKind, TypeHierarchyItem, WorkDoneProgress, WorkDoneProgressBegin,
-    WorkDoneProgressEnd, WorkDoneProgressReport, WorkspaceSymbolParams,
+    CompletionItem, DocumentLink, Location, NumberOrString, Position, ProgressParams,
+    ProgressParamsValue, Range, SymbolInformation, SymbolKind, TypeHierarchyItem, WorkDoneProgress,
+    WorkDoneProgressBegin, WorkDoneProgressEnd, WorkDoneProgressReport, WorkspaceSymbolParams,
 };
 
 use crate::document::DocumentStore;
@@ -373,6 +373,36 @@ impl ProjectService {
                     })
             })
             .collect()
+    }
+
+    pub fn completions(
+        &self,
+        snapshot: &DocumentSnapshot,
+        position: Position,
+    ) -> Vec<CompletionItem> {
+        let Ok(state) = self.state.read() else {
+            return crate::completion_items(snapshot, position);
+        };
+        crate::completion_items_for_project(snapshot, position, &state.index)
+    }
+
+    pub fn resolve_completion(
+        &self,
+        snapshot: &DocumentSnapshot,
+        item: CompletionItem,
+    ) -> Result<CompletionItem, String> {
+        let state = self
+            .state
+            .read()
+            .map_err(|_| "project state is unavailable".to_string())?;
+        crate::completions::resolve_completion_item(snapshot, item, &state.index)
+    }
+
+    pub fn document_links(&self, snapshot: &DocumentSnapshot) -> Vec<DocumentLink> {
+        let Ok(state) = self.state.read() else {
+            return crate::document_links(snapshot);
+        };
+        crate::document_links_for_project(snapshot, &state.index)
     }
 
     pub fn workspace_symbols(&self, params: WorkspaceSymbolParams) -> Vec<SymbolInformation> {

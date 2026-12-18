@@ -10,15 +10,14 @@ pub mod definitions;
 pub mod diagnostics;
 pub mod document;
 pub mod document_highlights;
+pub mod document_links;
 pub mod document_symbols;
 pub mod folding_ranges;
 pub mod hover;
+pub mod inlay_hints;
+pub mod metadata;
 pub mod parent_matching;
 pub mod parent_scope;
-pub mod metadata;
-pub mod signature_help;
-pub mod document_links;
-pub mod inlay_hints;
 pub mod project_aliases;
 pub mod project_discovery;
 pub mod project_hierarchy;
@@ -34,11 +33,16 @@ pub mod project_watcher;
 pub mod queries;
 pub mod selection_ranges;
 pub mod semantic_tokens;
+pub mod signature_help;
 pub mod symbol_table;
 pub mod symbols;
 pub mod uri;
 pub mod workspace;
 
+pub use completions::{
+    completion_items, completion_items_for_position, completion_items_for_project,
+    resolve_completion_item,
+};
 pub use definitions::{definition_for_position, definition_for_snapshot};
 pub use diagnostics::{
     diagnostics_for_snapshot, dynamic_diagnostics_for_snapshot,
@@ -46,9 +50,12 @@ pub use diagnostics::{
 };
 pub use document::{DocumentStore, DocumentStoreError};
 pub use document_highlights::{document_highlights, document_highlights_for_position};
+pub use document_links::{document_links, document_links_for_project};
 pub use document_symbols::{document_symbols, top_level_document_symbols};
 pub use folding_ranges::{folding_ranges, folding_ranges_for_snapshot};
 pub use hover::{hover_for_position, hover_for_snapshot};
+pub use inlay_hints::inlay_hints;
+pub use metadata::{MemberMetadata, metadata_for_snapshot, static_member_metadata};
 pub use parent_matching::{
     AggregatedRequirementMatch, ConcreteRequirementOutcome, ParentMatchStatus,
     ParentRequirementMatch, aggregate_parent_requirements, match_parent_requirements,
@@ -56,21 +63,11 @@ pub use parent_matching::{
 pub use parent_scope::{
     ParentRequirement, ParentScopeContract, infer_parent_scope_contracts, is_ancestor_requirement,
 };
-pub use completions::{
-    completion_items, completion_items_for_position, completion_items_for_project,
-    resolve_completion_item,
-};
-pub use metadata::{
-    MemberMetadata, metadata_for_snapshot, static_member_metadata,
-};
 pub use position::{ConversionError, LineIndex, Position, Range};
 pub use project_aliases::{AliasResolution, resolve_project_alias};
 pub use project_discovery::{DiscoveryOptions, discover_project_files};
 pub use project_hierarchy::{HierarchyLocation, type_hierarchy};
 pub use project_imports::{ImportResolution, resolve_project_import_indexed};
-pub use signature_help::signature_help_for_position;
-pub use document_links::document_links;
-pub use inlay_hints::inlay_hints;
 pub use project_index::{
     ExportKind, ExportSymbol, FileExport, PROJECT_INDEX_SCHEMA_VERSION, ProjectCacheError,
     ProjectImport, ProjectIndex, ProjectIndexCache, ProjectOccurrence,
@@ -93,6 +90,7 @@ pub use semantic_tokens::{
     full_semantic_tokens, range_semantic_tokens, semantic_classification_signature,
     semantic_tokens_legend,
 };
+pub use signature_help::signature_help_for_position;
 pub use snapshot::DocumentSnapshot;
 pub use symbol_table::{
     NameResolution, NameResolutionKind, PythonSymbolKind, ScopeKind, ScopeSymbol, SymbolTable,

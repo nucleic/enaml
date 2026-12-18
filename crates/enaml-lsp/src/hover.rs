@@ -1,14 +1,13 @@
 use enaml_syntax::SyntaxKind;
-use rowan::{NodeOrToken, TextRange};
+use rowan::TextRange;
 use tower_lsp::lsp_types::{
     Hover, HoverContents, MarkupContent, MarkupKind, Position as LspPosition, Range as LspRange,
 };
 
 use crate::{
-    LineIndex, PythonSymbolKind,
+    LineIndex, PythonSymbolKind, metadata_for_snapshot,
     parent_matching::{ParentMatchStatus, aggregate_parent_requirements},
     snapshot::DocumentSnapshot,
-    metadata_for_snapshot,
 };
 
 fn lsp_range(index: &LineIndex, range: TextRange) -> Option<LspRange> {
@@ -24,28 +23,13 @@ fn lsp_range(index: &LineIndex, range: TextRange) -> Option<LspRange> {
 
 fn enaml_owner_name(snapshot: &DocumentSnapshot, owner_range: TextRange) -> Option<String> {
     snapshot
-        .parse()
-        .syntax()
-        .descendants()
-        .filter(|node| node.kind() == SyntaxKind::EnamlDef)
-        .find(|node| node.text_range() == owner_range)
-        .and_then(|node| {
-            let mut saw_keyword = false;
-            for element in node.children_with_tokens() {
-                let token = match element {
-                    NodeOrToken::Token(token) => token,
-                    NodeOrToken::Node(_) => continue,
-                };
-                if token.text() == "enamldef" {
-                    saw_keyword = true;
-                } else if saw_keyword
-                    && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
-                {
-                    return Some(token.text().to_string());
-                }
-            }
-            None
+        .analysis()
+        .syntax_records()
+        .iter()
+        .find(|record| {
+            record.kind == crate::OwnedSyntaxKind::EnamlDef && record.range == owner_range
         })
+        .and_then(|record| record.name.clone())
 }
 
 fn symbol_kind_label(kind: PythonSymbolKind) -> &'static str {
@@ -102,19 +86,13 @@ pub fn hover_for_position(snapshot: &DocumentSnapshot, position: LspPosition) ->
             character: position.character,
         })
         .ok()? as u32;
-    let root = snapshot.parse().syntax();
-    if let Some(token) = snapshot
-        .analysis()
-        .tokens()
-        .iter()
-        .find(|token| {
-            matches!(
-                token.kind,
-                SyntaxKind::LShift | SyntaxKind::RShift | SyntaxKind::Walrus | SyntaxKind::Equal
-            ) && u32::from(token.range.start()) <= offset
-                && offset <= u32::from(token.range.end())
-        })
-    {
+    if let Some(token) = snapshot.analysis().tokens().iter().find(|token| {
+        matches!(
+            token.kind,
+            SyntaxKind::LShift | SyntaxKind::RShift | SyntaxKind::Walrus | SyntaxKind::Equal
+        ) && u32::from(token.range.start()) <= offset
+            && offset <= u32::from(token.range.end())
+    }) {
         let operator_text = match token.text.as_str() {
             "<<" => "One-way binding: the RHS is evaluated reactively.",
             ">>" => "Notification binding: notify downstream consumers of updates.",
@@ -131,26 +109,13 @@ pub fn hover_for_position(snapshot: &DocumentSnapshot, position: LspPosition) ->
         });
     }
 
-    let mut token_range = None;
-    let mut name = None;
-    for element in root.descendants_with_tokens() {
-        let token = match element {
-            NodeOrToken::Token(token) => token,
-            NodeOrToken::Node(_) => continue,
-        };
-        if !matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
-            continue;
-        }
-        let range = token.text_range();
-        if u32::from(range.start()) <= offset && offset <= u32::from(range.end()) {
-            token_range = Some(range);
-            name = Some(token.text().to_string());
-            break;
-        }
-    }
-
-    let token_range = token_range?;
-    let name = name?;
+    let token = snapshot.analysis().tokens().iter().find(|token| {
+        matches!(token.kind, SyntaxKind::Ident | SyntaxKind::Keyword)
+            && u32::from(token.range.start()) <= offset
+            && offset <= u32::from(token.range.end())
+    })?;
+    let token_range = token.range;
+    let name = token.text.clone();
     let range = lsp_range(&index, token_range)?;
     let table = snapshot.analysis().symbol_table();
     let member_symbol = table.resolve_member_in_document(token_range, snapshot);
@@ -415,6 +380,28 @@ enamldef Main(Window):
         assert!(value.contains("Enaml attribute"));
         assert!(value.contains("defined at line 2"));
         assert!(hover.range.is_some());
+    }
+
+    #[test]
+    fn hover_includes_metadata_and_binding_operator_semantics() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/MetadataHover.enaml",
+            99,
+            "enamldef Main(Window):\n    attr title: str = \"Hello\"\n    text << title\n",
+        );
+        let attribute = hover_for_position(&snapshot, Position::new(1, 10)).unwrap();
+        let text = match attribute.contents {
+            tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
+            _ => String::new(),
+        };
+        assert!(text.contains("Type: `str`"));
+        assert!(text.contains("Default: `\"Hello\"`"));
+        let binding = hover_for_position(&snapshot, Position::new(2, 9)).unwrap();
+        let text = match binding.contents {
+            tower_lsp::lsp_types::HoverContents::Markup(content) => content.value,
+            _ => String::new(),
+        };
+        assert!(text.contains("One-way binding"));
     }
 
     #[test]

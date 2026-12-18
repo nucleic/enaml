@@ -1,135 +1,74 @@
-use lsp_types::{
-    Documentation, ParameterInformation, ParameterLabel,
-    Position as LspPosition, SignatureHelp, SignatureInformation,
+use tower_lsp::lsp_types::{
+    Documentation, ParameterInformation, ParameterLabel, Position as LspPosition, SignatureHelp,
+    SignatureInformation,
 };
 
-use crate::{LineIndex, snapshot::DocumentSnapshot};
+use crate::snapshot::DocumentSnapshot;
 
-fn call_name_and_segment(text: &str, offset: usize) -> Option<(String, String)> {
-    let bytes = text.as_bytes();
-    let end = offset.min(bytes.len());
+fn call_context(snapshot: &DocumentSnapshot, offset: usize) -> Option<(String, u32)> {
+    let tokens = snapshot.analysis().tokens();
+    let end = tokens.partition_point(|token| u32::from(token.range.start()) as usize <= offset);
     let mut depth = 0usize;
     let mut open = None;
-    let mut index = end;
-    while index > 0 {
-        index -= 1;
-        match bytes[index] {
-            b')' => depth += 1,
-            b'(' => {
-                if depth == 0 {
-                    open = Some(index);
-                    break;
-                }
-                depth -= 1;
+    for index in (0..end).rev() {
+        match tokens[index].kind {
+            enaml_syntax::SyntaxKind::RParen => depth += 1,
+            enaml_syntax::SyntaxKind::LParen if depth == 0 => {
+                open = Some(index);
+                break;
             }
+            enaml_syntax::SyntaxKind::LParen => depth -= 1,
             _ => {}
         }
     }
     let open = open?;
-    let mut name_end = open;
-    while name_end > 0 {
-        let ch = text.as_bytes()[name_end - 1];
-        if ch.is_ascii_alphanumeric() || ch == b'_' {
-            name_end -= 1;
-        } else {
-            break;
-        }
-    }
-    let name = text[name_end..open].trim().to_string();
-    if name.is_empty() {
-        return None;
-    }
-    let segment = text[open + 1..end].to_string();
-    Some((name, segment))
-}
-
-fn split_parameters(params: &str) -> Vec<String> {
-    let mut result = Vec::new();
-    let mut depth = 0i32;
-    let mut start = 0usize;
-    for (index, ch) in params.char_indices() {
-        match ch {
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => depth -= 1,
-            ',' if depth == 0 => {
-                let parameter = params[start..index].trim();
-                if !parameter.is_empty() {
-                    result.push(parameter.to_string());
-                }
-                start = index + ch.len_utf8();
+    let name = tokens[..open]
+        .iter()
+        .rev()
+        .find(|token| matches!(token.kind, enaml_syntax::SyntaxKind::Ident))?
+        .text
+        .clone();
+    let mut nesting = 0usize;
+    let mut active = 0u32;
+    let mut has_argument = false;
+    for token in &tokens[open + 1..end] {
+        match token.kind {
+            enaml_syntax::SyntaxKind::LParen
+            | enaml_syntax::SyntaxKind::LBracket
+            | enaml_syntax::SyntaxKind::LBrace => nesting += 1,
+            enaml_syntax::SyntaxKind::RParen
+            | enaml_syntax::SyntaxKind::RBracket
+            | enaml_syntax::SyntaxKind::RBrace => nesting = nesting.saturating_sub(1),
+            enaml_syntax::SyntaxKind::Comma if nesting == 0 && has_argument => {
+                active += 1;
+                has_argument = false;
             }
-            _ => {}
+            enaml_syntax::SyntaxKind::Whitespace
+            | enaml_syntax::SyntaxKind::Newline
+            | enaml_syntax::SyntaxKind::Nl => {}
+            _ => has_argument = true,
         }
     }
-    let parameter = params[start..].trim();
-    if !parameter.is_empty() {
-        result.push(parameter.to_string());
-    }
-    result
-}
-
-fn declaration_parameters(text: &str, name: &str) -> Option<Vec<String>> {
-    for line in text.lines() {
-        let line = line.trim();
-        let rest = if let Some(rest) = line.strip_prefix("async def ") {
-            Some(rest)
-        } else if let Some(rest) = line.strip_prefix("def ") {
-            Some(rest)
-        } else if let Some(rest) = line.strip_prefix("func ") {
-            Some(rest)
-        } else if let Some(rest) = line.strip_prefix("async func ") {
-            Some(rest)
-        } else if let Some(rest) = line.strip_prefix("template ") {
-            Some(rest)
-        } else {
-            None
-        };
-        let Some(rest) = rest else {
-            continue;
-        };
-        let open = rest.find('(')?;
-        let declared = rest[..open].trim();
-        if declared == name {
-            let close = rest[open + 1..].find(')').unwrap_or(rest.len());
-            let params = &rest[open + 1..open + 1 + close];
-            return Some(split_parameters(params));
-        }
-    }
-    None
-}
-
-fn active_parameter(segment: &str) -> u32 {
-    let mut depth = 0i32;
-    let mut commas = 0u32;
-    for ch in segment.chars() {
-        match ch {
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => depth -= 1,
-            ',' if depth == 0 => commas += 1,
-            _ => {}
-        }
-    }
-    commas
+    Some((name, active))
 }
 
 pub fn signature_help_for_position(
     snapshot: &DocumentSnapshot,
     position: LspPosition,
 ) -> Option<SignatureHelp> {
-    let index = LineIndex::new(snapshot.text());
+    let index = snapshot.line_index();
     let offset = index
         .position_to_offset(crate::Position {
             line: position.line,
             character: position.character,
         })
         .ok()? as usize;
-    let (name, segment) = call_name_and_segment(snapshot.text(), offset)?;
-    let parameters = declaration_parameters(snapshot.text(), &name)?;
-    let label = format!(
-        "{}({})",
-        name,
-        parameters.join(", ")
-    );
+    let (name, active) = call_context(snapshot, offset)?;
+    let parameters = crate::metadata_for_snapshot(snapshot)
+        .into_iter()
+        .find(|metadata| metadata.name == name)?
+        .parameters;
+    let label = format!("{}({})", name, parameters.join(", "));
     let parameter_info = parameters
         .iter()
         .map(|parameter| ParameterInformation {
@@ -137,7 +76,7 @@ pub fn signature_help_for_position(
             documentation: None,
         })
         .collect::<Vec<_>>();
-    let active = active_parameter(&segment).min(parameters.len().saturating_sub(1) as u32);
+    let active = active.min(parameters.len().saturating_sub(1) as u32);
     Some(SignatureHelp {
         signatures: vec![SignatureInformation {
             label,
@@ -156,7 +95,7 @@ pub fn signature_help_for_position(
 mod tests {
     use super::signature_help_for_position;
     use crate::snapshot::DocumentSnapshot;
-    use lsp_types::Position;
+    use tower_lsp::lsp_types::Position;
 
     #[test]
     fn python_call_signature_tracks_active_positional_parameters() {
@@ -165,14 +104,13 @@ mod tests {
             1,
             "def update(first, second=2, *args, **kwargs):\n    pass\n\nupdate(1, ",
         );
-        let help = signature_help_for_position(
-            &snapshot,
-            Position::new(3, 9),
-        )
-        .unwrap();
+        let help = signature_help_for_position(&snapshot, Position::new(3, 9)).unwrap();
 
         assert_eq!(help.signatures.len(), 1);
-        assert_eq!(help.signatures[0].label, "update(first, second=2, *args, **kwargs)");
+        assert_eq!(
+            help.signatures[0].label,
+            "update(first, second=2, *args, **kwargs)"
+        );
         assert_eq!(help.active_parameter, Some(1));
         assert_eq!(help.signatures[0].parameters.as_ref().unwrap().len(), 4);
     }
@@ -184,11 +122,7 @@ mod tests {
             2,
             "enamldef Main(Window):\n    func update(self, value: int):\n        pass\n    update(, ",
         );
-        let help = signature_help_for_position(
-            &snapshot,
-            Position::new(3, 11),
-        )
-        .unwrap();
+        let help = signature_help_for_position(&snapshot, Position::new(3, 11)).unwrap();
 
         assert_eq!(help.signatures[0].label, "update(self, value: int)");
         assert_eq!(help.active_parameter, Some(0));
@@ -196,16 +130,8 @@ mod tests {
 
     #[test]
     fn incomplete_call_without_declaration_returns_none() {
-        let snapshot = DocumentSnapshot::new(
-            "file:///tmp/Main.py",
-            3,
-            "unknown(",
-        );
-        assert!(signature_help_for_position(
-            &snapshot,
-            Position::new(0, 8),
-        )
-        .is_none());
+        let snapshot = DocumentSnapshot::new("file:///tmp/Main.py", 3, "unknown(");
+        assert!(signature_help_for_position(&snapshot, Position::new(0, 8),).is_none());
     }
 
     #[test]
@@ -215,11 +141,7 @@ mod tests {
             4,
             "template LabelPanel(item: int, specialized = \"x\", *rest):\n    pass\n\nenamldef Main(Window):\n    LabelPanel(1, ",
         );
-        let help = signature_help_for_position(
-            &snapshot,
-            Position::new(4, 18),
-        )
-        .unwrap();
+        let help = signature_help_for_position(&snapshot, Position::new(4, 18)).unwrap();
 
         assert_eq!(
             help.signatures[0].label,

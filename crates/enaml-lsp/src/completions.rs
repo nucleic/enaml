@@ -1,19 +1,25 @@
 use tower_lsp::lsp_types::{
-    CompletionItem, CompletionItemKind, Position as LspPosition,
-    Documentation, MarkupContent, MarkupKind,
+    CompletionItem, CompletionItemKind, Documentation, MarkupContent, MarkupKind,
+    Position as LspPosition,
 };
 
 use crate::{
-    PythonSymbolKind,
+    ExportKind, ProjectIndex, PythonSymbolKind, metadata_for_snapshot,
     parent_matching::{ParentMatchStatus, aggregate_parent_requirements},
     parent_scope::infer_parent_scope_contracts,
     snapshot::DocumentSnapshot,
-    ExportKind, ProjectIndex,
-    metadata_for_snapshot, static_member_metadata,
+    static_member_metadata,
 };
 
-fn completion_prefix(text: &str, position: LspPosition) -> String {
-    let Some(line) = text.split_inclusive('\n').nth(position.line as usize) else {
+fn line_at(snapshot: &DocumentSnapshot, position: LspPosition) -> Option<&str> {
+    let index = snapshot.line_index();
+    let start = index.line_start(position.line)?;
+    let end = index.line_end(position.line)?;
+    snapshot.text().get(start..end)
+}
+
+fn completion_prefix_from_snapshot(snapshot: &DocumentSnapshot, position: LspPosition) -> String {
+    let Some(line) = line_at(snapshot, position) else {
         return String::new();
     };
     let line = line.trim_end_matches(['\r', '\n']);
@@ -35,10 +41,8 @@ fn completion_prefix(text: &str, position: LspPosition) -> String {
 
 fn export_completion_kind(kind: ExportKind) -> CompletionItemKind {
     match kind {
-        ExportKind::EnamlDef
-        | ExportKind::PythonClass => CompletionItemKind::CLASS,
-        ExportKind::Template
-        | ExportKind::PythonFunction => CompletionItemKind::FUNCTION,
+        ExportKind::EnamlDef | ExportKind::PythonClass => CompletionItemKind::CLASS,
+        ExportKind::Template | ExportKind::PythonFunction => CompletionItemKind::FUNCTION,
         ExportKind::Import => CompletionItemKind::MODULE,
         ExportKind::Assignment => CompletionItemKind::VARIABLE,
     }
@@ -47,10 +51,14 @@ fn export_completion_kind(kind: ExportKind) -> CompletionItemKind {
 fn metadata_detail_and_documentation(
     snapshot: &DocumentSnapshot,
     name: &str,
+    declaration: Option<rowan::TextRange>,
 ) -> (Option<String>, Option<Documentation>) {
     if let Some(metadata) = metadata_for_snapshot(snapshot)
         .into_iter()
-        .find(|metadata| metadata.name == name)
+        .find(|metadata| {
+            metadata.name == name
+                && declaration.is_none_or(|declaration| metadata.declaration == declaration)
+        })
     {
         let mut detail = format!("{} {}", metadata.kind, name);
         if let Some(type_name) = metadata.type_name.as_deref() {
@@ -108,47 +116,27 @@ fn project_export_allowed(
     position: LspPosition,
     kind: ExportKind,
 ) -> bool {
-    let line = snapshot
-        .text()
-        .split_inclusive('\n')
-        .nth(position.line as usize)
-        .map(|line| line.trim_end_matches(['\r', '\n']))
-        .unwrap_or("");
+    let line = line_at(snapshot, position).unwrap_or("");
     let trimmed = line.trim_start();
     let indentation = line.len() - trimmed.len();
 
-    if trimmed.starts_with("enamldef ")
-        && trimmed.contains('(')
-    {
+    if trimmed.starts_with("enamldef ") && trimmed.contains('(') {
         return kind == ExportKind::EnamlDef;
     }
-    if trimmed.starts_with("template ")
-        || trimmed.contains("template ")
-    {
+    if trimmed.starts_with("template ") || trimmed.contains("template ") {
         return kind == ExportKind::Template;
     }
     if indentation > 0 {
-        return matches!(
-            kind,
-            ExportKind::EnamlDef
-                | ExportKind::Template
-        );
+        return matches!(kind, ExportKind::EnamlDef | ExportKind::Template);
     }
     matches!(
         kind,
-        ExportKind::EnamlDef
-            | ExportKind::Template
-            | ExportKind::PythonClass
+        ExportKind::EnamlDef | ExportKind::Template | ExportKind::PythonClass
     )
 }
 
 fn dot_base(snapshot: &DocumentSnapshot, position: LspPosition) -> Option<(String, String)> {
-    let line = snapshot
-        .text()
-        .split_inclusive('\n')
-        .nth(position.line as usize)
-        .map(|line| line.trim_end_matches(['\r', '\n']))
-        .unwrap_or("");
+    let line = line_at(snapshot, position).unwrap_or("");
     let character = position.character as usize;
     let byte_index = line
         .char_indices()
@@ -178,23 +166,57 @@ fn member_completion_items(
     let Some((base, suffix)) = dot_base(snapshot, position) else {
         return Vec::new();
     };
-    let table = build_symbol_table(snapshot);
-    let index = crate::LineIndex::new(snapshot.text());
+    let table = snapshot.analysis().symbol_table();
+    let index = snapshot.line_index();
     let offset = index
         .position_to_offset(crate::Position {
             line: position.line,
             character: position.character,
         })
-        .ok();
-    let mut names = std::collections::HashMap::new();
-    let base_is_child_alias = table.symbols.iter().any(|symbol| {
-        symbol.name == base
-            && matches!(
+        .ok()
+        .or_else(|| index.line_end(position.line));
+    let mut names: std::collections::HashMap<
+        String,
+        (PythonSymbolKind, Option<String>, Option<rowan::TextRange>),
+    > = std::collections::HashMap::new();
+    let base_is_child_alias = offset
+        .and_then(|offset| table.resolve(&base, offset))
+        .is_some_and(|symbol| {
+            matches!(
                 symbol.kind,
-                PythonSymbolKind::EnamlChild
-                    | PythonSymbolKind::EnamlAlias
+                PythonSymbolKind::EnamlChild | PythonSymbolKind::EnamlAlias
             )
-    });
+        })
+        || table.symbols.iter().any(|symbol| {
+            symbol.name == base
+                && matches!(
+                    symbol.kind,
+                    PythonSymbolKind::EnamlChild | PythonSymbolKind::EnamlAlias
+                )
+        });
+    if base != "self" && base != "this" && !base_is_child_alias {
+        return Vec::new();
+    }
+    let mut visible_scopes = std::collections::HashSet::new();
+    if let Some(offset) = offset
+        && let Some(mut scope) = table.scope_at_offset(offset).or_else(|| {
+            table
+                .scopes
+                .iter()
+                .enumerate()
+                .filter(|(_, scope)| u32::from(scope.range.start()) as usize <= offset)
+                .max_by_key(|(_, scope)| scope.range.start())
+                .map(|(index, _)| index)
+        })
+    {
+        loop {
+            visible_scopes.insert(scope);
+            let Some(parent) = table.scopes[scope].parent else {
+                break;
+            };
+            scope = parent;
+        }
+    }
 
     for symbol in &table.symbols {
         if !matches!(
@@ -214,17 +236,15 @@ fn member_completion_items(
         {
             continue;
         }
-        if base == "self"
-            || base == "this"
-            || base_is_child_alias
-            || matches!(
+        if !visible_scopes.contains(&symbol.scope) {
+            continue;
+        }
+        if base == "self" || base == "this" || base_is_child_alias {
+            names.entry(symbol.name.clone()).or_insert((
                 symbol.kind,
-                PythonSymbolKind::EnamlChild
-                    | PythonSymbolKind::EnamlAlias
-            )
-        {
-            names.entry(symbol.name.clone())
-                .or_insert((symbol.kind, None::<String>));
+                None::<String>,
+                Some(symbol.declaration),
+            ));
         }
     }
 
@@ -236,11 +256,11 @@ fn member_completion_items(
             && offset <= owner_end
         {
             for requirement in contract.requirements {
-                names.entry(requirement.name)
-                    .or_insert((
-                        PythonSymbolKind::EnamlAttr,
-                        Some("ancestor-provided".to_string()),
-                    ));
+                names.entry(requirement.name.clone()).or_insert((
+                    PythonSymbolKind::EnamlAttr,
+                    Some("ancestor-provided".to_string()),
+                    None,
+                ));
             }
         }
     }
@@ -248,9 +268,9 @@ fn member_completion_items(
     let mut items = names
         .into_iter()
         .filter(|(name, _)| name.starts_with(&suffix))
-        .map(|(name, (kind, detail))| {
+        .map(|(name, (kind, detail, declaration))| {
             let (metadata_detail, documentation) =
-                metadata_detail_and_documentation(snapshot, &name);
+                metadata_detail_and_documentation(snapshot, &name, declaration);
             CompletionItem {
                 label: name.clone(),
                 kind: Some(kind_for_symbol(kind)),
@@ -271,7 +291,20 @@ pub fn completion_items_for_project(
     index: &ProjectIndex,
 ) -> Vec<CompletionItem> {
     let mut items = completion_items_for_position(snapshot, position);
-    let prefix = completion_prefix(snapshot.text(), position);
+    let prefix = completion_prefix_from_snapshot(snapshot, position);
+    if dot_base(snapshot, position).is_some() {
+        for item in &mut items {
+            item.data = Some(serde_json::json!({
+                "uri": snapshot.uri(),
+                "version": snapshot.version(),
+                "position": {
+                    "line": position.line,
+                    "character": position.character,
+                }
+            }));
+        }
+        return items;
+    }
 
     for (path, file) in index.entries() {
         for export in &file.exports {
@@ -283,7 +316,7 @@ pub fn completion_items_for_project(
                     .and_then(|name| name.to_str())
                     .unwrap_or(path);
                 let (metadata_detail, documentation) =
-                    metadata_detail_and_documentation(snapshot, &export.name);
+                    metadata_detail_and_documentation(snapshot, &export.name, None);
                 items.push(CompletionItem {
                     label: export.name.clone(),
                     kind: Some(export_completion_kind(export.kind)),
@@ -297,65 +330,9 @@ pub fn completion_items_for_project(
         }
     }
 
-    for line in snapshot.text().lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("import ") {
-            for imported in rest.split(',') {
-                let imported = imported.trim();
-                let label = imported
-                    .split('.')
-                    .next()
-                    .unwrap_or(imported);
-                if label.starts_with(&prefix) {
-                    items.push(CompletionItem {
-                        label: label.to_string(),
-                        kind: Some(CompletionItemKind::MODULE),
-                        detail: Some(format!("import {imported}")),
-                        insert_text: Some(label.to_string()),
-                        ..CompletionItem::default()
-                    });
-                }
-            }
-        } else if let Some(rest) = trimmed.strip_prefix("from ") {
-            if let Some((module, imports)) = rest.split_once(" import ") {
-                for imported in imports.split(',') {
-                    let imported = imported.trim();
-                    let mut parts = imported.split_whitespace();
-                    let original = parts.next().unwrap_or("");
-                    let alias = if parts.next() == Some("as") {
-                        parts.next()
-                    } else {
-                        None
-                    };
-                    let label = alias.unwrap_or(original);
-                    if label.starts_with(&prefix) {
-                        items.push(CompletionItem {
-                            label: label.to_string(),
-                            kind: Some(CompletionItemKind::VARIABLE),
-                            detail: Some(format!(
-                                "from {} import {}",
-                                module.trim(),
-                                original
-                            )),
-                            insert_text: Some(label.to_string()),
-                            ..CompletionItem::default()
-                        });
-                    }
-                }
-            }
-        }
-    }
-
-    items.extend(member_completion_items(snapshot, position));
-
-    items.sort_by(|left, right| {
-        (&left.label, &left.detail)
-            .cmp(&(&right.label, &right.detail))
-    });
-    items.dedup_by(|left, right| {
-        left.label == right.label
-            && left.insert_text == right.insert_text
-    });
+    items.sort_by(|left, right| (&left.label, &left.detail).cmp(&(&right.label, &right.detail)));
+    items
+        .dedup_by(|left, right| left.label == right.label && left.insert_text == right.insert_text);
     for item in &mut items {
         item.data = Some(serde_json::json!({
             "uri": snapshot.uri(),
@@ -405,8 +382,7 @@ pub fn resolve_completion_item(
     let resolved = current
         .into_iter()
         .find(|candidate| {
-            candidate.label == item.label
-                && candidate.insert_text == item.insert_text
+            candidate.label == item.label && candidate.insert_text == item.insert_text
         })
         .ok_or_else(|| "completion item is no longer available".to_string())?;
     Ok(resolved)
@@ -421,82 +397,54 @@ enum SyntacticContext {
     TemplateInstantiation,
 }
 
-fn syntactic_context(text: &str, position: LspPosition) -> SyntacticContext {
-    let lines = text.split_inclusive('\n').collect::<Vec<_>>();
-    let line_index = position.line as usize;
-    let current = lines
-        .get(line_index)
-        .map(|line| line.trim_end_matches(['\r', '\n']))
-        .unwrap_or("");
-    let indentation = current
-        .chars()
-        .take_while(|ch| matches!(ch, ' ' | '\t'))
-        .count();
-
-    if indentation == 0 {
+fn syntactic_context(snapshot: &DocumentSnapshot, position: LspPosition) -> SyntacticContext {
+    if position.character == 0 {
         return SyntacticContext::Module;
     }
-
-    if current.contains("<<")
-        || current.contains(">>")
-        || current.contains(":=")
-        || current.contains("=")
-    {
+    let Ok(offset) = snapshot.line_index().position_to_offset(crate::Position {
+        line: position.line,
+        character: position.character,
+    }) else {
+        return SyntacticContext::Module;
+    };
+    let line_start = snapshot.line_index().line_start(position.line).unwrap_or(0);
+    if snapshot.analysis().tokens().iter().any(|token| {
+        u32::from(token.range.start()) as usize >= line_start
+            && u32::from(token.range.end()) as usize <= offset
+            && matches!(
+                token.kind,
+                enaml_syntax::SyntaxKind::LShift
+                    | enaml_syntax::SyntaxKind::RShift
+                    | enaml_syntax::SyntaxKind::Walrus
+                    | enaml_syntax::SyntaxKind::Equal
+            )
+    }) {
         return SyntacticContext::Binding;
     }
-
-    let mut previous = String::new();
-    for line in lines.iter().take(line_index).rev() {
-        let line = line.trim_end_matches(['\r', '\n']);
-        if !line.trim().is_empty() {
-            previous = line.to_string();
-            break;
-        }
-    }
-    let previous_trimmed = previous.trim_start();
-    if previous_trimmed.starts_with("template ")
-        && previous_trimmed.ends_with(':')
+    match snapshot
+        .analysis()
+        .symbol_table()
+        .scope_at_offset(offset)
+        .map(|scope| snapshot.analysis().symbol_table().scopes[scope].kind)
     {
-        return SyntacticContext::TemplateInstantiation;
+        Some(crate::ScopeKind::Child) => SyntacticContext::ChildBody,
+        Some(crate::ScopeKind::TemplateInstantiation) => SyntacticContext::TemplateInstantiation,
+        Some(
+            crate::ScopeKind::EnamlDef
+            | crate::ScopeKind::Template
+            | crate::ScopeKind::DeclarativeFunction,
+        ) => SyntacticContext::EnamlBody,
+        _ => SyntacticContext::Module,
     }
-
-    if previous_trimmed.ends_with(':') {
-        let previous_indentation = previous
-            .chars()
-            .take_while(|ch| matches!(ch, ' ' | '\t'))
-            .count();
-        if previous_indentation < indentation {
-            return SyntacticContext::ChildBody;
-        }
-    }
-
-    SyntacticContext::EnamlBody
 }
 
 fn syntactic_completion_items(
     snapshot: &DocumentSnapshot,
     position: LspPosition,
 ) -> Vec<CompletionItem> {
-    let prefix = snapshot
-        .text()
-        .split_inclusive('\n')
-        .nth(position.line as usize)
-        .map(|line| line.trim_end_matches(['\r', '\n']))
-        .unwrap_or("");
-    let prefix = prefix
-        .chars()
-        .skip_while(|ch| matches!(ch, ' ' | '\t'))
-        .collect::<String>();
-    let prefix = prefix
-        .chars()
-        .rev()
-        .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
-        .collect::<String>()
-        .chars()
-        .rev()
-        .collect::<String>();
+    let prefix = completion_prefix_from_snapshot(snapshot, position);
 
-    let keywords = match syntactic_context(snapshot.text(), position) {
+    let keywords = match syntactic_context(snapshot, position) {
         SyntacticContext::Module => vec![
             ("enamldef", "Enaml component declaration"),
             ("template", "Enaml template declaration"),
@@ -541,13 +489,15 @@ fn syntactic_completion_items(
         .filter(|(keyword, _)| keyword.starts_with(&prefix))
         .map(|(keyword, detail)| CompletionItem {
             label: keyword.to_string(),
-            kind: Some(if matches!(keyword, "enamldef" | "template" | "def" | "class" | "func") {
-                CompletionItemKind::KEYWORD
-            } else if matches!(keyword, "<<" | ">>" | ":=" | "=" | "<<=" | ">>=") {
-                CompletionItemKind::OPERATOR
-            } else {
-                CompletionItemKind::KEYWORD
-            }),
+            kind: Some(
+                if matches!(keyword, "enamldef" | "template" | "def" | "class" | "func") {
+                    CompletionItemKind::KEYWORD
+                } else if matches!(keyword, "<<" | ">>" | ":=" | "=" | "<<=" | ">>=") {
+                    CompletionItemKind::OPERATOR
+                } else {
+                    CompletionItemKind::KEYWORD
+                },
+            ),
             detail: Some(detail.to_string()),
             insert_text: Some(keyword.to_string()),
             ..CompletionItem::default()
@@ -588,11 +538,20 @@ pub fn completion_items_for_position(
     snapshot: &DocumentSnapshot,
     position: LspPosition,
 ) -> Vec<CompletionItem> {
+    if dot_base(snapshot, position).is_some() {
+        let mut items = member_completion_items(snapshot, position);
+        items.extend(syntactic_completion_items(snapshot, position));
+        items.sort_by(|left, right| left.label.cmp(&right.label));
+        items.dedup_by(|left, right| left.label == right.label);
+        return items;
+    }
     let index = snapshot.line_index();
-    let offset = index.position_to_offset(crate::Position {
-        line: position.line,
-        character: position.character,
-    }).ok();
+    let offset = index
+        .position_to_offset(crate::Position {
+            line: position.line,
+            character: position.character,
+        })
+        .ok();
     let table = snapshot.analysis().symbol_table();
     let mut names = std::collections::HashMap::new();
     if let Some(offset) = offset
@@ -600,9 +559,14 @@ pub fn completion_items_for_position(
     {
         loop {
             for symbol in table.symbols_in_scope(scope) {
-                if u32::from(symbol.declaration.start()) <= u32::try_from(offset).unwrap_or(u32::MAX) {
-                    names.entry(symbol.name.clone())
-                        .or_insert((symbol.kind, None::<String>));
+                if u32::from(symbol.declaration.start())
+                    <= u32::try_from(offset).unwrap_or(u32::MAX)
+                {
+                    names.entry(symbol.name.clone()).or_insert((
+                        symbol.kind,
+                        None::<String>,
+                        Some(symbol.declaration),
+                    ));
                 }
             }
             let Some(parent) = table.scopes[scope].parent else {
@@ -618,46 +582,48 @@ pub fn completion_items_for_position(
                 for requirement in contract.requirements {
                     let offset_u32 = u32::try_from(offset).unwrap_or(u32::MAX);
                     let detail = match parent_aggregates
-                    .iter()
-                    .find(|aggregate| {
-                        aggregate.name == requirement.name
-                            && aggregate.use_ranges.iter().any(|range| {
-                                u32::from(range.start()) <= offset_u32
-                                    && offset_u32 <= u32::from(range.end())
-                            })
-                    })
-                    .map(|aggregate| &aggregate.outcomes)
-                {
-                    Some(outcomes) => {
-                        let has_satisfied = outcomes.iter().any(|outcome| {
-                            matches!(
-                                outcome.status,
-                                ParentMatchStatus::SatisfiedParent
-                                    | ParentMatchStatus::SatisfiedIntermediate
-                                    | ParentMatchStatus::Shadowed
-                            )
-                        });
-                        let has_unsatisfied = outcomes.iter().any(|outcome| {
-                            matches!(
-                                outcome.status,
-                                ParentMatchStatus::UnsatisfiedRoot
-                                    | ParentMatchStatus::UnsatisfiedIntermediate
-                                    | ParentMatchStatus::Ambiguous
-                            )
-                        });
-                        if has_satisfied && has_unsatisfied {
-                            Some("ambiguous parent requirement".to_string())
-                        } else if has_satisfied {
-                            Some("ancestor-provided".to_string())
-                        } else {
-                            Some("unsatisfied parent requirement".to_string())
+                        .iter()
+                        .find(|aggregate| {
+                            aggregate.name == requirement.name
+                                && aggregate.use_ranges.iter().any(|range| {
+                                    u32::from(range.start()) <= offset_u32
+                                        && offset_u32 <= u32::from(range.end())
+                                })
+                        })
+                        .map(|aggregate| &aggregate.outcomes)
+                    {
+                        Some(outcomes) => {
+                            let has_satisfied = outcomes.iter().any(|outcome| {
+                                matches!(
+                                    outcome.status,
+                                    ParentMatchStatus::SatisfiedParent
+                                        | ParentMatchStatus::SatisfiedIntermediate
+                                        | ParentMatchStatus::Shadowed
+                                )
+                            });
+                            let has_unsatisfied = outcomes.iter().any(|outcome| {
+                                matches!(
+                                    outcome.status,
+                                    ParentMatchStatus::UnsatisfiedRoot
+                                        | ParentMatchStatus::UnsatisfiedIntermediate
+                                        | ParentMatchStatus::Ambiguous
+                                )
+                            });
+                            if has_satisfied && has_unsatisfied {
+                                Some("ambiguous parent requirement".to_string())
+                            } else if has_satisfied {
+                                Some("ancestor-provided".to_string())
+                            } else {
+                                Some("unsatisfied parent requirement".to_string())
+                            }
                         }
-                    }
-                    None => Some("unsatisfied parent requirement".to_string()),
-                };
-                    names
-                        .entry(requirement.name)
-                        .or_insert((PythonSymbolKind::EnamlAttr, detail));
+                        None => Some("unsatisfied parent requirement".to_string()),
+                    };
+                    names.entry(requirement.name).or_insert((
+                        PythonSymbolKind::EnamlAttr,
+                        detail,
+                        None,
+                    ));
                 }
             }
         }
@@ -674,6 +640,7 @@ pub fn completion_items_for_position(
         names.entry(name).or_insert((
             completion_kind,
             Some("Enaml implicit binding name".to_string()),
+            None,
         ));
     }
 
@@ -689,15 +656,15 @@ pub fn completion_items_for_position(
             .rev()
             .collect::<String>()
     } else {
-        completion_prefix(snapshot.text(), position)
+        completion_prefix_from_snapshot(snapshot, position)
     };
 
     let mut items = names
         .into_iter()
         .filter(|(name, _)| name.starts_with(&prefix))
-        .map(|(name, (kind, detail))| {
+        .map(|(name, (kind, detail, declaration))| {
             let (metadata_detail, documentation) =
-                metadata_detail_and_documentation(snapshot, &name);
+                metadata_detail_and_documentation(snapshot, &name, declaration);
             CompletionItem {
                 label: name.clone(),
                 kind: Some(kind_for_symbol(kind)),
@@ -708,7 +675,6 @@ pub fn completion_items_for_position(
             }
         })
         .collect::<Vec<_>>();
-    items.extend(member_completion_items(snapshot, position));
     items.extend(syntactic_completion_items(snapshot, position));
     items.sort_by(|left, right| left.label.cmp(&right.label));
     items.dedup_by(|left, right| left.label == right.label);
@@ -720,6 +686,25 @@ mod tests {
     use super::completion_items;
     use crate::snapshot::DocumentSnapshot;
     use tower_lsp::lsp_types::Position;
+
+    #[test]
+    fn repeated_provider_requests_do_not_rebuild_snapshot_analysis() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/ProviderReuse.enaml",
+            1,
+            "enamldef Main(Window):\n    attr title: str\n    ti",
+        );
+        let before = snapshot.analysis().symbol_table().construction_counters;
+        let _ = completion_items(&snapshot, Position::new(2, 6));
+        let _ = crate::signature_help_for_position(&snapshot, Position::new(2, 6));
+        let _ = crate::document_links(&snapshot);
+        let _ = crate::inlay_hints(&snapshot, true, true, true);
+        let after = snapshot.analysis().symbol_table().construction_counters;
+        assert_eq!(before, after);
+        assert_eq!(after.red_roots_constructed, 1);
+        assert_eq!(after.node_passes, 1);
+        assert_eq!(after.token_passes, 1);
+    }
 
     #[test]
     fn completion_includes_visible_local_and_enaml_names() {
@@ -816,24 +801,15 @@ print(resource)
             "enamldef MainWindow(Window):\n    text <<\n    Label:\n        \n",
         );
 
-        let module = completion_items(
-            &snapshot,
-            Position::new(0, 0),
-        );
+        let module = completion_items(&snapshot, Position::new(0, 0));
         assert!(module.iter().any(|item| item.label == "enamldef"));
         assert!(module.iter().any(|item| item.label == "template"));
         assert!(!module.iter().any(|item| item.label == "attr"));
 
-        let enaml_body = completion_items(
-            &snapshot,
-            Position::new(1, 11),
-        );
+        let enaml_body = completion_items(&snapshot, Position::new(1, 11));
         assert!(enaml_body.iter().any(|item| item.label == "<<"));
 
-        let child_body = completion_items(
-            &snapshot,
-            Position::new(3, 8),
-        );
+        let child_body = completion_items(&snapshot, Position::new(3, 8));
         assert!(child_body.iter().any(|item| item.label == "attr"));
     }
 
@@ -847,34 +823,21 @@ print(resource)
 "#,
         );
 
-        let template = completion_items(
-            &snapshot,
-            Position::new(1, 10),
-        );
+        let template = completion_items(&snapshot, Position::new(1, 10));
         assert!(template.iter().any(|item| item.label == "attr"));
         assert!(template.iter().any(|item| item.label == "pass"));
     }
 
     #[test]
     fn project_completion_includes_closed_exports_and_aliases() {
-        let root = std::env::temp_dir().join(format!(
-            "enaml-lsp-completion-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("enaml-lsp-completion-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let model = root.join("model.py");
-        std::fs::write(
-            &model,
-            "class Person:\n    pass\n",
-        )
-        .unwrap();
+        std::fs::write(&model, "class Person:\n    pass\n").unwrap();
         let view = root.join("view.enaml");
-        std::fs::write(
-            &view,
-            "from model import Person as Human\n",
-        )
-        .unwrap();
+        std::fs::write(&view, "from model import Person as Human\n").unwrap();
 
         let mut index = crate::ProjectIndex::new();
         index.reindex_paths(&[model.clone(), view.clone()]);
@@ -883,11 +846,7 @@ print(resource)
             6,
             "from model import Person as Human\n\nenamldef Main(Window):\n    H",
         );
-        let items = super::completion_items_for_project(
-            &snapshot,
-            Position::new(3, 5),
-            &index,
-        );
+        let items = super::completion_items_for_project(&snapshot, Position::new(3, 5), &index);
 
         assert!(items.iter().any(|item| item.label == "Human"));
         assert!(items.iter().all(|item| item.insert_text.is_some()));
@@ -916,16 +875,8 @@ template Panel(item):\n    pass\n",
         let mut index = crate::ProjectIndex::new();
         index.reindex_paths(&[components, model]);
 
-        let base = DocumentSnapshot::new(
-            "file:///tmp/Main.enaml",
-            7,
-            "enamldef Main(",
-        );
-        let base_items = super::completion_items_for_project(
-            &base,
-            Position::new(0, 14),
-            &index,
-        );
+        let base = DocumentSnapshot::new("file:///tmp/Main.enaml", 7, "enamldef Main(");
+        let base_items = super::completion_items_for_project(&base, Position::new(0, 14), &index);
         assert!(base_items.iter().any(|item| item.label == "BaseView"));
         assert!(!base_items.iter().any(|item| item.label == "Panel"));
         assert!(!base_items.iter().any(|item| item.label == "Person"));
@@ -935,11 +886,7 @@ template Panel(item):\n    pass\n",
             8,
             "enamldef Main(Window):\n    Pa",
         );
-        let body_items = super::completion_items_for_project(
-            &body,
-            Position::new(1, 6),
-            &index,
-        );
+        let body_items = super::completion_items_for_project(&body, Position::new(1, 6), &index);
         assert!(body_items.iter().any(|item| item.label == "Panel"));
         assert!(!body_items.iter().any(|item| item.label == "Person"));
 
@@ -962,20 +909,30 @@ template Panel(item):\n    pass\n",
 "#,
         );
 
-        let self_items = completion_items(
-            &snapshot,
-            Position::new(6, 9),
-        );
+        let self_items = completion_items(&snapshot, Position::new(6, 9));
         assert!(self_items.iter().any(|item| item.label == "title"));
         assert!(self_items.iter().any(|item| item.label == "changed"));
         assert!(self_items.iter().any(|item| item.label == "root"));
 
-        let child_items = completion_items(
-            &snapshot,
-            Position::new(7, 14),
+        let child_items = completion_items(&snapshot, Position::new(7, 14));
+        assert!(
+            child_items.iter().any(|item| item.label == "title")
+                || child_items.iter().any(|item| item.label == "changed")
         );
-        assert!(child_items.iter().any(|item| item.label == "title")
-            || child_items.iter().any(|item| item.label == "changed"));
+        let unknown_snapshot = DocumentSnapshot::new(
+            "file:///tmp/UnknownMember.enaml",
+            1,
+            "enamldef Main(Window):\n    unknown.",
+        );
+        assert!(
+            completion_items(&unknown_snapshot, Position::new(1, 12))
+                .iter()
+                .all(|item| !matches!(
+                    item.kind,
+                    Some(tower_lsp::lsp_types::CompletionItemKind::FIELD)
+                        | Some(tower_lsp::lsp_types::CompletionItemKind::EVENT)
+                ))
+        );
     }
 
     #[test]
@@ -988,21 +945,21 @@ template Panel(item):\n    pass\n",
     const suffix: str = "!"
 "#,
         );
-        let items = completion_items(
-            &snapshot,
-            Position::new(3, 0),
-        );
+        let items = completion_items(&snapshot, Position::new(3, 0));
         let title = items.iter().find(|item| item.label == "title").unwrap();
-        assert!(title.detail.as_deref().is_some_and(|detail| {
-            detail.contains("str") && detail.contains("\"Hello\"")
-        }));
+        assert!(
+            title
+                .detail
+                .as_deref()
+                .is_some_and(|detail| { detail.contains("str") && detail.contains("\"Hello\"") })
+        );
         assert!(title.documentation.is_some());
 
         let suffix = items.iter().find(|item| item.label == "suffix");
         assert!(suffix.is_none_or(|item| {
-            item.detail.as_deref().is_some_and(|detail| {
-                detail.contains("read-only")
-            })
+            item.detail
+                .as_deref()
+                .is_some_and(|detail| detail.contains("read-only"))
         }));
     }
 
@@ -1016,23 +973,14 @@ template Panel(item):\n    pass\n",
 "#,
         );
         let index = crate::ProjectIndex::new();
-        let items = super::completion_items_for_project(
-            &snapshot,
-            Position::new(2, 0),
-            &index,
-        );
+        let items = super::completion_items_for_project(&snapshot, Position::new(2, 0), &index);
         let title = items
             .iter()
             .find(|item| item.label == "title")
             .cloned()
             .unwrap();
 
-        assert!(super::resolve_completion_item(
-            &snapshot,
-            title.clone(),
-            &index,
-        )
-        .is_ok());
+        assert!(super::resolve_completion_item(&snapshot, title.clone(), &index,).is_ok());
 
         let changed = DocumentSnapshot::new(
             "file:///tmp/Main.enaml",
@@ -1042,24 +990,17 @@ template Panel(item):\n    pass\n",
     ti
 "#,
         );
-        assert!(super::resolve_completion_item(
-            &changed,
-            title,
-            &index,
-        )
-        .unwrap_err()
-        .contains("stale"));
+        assert!(
+            super::resolve_completion_item(&changed, title, &index,)
+                .unwrap_err()
+                .contains("stale")
+        );
 
-        let unresolved = lsp_types::CompletionItem {
+        let unresolved = tower_lsp::lsp_types::CompletionItem {
             label: "missing".to_string(),
             data: None,
-            ..lsp_types::CompletionItem::default()
+            ..tower_lsp::lsp_types::CompletionItem::default()
         };
-        assert!(super::resolve_completion_item(
-            &snapshot,
-            unresolved,
-            &index,
-        )
-        .is_err());
+        assert!(super::resolve_completion_item(&snapshot, unresolved, &index,).is_err());
     }
 }

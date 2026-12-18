@@ -61,7 +61,10 @@ currently provides:
 | Diagnostics | Parser and supported target-version diagnostics appear in Problems. `strict` diagnostics mode may additionally report names which cannot be proven statically. |
 | Outline/document symbols | Enaml definitions, templates, Python definitions, child definitions, declarations, bindings, and declarative functions appear in VS Code's Outline. |
 | Hover | Known local/Enaml symbols and aliases link to their declaration. Implicit `self` and notification `change` receive concise context; keywords, builtins, and uncertain names do not show noisy resolution hover. |
-| Completion | Visible Python/Enaml names and local/ancestor parent-scope requirements are offered at supported contexts. |
+| Completion | Syntactic, local, imported, Enaml, member, and indexed project completions are offered with identity-bound metadata and version-safe resolution. |
+| Signature help | Python functions, declarative functions, and templates expose active-parameter help from owned declaration records. |
+| Document links | Imported modules, HTTP documentation, and indexed local resources can be opened when a target is known. |
+| Inlay hints | Type and ancestor-provider hints are available when explicitly enabled. |
 | Go to Definition | Local, Enaml, imported, inherited-member, and unambiguous parent-provider declarations can be navigated to across the indexed workspace. |
 | Workspace symbols | Module-level Python and Enaml declarations are searchable across indexed workspace files. |
 | References | References to indexed declaration identities are available across Enaml and Python project files. |
@@ -87,7 +90,10 @@ Configure these settings under **Settings > Enaml**, or in `settings.json`:
   "enaml-lsp.extraEnvironment": {
     "EXAMPLE_VARIABLE": "value"
   },
-  "enaml-lsp.diagnosticsMode": "normal"
+  "enaml-lsp.diagnosticsMode": "normal",
+  "enaml-lsp.inlayHints": false,
+  "enaml-lsp.typeInlayHints": false,
+  "enaml-lsp.parentProviderHints": false
 }
 ```
 
@@ -99,6 +105,9 @@ Configure these settings under **Settings > Enaml**, or in `settings.json`:
 - `enaml-lsp.diagnosticsMode`: `normal` keeps unknown dynamic names conservative;
   `strict` enables optional diagnostic hints for names which cannot be proven
   statically.
+- `enaml-lsp.inlayHints`: master opt-in for type and parent-provider hints.
+- `enaml-lsp.typeInlayHints` and `enaml-lsp.parentProviderHints`: independently
+  enable each inlay-hint category.
 
 Changing the executable path, trace level, or extra environment restarts the
 language server. Changing diagnostic mode is synchronized without requiring
@@ -110,9 +119,8 @@ The extension now performs cancellable, read-only background project indexing.
 It never executes project code. The following are planned but not implemented:
 
 - rename and project-wide refactoring;
-- signature help, richer type/documentation metadata, and completion resolve;
 - formatting, range formatting, on-type formatting, and code actions;
-- code lenses, inlay hints, and document links;
+- code lenses;
 - component-tree, binding-graph, preview, debugger, and packaging features.
 
 The extension-host acceptance suite specifically covers Python keyword

@@ -1,163 +1,144 @@
-use std::path::PathBuf;
-use std::str::FromStr;
+use std::path::{Path, PathBuf};
 
-use lsp_types::{
-    DocumentLink, Position as LspPosition, Range as LspRange, Uri,
-};
+use enaml_syntax::SyntaxKind;
+use tower_lsp::lsp_types::{DocumentLink, Range as LspRange, Url};
 
-use crate::{snapshot::DocumentSnapshot, workspace_folder_path};
+use crate::project_index::ProjectIndex;
+use crate::snapshot::DocumentSnapshot;
 
-fn line_range(line: u32, start: u32, end: u32) -> LspRange {
-    LspRange {
-        start: LspPosition::new(line, start),
-        end: LspPosition::new(line, end),
-    }
+fn lsp_range(snapshot: &DocumentSnapshot, start: u32, end: u32) -> Option<LspRange> {
+    let index = snapshot.line_index();
+    let start = index.offset_to_position(start as usize).ok()?;
+    let end = index.offset_to_position(end as usize).ok()?;
+    Some(LspRange::new(
+        tower_lsp::lsp_types::Position::new(start.line, start.character),
+        tower_lsp::lsp_types::Position::new(end.line, end.character),
+    ))
 }
 
-fn file_uri(path: &std::path::Path) -> Option<Uri> {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir().ok()?.join(path)
-    };
-    let mut raw = absolute.to_string_lossy().replace('\\', "/");
-    raw = raw.replace(' ', "%20");
-    let uri = if raw.starts_with('/') {
-        format!("file://{raw}")
-    } else {
-        format!("file:///{raw}")
-    };
-    Uri::from_str(&uri).ok()
+fn string_value(token: &str) -> String {
+    let value = token.trim();
+    value
+        .strip_prefix("r#\"")
+        .and_then(|value| value.strip_suffix('"'))
+        .or_else(|| {
+            value
+                .strip_prefix('"')
+                .and_then(|value| value.strip_suffix('"'))
+        })
+        .or_else(|| {
+            value
+                .strip_prefix('\'')
+                .and_then(|value| value.strip_suffix('\''))
+        })
+        .unwrap_or(value)
+        .to_string()
 }
 
-pub fn document_links(snapshot: &DocumentSnapshot) -> Vec<DocumentLink> {
-    let text = snapshot.text();
-    let source_dir = workspace_folder_path(snapshot.uri())
-        .and_then(|path| path.parent().map(PathBuf::from))
+fn token_links(
+    snapshot: &DocumentSnapshot,
+    target_exists: impl Fn(&Path) -> bool,
+) -> Vec<DocumentLink> {
+    let source_path = Url::parse(snapshot.uri())
+        .ok()
+        .and_then(|uri| uri.to_file_path().ok())
         .unwrap_or_else(|| PathBuf::from("."));
-    let mut links = Vec::new();
-
-    for (line_index, line) in text.split_inclusive('\n').enumerate() {
-        let line = line.trim_end_matches(['\r', '\n']);
-        let line_number = line_index as u32;
-
-        if let Some(http) = line.find("http://").or_else(|| line.find("https://")) {
-            let tail = &line[http..];
-            let end = tail
-                .find(|ch: char| {
-                    ch.is_whitespace()
-                        || matches!(ch, '"' | '\'' | ')' | ',' | ';')
-                })
-                .unwrap_or(tail.len());
-            let url = &tail[..end];
-            if let Ok(uri) = Uri::from_str(url) {
-                links.push(DocumentLink {
-                    range: line_range(
-                        line_number,
-                        http as u32,
-                        (http + url.len()) as u32,
-                    ),
-                    target: Some(uri),
-                    tooltip: Some("Open documentation".to_string()),
-                    data: None,
-                });
-            }
-        }
-
-        let trimmed = line.trim_start();
-        let indent = line.len() - trimmed.len();
-        if let Some(rest) = trimmed.strip_prefix("from ") {
-            if let Some((module, _)) = rest.split_once(" import ") {
-                let module = module.trim();
-                let start_in_line = line.find(module).unwrap_or(indent);
-                let relative = module.replace('.', "/");
-                let candidate_py = source_dir.join(format!("{relative}.py"));
-                let candidate_enaml = source_dir.join(format!("{relative}.enaml"));
-                let target = if candidate_py.is_file() {
-                    file_uri(&candidate_py)
-                } else if candidate_enaml.is_file() {
-                    file_uri(&candidate_enaml)
-                } else {
-                    None
-                };
-                if let Some(target) = target {
-                    links.push(DocumentLink {
-                        range: line_range(
-                            line_number,
-                            start_in_line as u32,
-                            (start_in_line + module.len()) as u32,
-                        ),
-                        target: Some(target),
-                        tooltip: Some("Open imported module".to_string()),
+    let source_dir = source_path.parent().unwrap_or(Path::new("."));
+    snapshot
+        .analysis()
+        .tokens()
+        .iter()
+        .filter(|token| {
+            matches!(
+                token.kind,
+                SyntaxKind::String | SyntaxKind::PlainString | SyntaxKind::FString
+            )
+        })
+        .filter_map(|token| {
+            let value = string_value(&token.text);
+            if let Ok(url) = Url::parse(&value) {
+                if matches!(url.scheme(), "http" | "https" | "file") {
+                    return Some(DocumentLink {
+                        range: lsp_range(
+                            snapshot,
+                            u32::from(token.range.start()) + 1,
+                            u32::from(token.range.end()).saturating_sub(1),
+                        )?,
+                        target: Some(url),
+                        tooltip: Some("Open resource".to_string()),
                         data: None,
                     });
                 }
             }
-        } else if let Some(rest) = trimmed.strip_prefix("import ") {
-            let module = rest.split(',').next().unwrap_or("").trim();
-            let relative = module.replace('.', "/");
-            let start_in_line = line.find(module).unwrap_or(indent);
-            let candidate_py = source_dir.join(format!("{relative}.py"));
-            let candidate_enaml = source_dir.join(format!("{relative}.enaml"));
-            let target = if candidate_py.is_file() {
-                file_uri(&candidate_py)
-            } else if candidate_enaml.is_file() {
-                file_uri(&candidate_enaml)
-            } else {
-                None
-            };
-            if let Some(target) = target {
-                links.push(DocumentLink {
-                    range: line_range(
-                        line_number,
-                        start_in_line as u32,
-                        (start_in_line + module.len()) as u32,
-                    ),
-                    target: Some(target),
-                    tooltip: Some("Open imported module".to_string()),
-                    data: None,
-                });
+            if !value.contains('/') && !value.contains('\\') && !value.contains('.') {
+                return None;
             }
-        }
+            let target = source_dir.join(&value);
+            if !target_exists(&target) {
+                return None;
+            }
+            Some(DocumentLink {
+                range: lsp_range(
+                    snapshot,
+                    u32::from(token.range.start()) + 1,
+                    u32::from(token.range.end()).saturating_sub(1),
+                )?,
+                target: Url::from_file_path(&target).ok(),
+                tooltip: Some("Open local resource".to_string()),
+                data: None,
+            })
+        })
+        .collect()
+}
 
-        for quote in ['"', '\''] {
-            let mut search = 0usize;
-            while let Some(relative) = line[search..].find(quote) {
-                let start = search + relative + 1;
-                if let Some(end_relative) = line[start..].find(quote) {
-                    let end = start + end_relative;
-                    let value = &line[start..end];
-                    if value.contains('/')
-                        || value.ends_with(".png")
-                        || value.ends_with(".svg")
-                        || value.ends_with(".css")
-                        || value.ends_with(".enaml")
-                        || value.ends_with(".py")
-                    {
-                        let candidate = source_dir.join(value);
-                        if candidate.is_file()
-                            && let Some(target) = file_uri(&candidate)
-                        {
-                            links.push(DocumentLink {
-                                range: line_range(
-                                    line_number,
-                                    start as u32,
-                                    end as u32,
-                                ),
-                                target: Some(target),
-                                tooltip: Some("Open local resource".to_string()),
-                                data: None,
-                            });
-                        }
-                    }
-                    search = end + 1;
-                } else {
-                    break;
-                }
-            }
+pub fn document_links(snapshot: &DocumentSnapshot) -> Vec<DocumentLink> {
+    token_links(snapshot, |_| false)
+}
+
+pub fn document_links_for_project(
+    snapshot: &DocumentSnapshot,
+    project: &ProjectIndex,
+) -> Vec<DocumentLink> {
+    let source_path = Url::parse(snapshot.uri())
+        .ok()
+        .and_then(|uri| uri.to_file_path().ok());
+    let mut links = token_links(snapshot, |path| project.get(path).is_some());
+    let Some(source_path) = source_path else {
+        return links;
+    };
+    let Some(file) = project.get(&source_path) else {
+        return links;
+    };
+    for import in &file.imports {
+        let module = import.module.trim_start_matches('.');
+        let mut candidates = vec![
+            source_path
+                .parent()
+                .unwrap_or(Path::new("."))
+                .join(module.replace('.', std::path::MAIN_SEPARATOR_STR))
+                .with_extension("py"),
+            source_path
+                .parent()
+                .unwrap_or(Path::new("."))
+                .join(module.replace('.', std::path::MAIN_SEPARATOR_STR))
+                .with_extension("enaml"),
+        ];
+        candidates.retain(|candidate| project.get(candidate).is_some());
+        let Some(target) = candidates.first() else {
+            continue;
+        };
+        if let (Some(range), Some(target)) = (
+            lsp_range(snapshot, import.range_start, import.range_end),
+            Url::from_file_path(target).ok(),
+        ) {
+            links.push(DocumentLink {
+                range,
+                target: Some(target),
+                tooltip: Some("Open imported module".to_string()),
+                data: None,
+            });
         }
     }
-
     links
 }
 
@@ -167,46 +148,17 @@ mod tests {
     use crate::snapshot::DocumentSnapshot;
 
     #[test]
-    fn links_http_and_missing_local_resource_without_false_links() {
+    fn links_http_and_omits_missing_local_resource() {
         let snapshot = DocumentSnapshot::new(
             "file:///tmp/Main.enaml",
             1,
-            r#"enamldef Main(Window):
-    attr docs = "https://example.com/docs"
-    attr missing = "./missing.png"
-"#,
+            "enamldef Main(Window):\n    attr docs = \"https://example.com/docs\"\n    attr missing = \"./missing.png\"\n",
         );
         let links = document_links(&snapshot);
-
         assert_eq!(links.len(), 1);
         assert_eq!(
             links[0].target.as_ref().unwrap().as_str(),
             "https://example.com/docs"
         );
-    }
-
-    #[test]
-    fn local_resource_link_is_added_when_target_exists() {
-        let root = std::env::temp_dir().join(format!(
-            "enaml-lsp-links-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("icon.svg"), "<svg/>").unwrap();
-        let snapshot = DocumentSnapshot::new(
-            &format!(
-                "file:///{}",
-                root.join("Main.enaml").to_string_lossy().replace('\\', "/")
-            ),
-            2,
-            r#"enamldef Main(Window):
-    attr icon = "icon.svg"
-"#,
-        );
-        let links = document_links(&snapshot);
-        assert_eq!(links.len(), 1);
-
-        let _ = std::fs::remove_dir_all(root);
     }
 }

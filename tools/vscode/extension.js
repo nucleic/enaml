@@ -96,7 +96,16 @@ async function disposeCurrentClient(generation) {
     recordLifecycleTransition(generation, "disposed");
 }
 
-async function startServer(context, executable, extraEnvironment, trace, diagnosticsMode) {
+async function startServer(
+    context,
+    executable,
+    extraEnvironment,
+    trace,
+    diagnosticsMode,
+    inlayHints,
+    typeInlayHints,
+    parentProviderHints
+) {
     if (!executable) {
         logMessage("Enaml LSP executable was not found.");
         lifecycle.markStopped(lifecycle.generation);
@@ -136,7 +145,10 @@ async function startServer(context, executable, extraEnvironment, trace, diagnos
     };
     const clientOptions = {
         initializationOptions: {
-            diagnosticsMode
+            diagnosticsMode,
+            inlayHints,
+            typeInlayHints,
+            parentProviderHints
         },
         documentSelector: [
             { scheme: "file", language: "enaml" },
@@ -314,7 +326,10 @@ async function restartServer(context, executable, extraEnvironment, trace) {
             latest.executable,
             latest.extraEnvironment,
             latest.trace,
-            latest.diagnosticsMode
+            latest.diagnosticsMode,
+            latest.inlayHints,
+            latest.typeInlayHints,
+            latest.parentProviderHints
         );
     });
     try {
@@ -330,6 +345,9 @@ function readServerSettings(context) {
     const trace = configuration.get("trace", "messages");
     const extraEnvironment = configuration.get("extraEnvironment", {});
     const diagnosticsMode = configuration.get("diagnosticsMode", "normal");
+    const inlayHints = configuration.get("inlayHints", false);
+    const typeInlayHints = configuration.get("typeInlayHints", false);
+    const parentProviderHints = configuration.get("parentProviderHints", false);
     const executableName = process.platform === "win32"
         ? "enaml-lsp.exe"
         : "enaml-lsp";
@@ -340,14 +358,22 @@ function readServerSettings(context) {
         env: process.env,
         platform: process.platform
     });
-    return { executable, extraEnvironment, trace, diagnosticsMode };
+    return {
+        executable,
+        extraEnvironment,
+        trace,
+        diagnosticsMode,
+        inlayHints,
+        typeInlayHints,
+        parentProviderHints
+    };
 }
 
 function activate(context) {
     outputChannel = vscode.window.createOutputChannel("Enaml Language Server");
     context.subscriptions.push(outputChannel);
 
-    const { executable, extraEnvironment, trace, diagnosticsMode } = readServerSettings(context);
+    const settings = readServerSettings(context);
 
     context.subscriptions.push(
         vscode.commands.registerCommand("enaml-lsp.restart", async () => {
@@ -357,7 +383,10 @@ function activate(context) {
                 settings.executable,
                 settings.extraEnvironment,
                 settings.trace,
-                settings.diagnosticsMode
+                settings.diagnosticsMode,
+                settings.inlayHints,
+                settings.typeInlayHints,
+                settings.parentProviderHints
             );
         })
     );
@@ -374,7 +403,10 @@ function activate(context) {
                     settings.executable,
                     settings.extraEnvironment,
                     settings.trace,
-                    settings.diagnosticsMode
+                    settings.diagnosticsMode,
+                    settings.inlayHints,
+                    settings.typeInlayHints,
+                    settings.parentProviderHints
                 );
             }
         })
@@ -392,7 +424,16 @@ function activate(context) {
         }
     });
 
-    startServer(context, executable, extraEnvironment, trace, diagnosticsMode);
+    startServer(
+        context,
+        settings.executable,
+        settings.extraEnvironment,
+        settings.trace,
+        settings.diagnosticsMode,
+        settings.inlayHints,
+        settings.typeInlayHints,
+        settings.parentProviderHints
+    );
     return module.exports;
 }
 

@@ -59,6 +59,16 @@
           "type": "boolean",
           "default": false,
           "description": "Enable static type and parent-provider inlay hints."
+        },
+        "enaml-lsp.typeInlayHints": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable static type inlay hints independently."
+        },
+        "enaml-lsp.parentProviderHints": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable ancestor-provider inlay hints independently."
         }
       }
     },

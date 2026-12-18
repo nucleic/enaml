@@ -11,17 +11,19 @@ use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::notification::Notification;
 use tower_lsp::lsp_types::request::{GotoTypeDefinitionParams, GotoTypeDefinitionResponse};
 use tower_lsp::lsp_types::{
-    ClientCapabilities, CompletionOptions, CompletionParams, CompletionResponse,
+    ClientCapabilities, CompletionItem, CompletionOptions, CompletionParams, CompletionResponse,
     DidChangeConfigurationParams, DidChangeTextDocumentParams, DidChangeWatchedFilesParams,
     DidChangeWorkspaceFoldersParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
-    DocumentHighlight, DocumentHighlightParams, DocumentSymbolParams, DocumentSymbolResponse,
-    FoldingRange, FoldingRangeParams, FoldingRangeProviderCapability, GotoDefinitionParams,
+    DocumentHighlight, DocumentHighlightParams, DocumentLink, DocumentLinkOptions,
+    DocumentLinkParams, DocumentSymbolParams, DocumentSymbolResponse, FoldingRange,
+    FoldingRangeParams, FoldingRangeProviderCapability, GotoDefinitionParams,
     GotoDefinitionResponse, Hover, HoverParams, HoverProviderCapability, InitializeParams,
-    InitializeResult, InitializedParams, Location, OneOf, ReferenceParams, SelectionRange,
-    SelectionRangeParams, SelectionRangeProviderCapability, SemanticTokensFullOptions,
-    SemanticTokensOptions, SemanticTokensParams, SemanticTokensRangeParams,
-    SemanticTokensRangeResult, SemanticTokensResult, SemanticTokensServerCapabilities,
-    ServerCapabilities, ServerInfo, SymbolInformation, TextDocumentSyncCapability,
+    InitializeResult, InitializedParams, InlayHint, InlayHintParams, Location, OneOf,
+    ReferenceParams, SelectionRange, SelectionRangeParams, SelectionRangeProviderCapability,
+    SemanticTokensFullOptions, SemanticTokensOptions, SemanticTokensParams,
+    SemanticTokensRangeParams, SemanticTokensRangeResult, SemanticTokensResult,
+    SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, SignatureHelp,
+    SignatureHelpOptions, SignatureHelpParams, SymbolInformation, TextDocumentSyncCapability,
     TextDocumentSyncKind, TypeDefinitionProviderCapability, TypeHierarchyItem,
     TypeHierarchyPrepareParams, TypeHierarchySubtypesParams, TypeHierarchySupertypesParams, Url,
     WorkspaceFoldersServerCapabilities, WorkspaceServerCapabilities, WorkspaceSymbolParams,
@@ -29,7 +31,6 @@ use tower_lsp::lsp_types::{
 use tower_lsp::{Client, LanguageServer};
 
 use crate::analysis::AnalysisControl;
-use crate::completions::completion_items;
 use crate::definitions::definition_for_position;
 use crate::diagnostics::{
     diagnostics_for_snapshot, dynamic_diagnostics_for_snapshot,
@@ -49,6 +50,7 @@ use crate::semantic_tokens::{
 };
 use crate::snapshot::DocumentSnapshot;
 use crate::uri::uri_to_path;
+use crate::{inlay_hints, signature_help_for_position};
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ProcessInfoParams {
@@ -82,6 +84,9 @@ pub struct InitializationState {
     pub root_uri: Option<Url>,
     pub target_version: (u8, u8),
     pub strict_dynamic_diagnostics: bool,
+    pub inlay_hints: bool,
+    pub type_inlay_hints: bool,
+    pub parent_provider_hints: bool,
     pub discovery: DiscoveryOptions,
     pub client_capabilities: ClientCapabilities,
 }
@@ -94,6 +99,9 @@ impl Default for InitializationState {
             root_uri: None,
             target_version: (3, 15),
             strict_dynamic_diagnostics: false,
+            inlay_hints: false,
+            type_inlay_hints: false,
+            parent_provider_hints: false,
             discovery: DiscoveryOptions::default(),
             client_capabilities: ClientCapabilities::default(),
         }
@@ -689,6 +697,17 @@ impl LanguageServer for ProtocolServer {
                     .map(|value| value == "strict")
             })
             .unwrap_or(false);
+        let option_bool = |name: &str, default: bool| {
+            params
+                .initialization_options
+                .as_ref()
+                .and_then(|options| options.get(name))
+                .and_then(|value| value.as_bool())
+                .unwrap_or(default)
+        };
+        let inlay_hints = option_bool("inlayHints", false);
+        let type_inlay_hints = option_bool("typeInlayHints", inlay_hints);
+        let parent_provider_hints = option_bool("parentProviderHints", inlay_hints);
 
         let mut workspace_roots = Vec::new();
         if let Some(root_uri) = params.root_uri.clone() {
@@ -739,6 +758,9 @@ impl LanguageServer for ProtocolServer {
                 root_uri: params.root_uri.clone(),
                 target_version,
                 strict_dynamic_diagnostics,
+                inlay_hints,
+                type_inlay_hints,
+                parent_provider_hints,
                 discovery,
                 client_capabilities: params.capabilities,
             };
@@ -749,7 +771,7 @@ impl LanguageServer for ProtocolServer {
                     TextDocumentSyncKind::FULL,
                 )),
                 completion_provider: Some(CompletionOptions {
-                    resolve_provider: Some(false),
+                    resolve_provider: Some(true),
                     trigger_characters: Some(vec![".".to_string(), ":".to_string()]),
                     ..CompletionOptions::default()
                 }),
@@ -761,6 +783,16 @@ impl LanguageServer for ProtocolServer {
                 experimental: Some(serde_json::json!({
                     "typeHierarchyProvider": true
                 })),
+                signature_help_provider: Some(SignatureHelpOptions {
+                    trigger_characters: Some(vec!["(".to_string(), ",".to_string()]),
+                    retrigger_characters: None,
+                    ..SignatureHelpOptions::default()
+                }),
+                document_link_provider: Some(DocumentLinkOptions {
+                    resolve_provider: Some(false),
+                    work_done_progress_options: Default::default(),
+                }),
+                inlay_hint_provider: Some(OneOf::Left(true)),
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
                 folding_range_provider: Some(FoldingRangeProviderCapability::Simple(true)),
                 document_highlight_provider: Some(OneOf::Left(true)),
@@ -843,6 +875,47 @@ impl LanguageServer for ProtocolServer {
             let mut initialization = self.initialization.write().await;
             strict_changed = initialization.strict_dynamic_diagnostics != strict;
             initialization.strict_dynamic_diagnostics = strict;
+        }
+        let inlay_settings = object
+            .and_then(|object| object.get("enaml-lsp"))
+            .and_then(|value| value.as_object())
+            .or(object);
+        let mut inlay_changed = false;
+        if let Some(settings) = inlay_settings {
+            let mut initialization = self.initialization.write().await;
+            let new_inlay = settings.get("inlayHints").and_then(|value| value.as_bool());
+            let new_types = settings
+                .get("typeInlayHints")
+                .and_then(|value| value.as_bool());
+            let new_providers = settings
+                .get("parentProviderHints")
+                .and_then(|value| value.as_bool());
+            if let Some(value) = new_inlay {
+                inlay_changed |= initialization.inlay_hints != value;
+                initialization.inlay_hints = value;
+            }
+            if let Some(value) = new_types {
+                inlay_changed |= initialization.type_inlay_hints != value;
+                initialization.type_inlay_hints = value;
+            }
+            if let Some(value) = new_providers {
+                inlay_changed |= initialization.parent_provider_hints != value;
+                initialization.parent_provider_hints = value;
+            }
+        }
+        if inlay_changed
+            && self
+                .initialization
+                .read()
+                .await
+                .client_capabilities
+                .workspace
+                .as_ref()
+                .and_then(|workspace| workspace.inlay_hint.as_ref())
+                .and_then(|inlay| inlay.refresh_support)
+                .unwrap_or(false)
+        {
+            let _ = self.client.inlay_hint_refresh().await;
         }
 
         let target_value = object
@@ -1107,18 +1180,127 @@ impl LanguageServer for ProtocolServer {
         };
         let document_generation = self.document_generation(uri.as_str()).await;
         let position = params.text_document_position.position;
+        let project = self.project.clone();
         let items = self
             .run_blocking_analysis(
                 uri.as_str(),
                 snapshot,
                 document_generation,
-                move |snapshot, _control| Some(completion_items(snapshot, position)),
+                move |snapshot, _control| Some(project.completions(snapshot, position)),
             )
             .await;
         match items {
             Some(items) => Ok(Some(CompletionResponse::Array(items))),
             None => Err(tower_lsp::jsonrpc::Error::request_cancelled()),
         }
+    }
+
+    async fn completion_resolve(&self, item: CompletionItem) -> Result<CompletionItem> {
+        let uri = item
+            .data
+            .as_ref()
+            .and_then(|data| data.get("uri"))
+            .and_then(|value| value.as_str())
+            .ok_or_else(|| {
+                tower_lsp::jsonrpc::Error::invalid_params("completion item has no source URI")
+            })?;
+        let snapshot = self
+            .documents
+            .read()
+            .await
+            .get(uri)
+            .cloned()
+            .ok_or_else(|| {
+                tower_lsp::jsonrpc::Error::invalid_params("completion source document is closed")
+            })?;
+        self.project
+            .resolve_completion(&snapshot, item)
+            .map_err(|message| tower_lsp::jsonrpc::Error::invalid_params(message))
+    }
+
+    async fn signature_help(&self, params: SignatureHelpParams) -> Result<Option<SignatureHelp>> {
+        let uri = params.text_document_position_params.text_document.uri;
+        let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
+        let Some(snapshot) = snapshot else {
+            return Err(tower_lsp::jsonrpc::Error::invalid_params(
+                "document is not open",
+            ));
+        };
+        let generation = self.document_generation(uri.as_str()).await;
+        let position = params.text_document_position_params.position;
+        let result = self
+            .run_blocking_analysis(
+                uri.as_str(),
+                snapshot,
+                generation,
+                move |snapshot, _control| Some(signature_help_for_position(snapshot, position)),
+            )
+            .await;
+        match result {
+            Some(help) => Ok(help),
+            None => Err(tower_lsp::jsonrpc::Error::request_cancelled()),
+        }
+    }
+
+    async fn document_link(&self, params: DocumentLinkParams) -> Result<Option<Vec<DocumentLink>>> {
+        let uri = params.text_document.uri;
+        let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
+        let Some(snapshot) = snapshot else {
+            return Err(tower_lsp::jsonrpc::Error::invalid_params(
+                "document is not open",
+            ));
+        };
+        let generation = self.document_generation(uri.as_str()).await;
+        let project = self.project.clone();
+        let result = self
+            .run_blocking_analysis(
+                uri.as_str(),
+                snapshot,
+                generation,
+                move |snapshot, _control| Some(project.document_links(snapshot)),
+            )
+            .await;
+        result
+            .map(Some)
+            .ok_or_else(tower_lsp::jsonrpc::Error::request_cancelled)
+    }
+
+    async fn inlay_hint(&self, params: InlayHintParams) -> Result<Option<Vec<InlayHint>>> {
+        let uri = params.text_document.uri;
+        let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
+        let Some(snapshot) = snapshot else {
+            return Err(tower_lsp::jsonrpc::Error::invalid_params(
+                "document is not open",
+            ));
+        };
+        let state = self.initialization.read().await;
+        let enabled = state.inlay_hints;
+        let types = state.type_inlay_hints;
+        let providers = state.parent_provider_hints;
+        drop(state);
+        let generation = self.document_generation(uri.as_str()).await;
+        let range = params.range;
+        let result = self
+            .run_blocking_analysis(
+                uri.as_str(),
+                snapshot,
+                generation,
+                move |snapshot, _control| {
+                    Some(
+                        inlay_hints(snapshot, enabled, types, providers)
+                            .into_iter()
+                            .filter(|hint| {
+                                hint.position.line >= range.start.line
+                                    && hint.position.line <= range.end.line
+                            })
+                            .collect(),
+                    )
+                },
+            )
+            .await;
+        result
+            .map(Some)
+            .ok_or_else(tower_lsp::jsonrpc::Error::request_cancelled)
     }
 
     async fn goto_definition(
@@ -1631,6 +1813,164 @@ mod tower_lsp_tests {
 
         drain.abort();
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_serves_m4_providers_and_rejects_stale_completion() {
+        let (mut service, mut socket) = LspService::new(ProtocolServer::new);
+        let uri = "file:///tmp/M4Providers.enaml";
+        let source = "def update(first, second=2):\n    pass\n\nenamldef Main(Window):\n    attr title: str = \"Hello\"\n    attr docs = \"https://example.com\"\n    update(1, ";
+        let initialize = Request::build("initialize")
+            .params(json!({
+                "processId": null,
+                "rootUri": null,
+                "initializationOptions": {
+                    "inlayHints": true,
+                    "typeInlayHints": true,
+                    "parentProviderHints": false
+                },
+                "capabilities": {
+                    "workspace": {
+                        "inlayHint": {"refreshSupport": true}
+                    }
+                }
+            }))
+            .id(1)
+            .finish();
+        let response = service
+            .ready()
+            .await
+            .unwrap()
+            .call(initialize)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            response.result().unwrap()["capabilities"]["completionProvider"]["resolveProvider"],
+            true
+        );
+        assert!(response.result().unwrap()["capabilities"]["signatureHelpProvider"].is_object());
+        assert!(response.result().unwrap()["capabilities"]["documentLinkProvider"].is_object());
+        assert!(response.result().unwrap()["capabilities"]["inlayHintProvider"].is_boolean());
+        let initialized = Request::build("initialized").params(json!({})).finish();
+        let initialized_call = service.ready().await.unwrap().call(initialized);
+        let first_notification = socket.next();
+        let _ = tokio::join!(initialized_call, first_notification);
+        let drain = tokio::spawn(async move { while socket.next().await.is_some() {} });
+
+        let open = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": uri,
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": source
+                }
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(open).await;
+
+        let signature = Request::build("textDocument/signatureHelp")
+            .params(json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": 6, "character": 14}
+            }))
+            .id(2)
+            .finish();
+        let response = service
+            .ready()
+            .await
+            .unwrap()
+            .call(signature)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(response.result().unwrap()["signatures"].is_array());
+
+        let links = Request::build("textDocument/documentLink")
+            .params(json!({"textDocument": {"uri": uri}}))
+            .id(3)
+            .finish();
+        let response = service
+            .ready()
+            .await
+            .unwrap()
+            .call(links)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(response.result().unwrap().as_array().unwrap().len(), 1);
+
+        let hints = Request::build("textDocument/inlayHint")
+            .params(json!({
+                "textDocument": {"uri": uri},
+                "range": {
+                    "start": {"line": 0, "character": 0},
+                    "end": {"line": 8, "character": 0}
+                }
+            }))
+            .id(4)
+            .finish();
+        let response = service
+            .ready()
+            .await
+            .unwrap()
+            .call(hints)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            response
+                .result()
+                .and_then(|value| value.as_array())
+                .unwrap()
+                .iter()
+                .any(|hint| { hint.pointer("/label") == Some(&serde_json::json!(": str")) })
+        );
+
+        let completion = Request::build("textDocument/completion")
+            .params(json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": 6, "character": 14},
+                "context": {"triggerKind": 1}
+            }))
+            .id(5)
+            .finish();
+        let response = service
+            .ready()
+            .await
+            .unwrap()
+            .call(completion)
+            .await
+            .unwrap()
+            .unwrap();
+        let item = response
+            .result()
+            .and_then(|value| value.as_array())
+            .and_then(|items| items.iter().find(|item| item["label"] == "title").cloned());
+        assert!(item.is_some());
+
+        let change = Request::build("textDocument/didChange")
+            .params(json!({
+                "textDocument": {"uri": uri, "version": 2},
+                "contentChanges": [{"text": source.replace("title: str", "title: int")}]
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(change).await;
+        let resolve = Request::build("completionItem/resolve")
+            .params(item.unwrap())
+            .id(6)
+            .finish();
+        let response = service
+            .ready()
+            .await
+            .unwrap()
+            .call(resolve)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(response.error().is_some());
+        drain.abort();
     }
 
     #[tokio::test(flavor = "current_thread")]
