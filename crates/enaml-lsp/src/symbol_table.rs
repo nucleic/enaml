@@ -13,6 +13,7 @@ pub enum ScopeKind {
     EnamlDef,
     Template,
     Child,
+    TemplateInstantiation,
     DeclarativeFunction,
     Comprehension,
     ForBlock,
@@ -41,6 +42,8 @@ pub enum PythonSymbolKind {
     EnamlFunction,
     EnamlOverride,
     TemplateParameter,
+    TemplateArgument,
+    GeneratedId,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -215,6 +218,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
             SyntaxKind::ClassDef => Some(ScopeKind::PythonClass),
             SyntaxKind::EnamlDef => Some(ScopeKind::EnamlDef),
             SyntaxKind::Template => Some(ScopeKind::Template),
+            SyntaxKind::TemplateInst => Some(ScopeKind::TemplateInstantiation),
             SyntaxKind::ChildDef => Some(ScopeKind::Child),
             SyntaxKind::DeclFunc => Some(ScopeKind::DeclarativeFunction),
             SyntaxKind::ForStmt | SyntaxKind::AsyncForStmt => Some(ScopeKind::ForBlock),
@@ -429,6 +433,65 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                         declaration: range,
                         scope,
                     });
+                }
+            }
+            SyntaxKind::TemplateArg => {
+                let scope = scope_for_range(&scopes, node.text_range().start())
+                    .unwrap_or(0);
+                for (name, range) in descendant_identifier_tokens(&node) {
+                    if name != "True"
+                        && name != "False"
+                        && name != "None"
+                    {
+                        symbols.push(SymbolTableSymbol {
+                            name,
+                            kind: PythonSymbolKind::TemplateArgument,
+                            declaration: range,
+                            scope,
+                        });
+                    }
+                }
+            }
+            SyntaxKind::TemplateInst => {
+                let scope = scope_ids
+                    .get(&node.text_range())
+                    .copied()
+                    .unwrap_or_else(|| {
+                        scope_for_range(&scopes, node.text_range().start()).unwrap_or(0)
+                    });
+                let mut saw_header_colon = false;
+                for element in node.descendants_with_tokens() {
+                    let token = match element {
+                        NodeOrToken::Token(token) => token,
+                        NodeOrToken::Node(_) => continue,
+                    };
+                if saw_header_colon
+                    && matches!(
+                        token.kind(),
+                        SyntaxKind::Newline
+                            | SyntaxKind::Nl
+                            | SyntaxKind::Dedent
+                            | SyntaxKind::Eof
+                    )
+                {
+                    break;
+                }
+                    if token.kind() == SyntaxKind::Colon {
+                        saw_header_colon = true;
+                        continue;
+                    }
+                    if saw_header_colon
+                        && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+                    {
+                        if !matches!(token.text(), "pass") {
+                            symbols.push(SymbolTableSymbol {
+                                name: token.text().to_string(),
+                                kind: PythonSymbolKind::GeneratedId,
+                                declaration: token.text_range(),
+                                scope,
+                            });
+                        }
+                    }
                 }
             }
             SyntaxKind::ImportStmt => {
@@ -867,5 +930,49 @@ template Panel(item, *rest):
             source.find("print(title)").unwrap() + 6,
         );
         assert_eq!(local_use.unwrap().kind, PythonSymbolKind::Assignment);
+    }
+
+    #[test]
+    fn template_scope_models_parameters_arguments_const_values_and_generated_ids() {
+        let source = r#"template LabelPanel(item, *rest):
+    const suffix = "!"
+    Label:
+        pass
+
+enamldef MainWindow(Window):
+    LabelPanel(*test): panel:
+        pass
+"#;
+        let snapshot = DocumentSnapshot::new("file:///tmp/Main.enaml", 6, source);
+        let table = build_symbol_table(&snapshot);
+
+        assert!(table.symbols.iter().any(|symbol| {
+            symbol.name == "item"
+                && symbol.kind == PythonSymbolKind::TemplateParameter
+        }));
+        assert!(table.symbols.iter().any(|symbol| {
+            symbol.name == "rest"
+                && symbol.kind == PythonSymbolKind::TemplateParameter
+        }));
+        assert!(table.symbols.iter().any(|symbol| {
+            symbol.name == "suffix"
+                && symbol.kind == PythonSymbolKind::EnamlConst
+        }));
+        assert!(table.symbols.iter().any(|symbol| {
+            symbol.name == "test"
+                && symbol.kind == PythonSymbolKind::TemplateArgument
+        }));
+        assert!(table.symbols.iter().any(|symbol| {
+            symbol.name == "panel"
+                && symbol.kind == PythonSymbolKind::GeneratedId
+        }));
+        assert!(table
+            .symbols
+            .iter()
+            .filter(|symbol| {
+                symbol.kind == PythonSymbolKind::GeneratedId
+            })
+            .count()
+            == 1);
     }
 }
