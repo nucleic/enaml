@@ -353,13 +353,12 @@ impl<'py> AstConversion<'py> {
                 .map(|target| self.lower_target(&target))
                 .transpose()?
                 .unwrap_or_else(|| self.py.None().into_bound(self.py));
-            let withitem = self.constructor(
+            let withitem = self.constructor_plain(
                 "withitem",
                 &[
                     ("context_expr", context_expr),
                     ("optional_vars", optional_vars),
                 ],
-                self.semantic_range(&item),
             )?;
             items.push(withitem);
         }
@@ -868,11 +867,7 @@ impl<'py> AstConversion<'py> {
 
     fn lower_python_expression(&mut self, expression: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
         let body = self.lower_expression(expression)?;
-        let ast_expression = self.constructor(
-            "Expression",
-            &[("body", body)],
-            self.semantic_range(expression),
-        )?;
+        let ast_expression = self.constructor_plain("Expression", &[("body", body)])?;
         self.constructor_from(
             &self.enaml_ast,
             "PythonExpression",
@@ -1098,10 +1093,9 @@ impl<'py> AstConversion<'py> {
                 "PythonExpression",
                 &[(
                     "ast",
-                    self.constructor(
+                    self.constructor_plain(
                         "Expression",
                         &[("body", self.py.None().into_bound(self.py))],
-                        self.semantic_range(node),
                     )
                     .unwrap_or_else(|_| self.py.None().into_bound(self.py)),
                 )],
@@ -1728,7 +1722,7 @@ impl<'py> AstConversion<'py> {
         let arguments = if let Some(param_list) = param_list {
             self.lower_arguments(&param_list)?
         } else {
-            self.constructor(
+            self.constructor_plain(
                 "arguments",
                 &[
                     ("posonlyargs", PyList::empty(self.py).into_any()),
@@ -1739,7 +1733,6 @@ impl<'py> AstConversion<'py> {
                     ("kwarg", self.py.None().into_bound(self.py)),
                     ("defaults", PyList::empty(self.py).into_any()),
                 ],
-                self.semantic_range(node),
             )?
         };
 
@@ -2156,7 +2149,7 @@ impl<'py> AstConversion<'py> {
         let kwonlyargs = PyList::new(self.py, kwonlyargs)?;
         let kw_defaults = PyList::new(self.py, kw_defaults)?;
 
-        self.constructor(
+        self.constructor_plain(
             "arguments",
             &[
                 ("posonlyargs", posonlyargs.into_any()),
@@ -2179,7 +2172,6 @@ impl<'py> AstConversion<'py> {
                 ),
                 ("defaults", defaults.into_any()),
             ],
-            self.semantic_range(node),
         )
     }
 
@@ -3503,7 +3495,7 @@ impl<'py> AstConversion<'py> {
             }
         }
 
-        let args_obj = self.constructor(
+        let args_obj = self.constructor_plain(
             "arguments",
             &[
                 ("posonlyargs", PyList::new(self.py, posonlyargs)?.into_any()),
@@ -3523,7 +3515,6 @@ impl<'py> AstConversion<'py> {
                 ),
                 ("defaults", PyList::new(self.py, defaults)?.into_any()),
             ],
-            self.semantic_range(node),
         )?;
         let body = body.ok_or_else(|| PySyntaxError::new_err("missing lambda body"))?;
         let body = self.lower_expression(&body)?;
@@ -3898,7 +3889,7 @@ impl<'py> AstConversion<'py> {
                         && token.text() == "async"
             )
         });
-        self.constructor(
+        self.constructor_plain(
             "comprehension",
             &[
                 ("target", target),
@@ -3911,7 +3902,6 @@ impl<'py> AstConversion<'py> {
                         .into_any(),
                 ),
             ],
-            self.semantic_range(clause),
         )
     }
 
