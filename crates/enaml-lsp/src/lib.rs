@@ -13,6 +13,7 @@ pub mod selection_ranges;
 pub mod semantic_tokens;
 pub mod symbols;
 pub mod symbol_table;
+pub mod parent_scope;
 pub mod uri;
 
 pub use diagnostics::diagnostics_for_snapshot;
@@ -34,6 +35,9 @@ pub use snapshot::DocumentSnapshot;
 pub use symbol_table::{
     PythonSymbolKind, ScopeKind, ScopeSymbol, SymbolTable, SymbolTableSymbol,
     NameResolution, NameResolutionKind,
+};
+pub use parent_scope::{
+    ParentRequirement, ParentScopeContract, infer_parent_scope_contracts,
 };
 pub use uri::{path_to_uri, uri_to_path};
 
