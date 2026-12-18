@@ -10,6 +10,10 @@ pub enum ScopeKind {
     Module,
     PythonFunction,
     PythonClass,
+    EnamlDef,
+    Template,
+    Child,
+    DeclarativeFunction,
     Comprehension,
     ForBlock,
     WithBlock,
@@ -27,6 +31,16 @@ pub enum PythonSymbolKind {
     ExceptionTarget,
     ForTarget,
     WithTarget,
+    EnamlComponent,
+    EnamlTemplate,
+    EnamlAttr,
+    EnamlEvent,
+    EnamlConst,
+    EnamlAlias,
+    EnamlChild,
+    EnamlFunction,
+    EnamlOverride,
+    TemplateParameter,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,7 +109,16 @@ fn direct_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
         };
         if matches!(
             token.text(),
-            "def" | "class" | "async" | "func" | "enamldef" | "template"
+            "def"
+                | "class"
+                | "async"
+                | "func"
+                | "enamldef"
+                | "template"
+                | "attr"
+                | "event"
+                | "const"
+                | "alias"
         ) {
             saw_keyword = true;
             continue;
@@ -174,6 +197,10 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 Some(ScopeKind::PythonFunction)
             }
             SyntaxKind::ClassDef => Some(ScopeKind::PythonClass),
+            SyntaxKind::EnamlDef => Some(ScopeKind::EnamlDef),
+            SyntaxKind::Template => Some(ScopeKind::Template),
+            SyntaxKind::ChildDef => Some(ScopeKind::Child),
+            SyntaxKind::DeclFunc => Some(ScopeKind::DeclarativeFunction),
             SyntaxKind::ForStmt | SyntaxKind::AsyncForStmt => Some(ScopeKind::ForBlock),
             SyntaxKind::WithStmt | SyntaxKind::AsyncWithStmt => Some(ScopeKind::WithBlock),
             SyntaxKind::ExceptClause => Some(ScopeKind::Exception),
@@ -254,6 +281,137 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                         kind: PythonSymbolKind::Class,
                         declaration: range,
                         scope: scopes[scope].parent.unwrap_or(0),
+                    });
+                }
+            }
+            SyntaxKind::EnamlDef => {
+                if let Some((name, range)) = direct_name(&node) {
+                    let scope = scope_ids
+                        .get(&node.text_range())
+                        .copied()
+                        .unwrap_or(0);
+                    symbols.push(SymbolTableSymbol {
+                        name,
+                        kind: PythonSymbolKind::EnamlComponent,
+                        declaration: range,
+                        scope: scopes[scope].parent.unwrap_or(0),
+                    });
+                }
+            }
+            SyntaxKind::Template => {
+                if let Some((name, range)) = direct_name(&node) {
+                    let scope = scope_ids
+                        .get(&node.text_range())
+                        .copied()
+                        .unwrap_or(0);
+                    symbols.push(SymbolTableSymbol {
+                        name,
+                        kind: PythonSymbolKind::EnamlTemplate,
+                        declaration: range,
+                        scope: scopes[scope].parent.unwrap_or(0),
+                    });
+                }
+            }
+            SyntaxKind::StorageExpr => {
+                let scope = scope_for_range(&scopes, node.text_range().start())
+                    .unwrap_or(0);
+                if let Some((name, range)) = direct_name(&node) {
+                    let kind = if node
+                        .descendants_with_tokens()
+                        .any(|element| {
+                            matches!(
+                                element,
+                                NodeOrToken::Token(token)
+                                    if token.text() == "event"
+                            )
+                        })
+                    {
+                        PythonSymbolKind::EnamlEvent
+                    } else {
+                        PythonSymbolKind::EnamlAttr
+                    };
+                    symbols.push(SymbolTableSymbol {
+                        name,
+                        kind,
+                        declaration: range,
+                        scope,
+                    });
+                }
+            }
+            SyntaxKind::ConstExpr => {
+                let scope = scope_for_range(&scopes, node.text_range().start())
+                    .unwrap_or(0);
+                if let Some((name, range)) = direct_name(&node) {
+                    symbols.push(SymbolTableSymbol {
+                        name,
+                        kind: PythonSymbolKind::EnamlConst,
+                        declaration: range,
+                        scope,
+                    });
+                }
+            }
+            SyntaxKind::AliasExpr => {
+                let scope = scope_for_range(&scopes, node.text_range().start())
+                    .unwrap_or(0);
+                if let Some((name, range)) = direct_name(&node) {
+                    symbols.push(SymbolTableSymbol {
+                        name,
+                        kind: PythonSymbolKind::EnamlAlias,
+                        declaration: range,
+                        scope,
+                    });
+                }
+            }
+            SyntaxKind::ChildDef => {
+                let identifiers = node
+                    .children_with_tokens()
+                    .filter_map(|element| match element {
+                        NodeOrToken::Token(token)
+                            if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+                        {
+                            Some((token.text().to_string(), token.text_range()))
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                if let Some((name, range)) = identifiers.get(1).cloned()
+                    .or_else(|| identifiers.first().cloned())
+                {
+                    let scope = scope_ids
+                        .get(&node.text_range())
+                        .copied()
+                        .unwrap_or_else(|| {
+                            scope_for_range(&scopes, node.text_range().start()).unwrap_or(0)
+                        });
+                    symbols.push(SymbolTableSymbol {
+                        name,
+                        kind: PythonSymbolKind::EnamlChild,
+                        declaration: range,
+                        scope,
+                    });
+                }
+            }
+            SyntaxKind::DeclFunc => {
+                if let Some((name, range)) = direct_name(&node) {
+                    let scope = scope_for_range(&scopes, node.text_range().start())
+                        .unwrap_or(0);
+                    symbols.push(SymbolTableSymbol {
+                        name,
+                        kind: PythonSymbolKind::EnamlFunction,
+                        declaration: range,
+                        scope,
+                    });
+                }
+            }
+            SyntaxKind::TemplateParam => {
+                if let Some((name, range)) = direct_name(&node) {
+                    let scope = scope_for_range(&scopes, node.text_range().start())
+                        .unwrap_or(0);
+                    symbols.push(SymbolTableSymbol {
+                        name,
+                        kind: PythonSymbolKind::TemplateParameter,
+                        declaration: range,
+                        scope,
                     });
                 }
             }
@@ -543,5 +701,68 @@ class Model:
         assert!(before.is_some());
         let after = table.resolve("value", source.find("print").unwrap());
         assert_eq!(after.unwrap().kind, PythonSymbolKind::Assignment);
+    }
+
+    #[test]
+    fn enaml_declarations_are_visible_in_their_scope() {
+        let source = r#"enamldef MainWindow(Window):
+    attr title: str
+    event changed
+    const suffix = "!"
+    alias root: Label
+    func update(self):
+        pass
+    Label: label_id:
+        pass
+
+template Panel(item, *rest):
+    pass
+"#;
+        let snapshot = DocumentSnapshot::new("file:///tmp/Main.enaml", 4, source);
+        let table = build_symbol_table(&snapshot);
+
+        assert!(table.symbols.iter().any(|symbol| {
+            symbol.name == "MainWindow"
+                && symbol.kind == PythonSymbolKind::EnamlComponent
+        }));
+        assert!(table.symbols.iter().any(|symbol| {
+            symbol.name == "Panel"
+                && symbol.kind == PythonSymbolKind::EnamlTemplate
+        }));
+        assert!(table.symbols.iter().any(|symbol| {
+            symbol.name == "title"
+                && symbol.kind == PythonSymbolKind::EnamlAttr
+        }));
+        assert!(table.symbols.iter().any(|symbol| {
+            symbol.name == "changed"
+                && symbol.kind == PythonSymbolKind::EnamlEvent
+        }));
+        assert!(table.symbols.iter().any(|symbol| {
+            symbol.name == "suffix"
+                && symbol.kind == PythonSymbolKind::EnamlConst
+        }));
+        assert!(table.symbols.iter().any(|symbol| {
+            symbol.name == "root"
+                && symbol.kind == PythonSymbolKind::EnamlAlias
+        }));
+        assert!(table.symbols.iter().any(|symbol| {
+            symbol.name == "update"
+                && symbol.kind == PythonSymbolKind::EnamlFunction
+        }));
+        assert!(table.symbols.iter().any(|symbol| {
+            symbol.name == "label_id"
+                && symbol.kind == PythonSymbolKind::EnamlChild
+        }));
+        assert!(table.symbols.iter().any(|symbol| {
+            symbol.name == "item"
+                && symbol.kind == PythonSymbolKind::TemplateParameter
+        }));
+        assert!(table.symbols.iter().any(|symbol| {
+            symbol.name == "rest"
+                && symbol.kind == PythonSymbolKind::TemplateParameter
+        }));
+
+        let title_use = table.resolve("title", source.find("pass").unwrap()).unwrap();
+        assert_eq!(title_use.kind, PythonSymbolKind::EnamlAttr);
     }
 }
