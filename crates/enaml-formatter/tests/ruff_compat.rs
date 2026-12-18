@@ -3,15 +3,21 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-const RUFF_VERSION: &str = "0.15.13";
+const RUFF_VERSION: &str = "0.17.0";
 
 fn repository() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+fn ruff() -> Command {
+    let mut command = Command::new("python");
+    command.args(["-m", "ruff"]);
+    command
+}
+
 #[test]
 fn representative_python_semantics_match_pinned_ruff() {
-    let version = Command::new("ruff").arg("--version").output();
+    let version = ruff().arg("--version").output();
     let Ok(version) = version else {
         return;
     };
@@ -37,7 +43,7 @@ fn representative_python_semantics_match_pinned_ruff() {
             .join("tests/core/parser/valid/python")
             .join(relative);
         let source = fs::read_to_string(&path).unwrap();
-        let expected = Command::new("ruff")
+        let expected = ruff()
             .args([
                 "format",
                 "--stdin-filename",
