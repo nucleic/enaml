@@ -339,6 +339,32 @@ impl SymbolResolver {
                 u32::from(declaration.name_range.end()),
             )
         });
+        let parameter_bindings = declarations
+            .iter()
+            .filter(|declaration| {
+                matches!(
+                    declaration.identity.kind,
+                    SymbolKind::PythonParameter | SymbolKind::TemplateParameter
+                )
+            })
+            .map(|declaration| {
+                (
+                    declaration.identity.scope_range,
+                    declaration.name.clone(),
+                    declaration.identity.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        for declaration in &mut declarations {
+            if declaration.identity.kind == SymbolKind::PythonLocal
+                && let Some((_, _, parameter_identity)) =
+                    parameter_bindings.iter().find(|(scope, name, _)| {
+                        *scope == declaration.identity.scope_range && name == &declaration.name
+                    })
+            {
+                declaration.identity = parameter_identity.clone();
+            }
+        }
         declarations.dedup_by(|left, right| {
             left.name == right.name
                 && left.name_range == right.name_range

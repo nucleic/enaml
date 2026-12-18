@@ -303,6 +303,31 @@ mod tests {
     }
 
     #[test]
+    fn parameter_assignment_and_use_share_one_identity() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            11,
+            "def f(x):\n    x = 2\n    print(x)\n",
+        );
+        let parameter = document_highlights(&snapshot, Position::new(0, 6));
+        let assignment = document_highlights(&snapshot, Position::new(1, 4));
+        let use_result = document_highlights(&snapshot, Position::new(2, 10));
+
+        assert_eq!(parameter.len(), 3);
+        assert_eq!(assignment.len(), 3);
+        assert_eq!(use_result.len(), 3);
+        assert!(parameter.iter().any(|highlight| {
+            highlight.range.start.line == 0 && highlight.kind == Some(DocumentHighlightKind::WRITE)
+        }));
+        assert!(assignment.iter().any(|highlight| {
+            highlight.range.start.line == 1 && highlight.kind == Some(DocumentHighlightKind::WRITE)
+        }));
+        assert!(use_result.iter().any(|highlight| {
+            highlight.range.start.line == 2 && highlight.kind == Some(DocumentHighlightKind::READ)
+        }));
+    }
+
+    #[test]
     fn duplicate_python_assignments_share_the_first_lexical_identity() {
         let snapshot = DocumentSnapshot::new(
             "file:///tmp/Main.enaml",
