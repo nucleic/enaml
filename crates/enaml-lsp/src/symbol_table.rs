@@ -912,7 +912,7 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                 for child in node.descendants() {
                     if child.kind() == SyntaxKind::ForIfClause {
                         let mut after_for = false;
-                        for element in child.children_with_tokens() {
+                        for element in child.descendants_with_tokens() {
                             let token = match element {
                                 NodeOrToken::Token(token) => token,
                                 NodeOrToken::Node(_) => continue,
