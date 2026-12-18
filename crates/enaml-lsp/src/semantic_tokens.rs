@@ -1,14 +1,28 @@
 use enaml_syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
 use rowan::NodeOrToken;
+use rowan::TextRange;
+use std::collections::{HashMap, HashSet};
 use tower_lsp::lsp_types::{
     SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens, SemanticTokensLegend,
 };
 
 use crate::LineIndex;
+use crate::queries::{DeclarationKind, query_rowan};
 use crate::snapshot::DocumentSnapshot;
 
 pub const ENAML_KEYWORD: SemanticTokenType = SemanticTokenType::new("enamlKeyword");
 pub const PYTHON_KEYWORD: SemanticTokenType = SemanticTokenType::new("pythonKeyword");
+pub const COMPONENT_CLASS: SemanticTokenType = SemanticTokenType::new("componentClass");
+pub const CHILD_IDENTIFIER: SemanticTokenType = SemanticTokenType::new("childIdentifier");
+pub const ATTRIBUTE_DECLARATION: SemanticTokenType =
+    SemanticTokenType::new("attributeDeclaration");
+pub const ATTRIBUTE_USE: SemanticTokenType = SemanticTokenType::new("attributeUse");
+pub const EVENT_SUBTYPE: SemanticTokenType = SemanticTokenType::new("event");
+pub const ALIAS_SUBTYPE: SemanticTokenType = SemanticTokenType::new("alias");
+pub const TEMPLATE_SUBTYPE: SemanticTokenType = SemanticTokenType::new("template");
+pub const DECLARATIVE_FUNCTION: SemanticTokenType =
+    SemanticTokenType::new("declarativeFunction");
+pub const BINDING_OPERATOR: SemanticTokenType = SemanticTokenType::new("bindingOperator");
 
 pub fn semantic_tokens_legend() -> SemanticTokensLegend {
     SemanticTokensLegend {
@@ -26,6 +40,15 @@ pub fn semantic_tokens_legend() -> SemanticTokensLegend {
             SemanticTokenType::VARIABLE,
             SemanticTokenType::EVENT,
             SemanticTokenType::PARAMETER,
+            COMPONENT_CLASS,
+            CHILD_IDENTIFIER,
+            ATTRIBUTE_DECLARATION,
+            ATTRIBUTE_USE,
+            EVENT_SUBTYPE,
+            ALIAS_SUBTYPE,
+            TEMPLATE_SUBTYPE,
+            DECLARATIVE_FUNCTION,
+            BINDING_OPERATOR,
         ],
         token_modifiers: vec![
             SemanticTokenModifier::DECLARATION,
@@ -249,18 +272,72 @@ fn declaration_type(parent_kind: SyntaxKind) -> Option<SemanticTokenType> {
     }
 }
 
+struct SemanticSubtypeContext {
+    declaration_ranges: HashMap<TextRange, SemanticTokenType>,
+    binding_operators: HashSet<TextRange>,
+}
+
+fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext {
+    let queries = query_rowan(&snapshot.parse());
+    let mut declaration_ranges = HashMap::new();
+    for declaration in queries.declarations {
+        let Some(range) = declaration.name_range else {
+            continue;
+        };
+        let kind = match declaration.kind {
+            DeclarationKind::EnamlDef => COMPONENT_CLASS,
+            DeclarationKind::Template => TEMPLATE_SUBTYPE,
+            DeclarationKind::Attr => ATTRIBUTE_DECLARATION,
+            DeclarationKind::Event => EVENT_SUBTYPE,
+            DeclarationKind::Const => SemanticTokenType::PROPERTY,
+            DeclarationKind::Alias => ALIAS_SUBTYPE,
+            DeclarationKind::Child => CHILD_IDENTIFIER,
+            DeclarationKind::DeclarativeFunction => DECLARATIVE_FUNCTION,
+            DeclarationKind::TemplateParameter => SemanticTokenType::PARAMETER,
+        };
+        declaration_ranges.insert(range, kind);
+    }
+    let binding_operators = queries
+        .bindings
+        .into_iter()
+        .filter_map(|binding| match (binding.operator, binding.operator_range) {
+            (Some(operator), Some(range))
+                if matches!(operator.as_str(), "=" | ":=" | "<<" | ">>" | "::" | "=>") =>
+            {
+                Some(range)
+            }
+            _ => None,
+        })
+        .collect();
+    SemanticSubtypeContext {
+        declaration_ranges,
+        binding_operators,
+    }
+}
+
 fn classification(
     kind: SyntaxKind,
     text: &str,
+    range: TextRange,
     parent: Option<&SyntaxNode>,
     token: &SyntaxToken,
+    context: &SemanticSubtypeContext,
 ) -> Option<(SemanticTokenType, u32)> {
     match kind {
         SyntaxKind::Comment => Some((SemanticTokenType::COMMENT, 0)),
         SyntaxKind::Number => Some((SemanticTokenType::NUMBER, 0)),
         kind if is_string(kind) => Some((SemanticTokenType::STRING, 0)),
-        kind if is_operator(kind) => Some((SemanticTokenType::OPERATOR, 0)),
+        kind if is_operator(kind) => {
+            if context.binding_operators.contains(&range) {
+                Some((BINDING_OPERATOR, 0))
+            } else {
+                Some((SemanticTokenType::OPERATOR, 0))
+            }
+        }
         SyntaxKind::Keyword | SyntaxKind::Ident => {
+            if let Some(declaration_kind) = context.declaration_ranges.get(&range) {
+                return Some((declaration_kind.clone(), 1u32 << 0));
+            }
             if let Some(parent) = parent
                 && exact_declaration_range(parent).is_some_and(|range| range == token.text_range())
                 && let Some(declaration_kind) = declaration_type(parent.kind())
@@ -413,6 +490,7 @@ struct RawSemanticToken {
 
 pub fn full_semantic_tokens(snapshot: &DocumentSnapshot) -> SemanticTokens {
     let index = LineIndex::new(snapshot.text());
+    let context = subtype_context(snapshot);
     let mut raw = Vec::new();
 
     for element in snapshot.parse().syntax().descendants_with_tokens() {
@@ -423,7 +501,14 @@ pub fn full_semantic_tokens(snapshot: &DocumentSnapshot) -> SemanticTokens {
         let kind = token.kind();
         let text = token.text();
         let parent = token.parent();
-        let Some((token_kind, modifiers)) = classification(kind, text, parent.as_ref(), &token)
+        let Some((token_kind, modifiers)) = classification(
+            kind,
+            text,
+            token.text_range(),
+            parent.as_ref(),
+            &token,
+            &context,
+        )
         else {
             continue;
         };
