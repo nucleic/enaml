@@ -1,5 +1,8 @@
 use enaml_parser::Parse;
-use enaml_syntax::{SyntaxKind, SyntaxNode};
+use enaml_syntax::{
+    AliasExpr, AstNode, AsyncFunctionDef, Binding, ChildDef, ConstExpr, DeclFunc, EnamlDef,
+    FunctionDef, StorageExpr, SyntaxKind, SyntaxNode, Template,
+};
 use rowan::{NodeOrToken, TextRange};
 use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
@@ -52,46 +55,43 @@ pub struct DocumentSyntaxRecord {
 }
 
 pub fn direct_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
-    if matches!(
-        node.kind(),
-        SyntaxKind::StorageExpr | SyntaxKind::ConstExpr | SyntaxKind::AliasExpr
-    ) {
-        let mut saw_keyword = false;
-        for element in node.children_with_tokens() {
-            if let NodeOrToken::Token(token) = &element {
-                if saw_keyword && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
-                    return Some((token.text().to_string(), token.text_range()));
-                }
-                if matches!(token.text(), "attr" | "event" | "const" | "alias") {
-                    saw_keyword = true;
-                }
-            }
+    if let Some(typed) = EnamlDef::cast(node.clone()) {
+        if let Some(token) = typed.name() {
+            return Some((token.text().to_string(), token.text_range()));
         }
     }
-    let mut saw_keyword = false;
-    for element in node.children_with_tokens() {
-        if let NodeOrToken::Token(token) = &element
-            && matches!(
-                token.text(),
-                "enamldef"
-                    | "template"
-                    | "def"
-                    | "async"
-                    | "class"
-                    | "attr"
-                    | "event"
-                    | "const"
-                    | "alias"
-                    | "func"
-            )
-        {
-            saw_keyword = true;
-            continue;
+    if let Some(typed) = Template::cast(node.clone()) {
+        if let Some(token) = typed.name() {
+            return Some((token.text().to_string(), token.text_range()));
         }
-        if let NodeOrToken::Token(token) = &element
-            && saw_keyword
-            && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
-        {
+    }
+    if let Some(typed) = StorageExpr::cast(node.clone()) {
+        if let Some(token) = typed.name() {
+            return Some((token.text().to_string(), token.text_range()));
+        }
+    }
+    if let Some(typed) = ConstExpr::cast(node.clone()) {
+        if let Some(token) = typed.name() {
+            return Some((token.text().to_string(), token.text_range()));
+        }
+    }
+    if let Some(typed) = AliasExpr::cast(node.clone()) {
+        if let Some(token) = typed.name() {
+            return Some((token.text().to_string(), token.text_range()));
+        }
+    }
+    if let Some(typed) = DeclFunc::cast(node.clone()) {
+        if let Some(token) = typed.name() {
+            return Some((token.text().to_string(), token.text_range()));
+        }
+    }
+    if let Some(typed) = FunctionDef::cast(node.clone()) {
+        if let Some(token) = typed.name() {
+            return Some((token.text().to_string(), token.text_range()));
+        }
+    }
+    if let Some(typed) = AsyncFunctionDef::cast(node.clone()) {
+        if let Some(token) = typed.name() {
             return Some((token.text().to_string(), token.text_range()));
         }
     }
@@ -189,19 +189,10 @@ pub fn bound_target_names(node: &SyntaxNode) -> Vec<(String, TextRange)> {
 }
 
 pub fn child_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
-    let identifiers = node
-        .children_with_tokens()
-        .filter_map(|element| {
-            if let NodeOrToken::Token(token) = element
-                && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
-            {
-                Some((token.text().to_string(), token.text_range()))
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>();
-    identifiers.first().cloned()
+    let typed = ChildDef::cast(node.clone())?;
+    typed
+        .child_type()
+        .map(|token| (token.text().to_string(), token.text_range()))
 }
 
 pub fn child_type_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
@@ -209,118 +200,41 @@ pub fn child_type_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
 }
 
 pub fn explicit_child_id(node: &SyntaxNode) -> Option<(String, TextRange)> {
-    let identifiers = node
-        .children_with_tokens()
-        .filter_map(|element| {
-            if let NodeOrToken::Token(token) = element
-                && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
-            {
-                Some((token.text().to_string(), token.text_range()))
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>();
-    identifiers.get(1).cloned()
+    let typed = ChildDef::cast(node.clone())?;
+    typed
+        .child_id()
+        .map(|token| (token.text().to_string(), token.text_range()))
 }
 
 pub fn enaml_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
-    let mut saw_keyword = false;
-    for element in node.children_with_tokens() {
-        if let NodeOrToken::Token(token) = element {
-            if token.text() == "enamldef" {
-                saw_keyword = true;
-            } else if saw_keyword && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
-            {
-                return Some((token.text().to_string(), token.text_range()));
-            }
-        }
-    }
-    None
+    EnamlDef::cast(node.clone())?
+        .name()
+        .map(|token| (token.text().to_string(), token.text_range()))
 }
 
 pub fn attached_enaml_id(node: &SyntaxNode) -> Option<(String, TextRange)> {
-    if node.kind() != SyntaxKind::EnamlDef {
-        return None;
-    }
-    let mut saw_header_colon = false;
-    let mut candidates = Vec::new();
-    for element in node.children_with_tokens() {
-        if let NodeOrToken::Token(token) = element {
-            if token.kind() == SyntaxKind::Colon {
-                if saw_header_colon {
-                    break;
-                }
-                saw_header_colon = true;
-                continue;
-            }
-            if saw_header_colon && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
-                candidates.push((token.text().to_string(), token.text_range()));
-            }
-        }
-    }
-    candidates.into_iter().next()
+    EnamlDef::cast(node.clone())?
+        .attached_id()
+        .map(|token| (token.text().to_string(), token.text_range()))
 }
 
 pub fn enaml_base_name_ranges(node: &SyntaxNode) -> Vec<(String, TextRange)> {
-    if node.kind() != SyntaxKind::EnamlDef {
-        return Vec::new();
-    }
-    let Some((_, name_range)) = enaml_name(node) else {
+    let Some(typed) = EnamlDef::cast(node.clone()) else {
         return Vec::new();
     };
-    let Some(colon) = node.children_with_tokens().find_map(|element| {
-        if let NodeOrToken::Token(token) = element
-            && token.kind() == SyntaxKind::Colon
-        {
-            Some(token.text_range())
-        } else {
-            None
-        }
-    }) else {
-        return Vec::new();
-    };
-    node.children_with_tokens()
-        .filter_map(|element| {
-            if let NodeOrToken::Token(token) = element
-                && token.text_range().start() > name_range.end()
-                && token.text_range().end() < colon.start()
-                && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
-            {
-                Some((token.text().to_string(), token.text_range()))
-            } else {
-                None
-            }
-        })
+    typed
+        .bases()
+        .into_iter()
+        .map(|token| (token.text().to_string(), token.text_range()))
         .collect()
 }
 
 pub fn binding_lhs(node: &SyntaxNode) -> Option<(String, TextRange)> {
-    let mut name = String::new();
-    let mut start = None;
-    let mut end = None;
-    for element in node.children_with_tokens() {
-        match element {
-            NodeOrToken::Token(token)
-                if matches!(
-                    token.kind(),
-                    SyntaxKind::Ident | SyntaxKind::Keyword | SyntaxKind::Dot
-                ) =>
-            {
-                if start.is_none() {
-                    start = Some(token.text_range().start());
-                }
-                end = Some(token.text_range().end());
-                name.push_str(token.text());
-            }
-            NodeOrToken::Node(child) if child.kind() == SyntaxKind::OperatorExpr => break,
-            _ => {}
-        }
-    }
-    let range = start
-        .zip(end)
-        .map(|(start, end)| TextRange::new(start, end))?;
-    (!name.is_empty()).then_some((name, range))
+    let typed = Binding::cast(node.clone())?;
+    typed
+        .target()
+        .zip(typed.target_range())
+        .map(|(target, range)| (target, range))
 }
 
 pub fn is_document_symbol_node(kind: SyntaxKind) -> bool {
@@ -390,19 +304,7 @@ pub fn document_record_for_node(node: &SyntaxNode) -> Option<DocumentSyntaxRecor
 }
 
 pub fn storage_kind(node: &SyntaxNode) -> Option<&'static str> {
-    node.children_with_tokens().find_map(|element| {
-        if let NodeOrToken::Token(token) = element {
-            match token.text() {
-                "attr" => Some("attr"),
-                "event" => Some("event"),
-                "const" => Some("const"),
-                "alias" => Some("alias"),
-                _ => None,
-            }
-        } else {
-            None
-        }
-    })
+    StorageExpr::cast(node.clone()).and_then(|typed| typed.kind())
 }
 
 pub fn collect_explicit_self_member_ranges(node: &SyntaxNode, ranges: &mut HashSet<TextRange>) {
