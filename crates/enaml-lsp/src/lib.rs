@@ -1,3 +1,9 @@
+pub mod position;
+
+pub use position::{
+    ConversionError, LineIndex, Position, Range,
+};
+
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
