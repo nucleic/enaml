@@ -25,6 +25,7 @@ pub mod workspace;
 pub mod project_discovery;
 pub mod project_index;
 pub mod project_imports;
+pub mod project_aliases;
 
 pub use completions::{completion_items, completion_items_for_position};
 pub use definitions::{definition_for_position, definition_for_snapshot};
@@ -77,6 +78,9 @@ pub use project_index::{
 };
 pub use project_imports::{
     ImportResolution, resolve_project_import,
+};
+pub use project_aliases::{
+    AliasResolution, resolve_project_alias,
 };
 
 pub fn version() -> &'static str {
