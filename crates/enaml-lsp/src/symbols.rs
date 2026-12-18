@@ -212,6 +212,31 @@ impl SymbolResolver {
                 .get(symbol.scope)
                 .map(|scope| scope.range)
                 .unwrap_or_else(|| root.text_range());
+            let canonical = declarations_by_scope_name
+                .get(&(scope_range, symbol.name.clone()))
+                .and_then(|identities| identities.first())
+                .cloned();
+            if let Some(canonical) = canonical {
+                declarations_by_range.insert(symbol.declaration, canonical);
+            }
+        }
+
+        for symbol in &table.symbols {
+            if !matches!(
+                symbol.kind,
+                PythonSymbolKind::Assignment
+                    | PythonSymbolKind::ForTarget
+                    | PythonSymbolKind::WithTarget
+                    | PythonSymbolKind::ExceptionTarget
+                    | PythonSymbolKind::Comprehension
+            ) {
+                continue;
+            }
+            let scope_range = table
+                .scopes
+                .get(symbol.scope)
+                .map(|scope| scope.range)
+                .unwrap_or_else(|| root.text_range());
             let parameter_identity = table.symbols.iter().find_map(|candidate| {
                 if candidate.scope == symbol.scope
                     && candidate.name == symbol.name
@@ -772,6 +797,25 @@ mod tests {
 
         assert_ne!(first, second);
         assert_ne!(first.scope_range, second.scope_range);
+    }
+
+    #[test]
+    fn duplicate_assignments_preserve_first_canonical_identity() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            3,
+            "value = 1\nvalue = 2\nprint(value)\n",
+        );
+        let resolver = SymbolResolver::for_snapshot(&snapshot);
+        let root = snapshot.parse().syntax();
+        let first = occurrence_range(&snapshot, "value", 0);
+        let second = occurrence_range(&snapshot, "value", 1);
+        let use_range = occurrence_range(&snapshot, "value", 2);
+        let first_identity = resolver.resolve_range(&root, first).unwrap();
+        let second_identity = resolver.resolve_range(&root, second).unwrap();
+        let use_identity = resolver.resolve_range(&root, use_range).unwrap();
+        assert_eq!(first_identity, use_identity);
+        assert_eq!(second_identity, use_identity);
     }
 
     #[test]

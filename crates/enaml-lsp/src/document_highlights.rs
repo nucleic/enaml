@@ -243,7 +243,7 @@ mod tests {
                 .iter()
                 .filter(|highlight| highlight.kind == Some(DocumentHighlightKind::WRITE))
                 .count(),
-            1
+            2
         );
     }
 
@@ -344,7 +344,7 @@ mod tests {
                 .iter()
                 .filter(|highlight| highlight.kind == Some(DocumentHighlightKind::WRITE))
                 .count(),
-            1
+            2
         );
         assert!(
             highlights
