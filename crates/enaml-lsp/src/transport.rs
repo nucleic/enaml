@@ -1,6 +1,9 @@
 use std::io::{BufRead, BufReader, Read, Write};
 
-use lsp_types::{InitializeParams, InitializedParams};
+use lsp_types::{
+    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    InitializeParams, InitializedParams,
+};
 use serde_json::{Value, json};
 
 use crate::protocol::{ProtocolError, ProtocolServer};
@@ -170,6 +173,36 @@ fn handle_message(
                 Some(protocol_error_response(id.clone(), error)),
             ),
         },
+        "textDocument/didOpen" => {
+            if let Ok(params) =
+                serde_json::from_value::<DidOpenTextDocumentParams>(
+                    message.get("params").cloned().unwrap_or(json!({}))
+                )
+            {
+                let _ = server.did_open(params);
+            }
+            (id.clone(), None)
+        }
+        "textDocument/didChange" => {
+            if let Ok(params) =
+                serde_json::from_value::<DidChangeTextDocumentParams>(
+                    message.get("params").cloned().unwrap_or(json!({}))
+                )
+            {
+                let _ = server.did_change(params);
+            }
+            (id.clone(), None)
+        }
+        "textDocument/didClose" => {
+            if let Ok(params) =
+                serde_json::from_value::<DidCloseTextDocumentParams>(
+                    message.get("params").cloned().unwrap_or(json!({}))
+                )
+            {
+                let _ = server.did_close(params);
+            }
+            (id.clone(), None)
+        }
         "exit" => (id.clone(), None),
         _ => (
             id.clone(),
@@ -307,5 +340,29 @@ mod tests {
 
         assert_eq!(exit_code, 1);
         assert!(output.get_ref().is_empty());
+    }
+
+    #[test]
+    fn document_notifications_are_accepted_without_responses() {
+        let mut input = Vec::new();
+        input.extend(frame(
+            r#"{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///tmp/Main.enaml","languageId":"enaml","version":1,"text":"value <<"}}}"#,
+        ));
+        input.extend(frame(
+            r#"{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///tmp/Main.enaml","version":2},"contentChanges":[{"text":"value << source"}]}}"#,
+        ));
+        input.extend(frame(
+            r#"{"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":"file:///tmp/Main.enaml"}}}"#,
+        ));
+        input.extend(frame(r#"{"jsonrpc":"2.0","method":"exit","params":null}"#));
+
+        let mut output = Cursor::new(Vec::new());
+        let mut log = Vec::new();
+
+        let exit_code = serve(Cursor::new(input), &mut output, &mut log);
+
+        assert_eq!(exit_code, 1);
+        assert!(output.get_ref().is_empty());
+        assert!(log.is_empty());
     }
 }

@@ -1,0 +1,181 @@
+use std::collections::HashMap;
+
+use lsp_types::TextDocumentContentChangeEvent;
+
+use crate::snapshot::DocumentSnapshot;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DocumentStoreError {
+    ClosedDocument,
+    IncrementalChangeUnsupported,
+}
+
+impl std::fmt::Display for DocumentStoreError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ClosedDocument => write!(formatter, "document is closed"),
+            Self::IncrementalChangeUnsupported => {
+                write!(formatter, "incremental text changes are not implemented")
+            }
+        }
+    }
+}
+
+impl std::error::Error for DocumentStoreError {}
+
+#[derive(Debug, Clone, Default)]
+pub struct DocumentStore {
+    documents: HashMap<String, DocumentSnapshot>,
+}
+
+impl DocumentStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn open(&mut self, uri: impl AsRef<str>, version: i32, text: impl Into<String>) -> bool {
+        let uri = uri.as_ref();
+        if let Some(current) = self.documents.get(uri)
+            && current.version() > i64::from(version)
+        {
+            return false;
+        }
+
+        let snapshot = DocumentSnapshot::new(uri, i64::from(version), text);
+        self.documents.insert(uri.to_string(), snapshot);
+        true
+    }
+
+    pub fn change(
+        &mut self,
+        uri: impl AsRef<str>,
+        version: i32,
+        changes: &[TextDocumentContentChangeEvent],
+    ) -> Result<bool, DocumentStoreError> {
+        let uri = uri.as_ref();
+        let current = match self.documents.get(uri) {
+            Some(current) => current,
+            None => return Err(DocumentStoreError::ClosedDocument),
+        };
+        if current.version() >= i64::from(version) {
+            return Ok(false);
+        }
+
+        if changes.is_empty() {
+            return Ok(false);
+        }
+
+        let mut text = None;
+        for change in changes {
+            if change.range.is_some() {
+                return Err(DocumentStoreError::IncrementalChangeUnsupported);
+            }
+            text = Some(change.text.clone());
+        }
+
+        let text = text.ok_or(DocumentStoreError::IncrementalChangeUnsupported)?;
+        let snapshot = DocumentSnapshot::new(uri, i64::from(version), text);
+        self.documents.insert(uri.to_string(), snapshot);
+        Ok(true)
+    }
+
+    pub fn close(&mut self, uri: impl AsRef<str>) -> bool {
+        self.documents.remove(uri.as_ref()).is_some()
+    }
+
+    pub fn get(&self, uri: impl AsRef<str>) -> Option<&DocumentSnapshot> {
+        self.documents.get(uri.as_ref())
+    }
+
+    pub fn contains(&self, uri: impl AsRef<str>) -> bool {
+        self.documents.contains_key(uri.as_ref())
+    }
+
+    pub fn len(&self) -> usize {
+        self.documents.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.documents.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DocumentStore;
+    use lsp_types::TextDocumentContentChangeEvent;
+
+    fn full_change(text: &str) -> TextDocumentContentChangeEvent {
+        TextDocumentContentChangeEvent {
+            range: None,
+            range_length: None,
+            text: text.to_string(),
+        }
+    }
+
+    #[test]
+    fn open_change_and_close_replace_parse_and_remove() {
+        let mut store = DocumentStore::new();
+        assert!(store.open("file:///Main.enaml", 1, "value <<"));
+        assert_eq!(store.get("file:///Main.enaml").unwrap().text(), "value <<");
+
+        assert!(store
+            .change(
+                "file:///Main.enaml",
+                2,
+                &[full_change("value << source\n")],
+            )
+            .unwrap());
+        assert_eq!(
+            store.get("file:///Main.enaml").unwrap().text(),
+            "value << source\n"
+        );
+
+        assert!(store.close("file:///Main.enaml"));
+        assert!(!store.contains("file:///Main.enaml"));
+        assert!(store.get("file:///Main.enaml").is_none());
+    }
+
+    #[test]
+    fn out_of_order_open_and_change_are_ignored() {
+        let mut store = DocumentStore::new();
+        store.open("file:///Main.enaml", 5, "newest");
+        assert!(!store.open("file:///Main.enaml", 4, "older"));
+        assert_eq!(store.get("file:///Main.enaml").unwrap().text(), "newest");
+
+        assert!(!store
+            .change("file:///Main.enaml", 5, &[full_change("same")])
+            .unwrap());
+        assert_eq!(store.get("file:///Main.enaml").unwrap().text(), "newest");
+    }
+
+    #[test]
+    fn closed_document_cannot_be_changed_or_queried() {
+        let mut store = DocumentStore::new();
+        assert!(store.change(
+            "file:///Closed.enaml",
+            1,
+            &[full_change("text")],
+        )
+        .is_err());
+        assert!(store.get("file:///Closed.enaml").is_none());
+    }
+
+    #[test]
+    fn incremental_changes_are_explicitly_rejected() {
+        let mut store = DocumentStore::new();
+        store.open("file:///Main.enaml", 1, "text");
+        let change = lsp_types::TextDocumentContentChangeEvent {
+            range: Some(lsp_types::Range {
+                start: lsp_types::Position::new(0, 0),
+                end: lsp_types::Position::new(0, 1),
+            }),
+            range_length: None,
+            text: "T".to_string(),
+        };
+
+        assert!(store
+            .change("file:///Main.enaml", 2, &[change])
+            .is_err());
+    }
+}

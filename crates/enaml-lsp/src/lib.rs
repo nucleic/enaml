@@ -2,11 +2,13 @@ pub mod position;
 pub mod protocol;
 pub mod snapshot;
 pub mod transport;
+pub mod document;
 
 pub use position::{
     ConversionError, LineIndex, Position, Range,
 };
 pub use snapshot::DocumentSnapshot;
+pub use document::{DocumentStore, DocumentStoreError};
 pub use protocol::{
     InProcessProtocolServer, ProtocolError, ProtocolRequest, ProtocolResponse,
     ProtocolServer,

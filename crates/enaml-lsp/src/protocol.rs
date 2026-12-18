@@ -1,6 +1,9 @@
 use lsp_types::{
+    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
     InitializeParams, InitializeResult, InitializedParams, ServerCapabilities, ServerInfo,
 };
+use crate::document::{DocumentStore, DocumentStoreError};
+use crate::snapshot::DocumentSnapshot;
 
 pub const INVALID_REQUEST: i32 = -32600;
 pub const SERVER_NOT_INITIALIZED: i32 = -32002;
@@ -65,12 +68,14 @@ enum Lifecycle {
 #[derive(Debug, Clone)]
 pub struct ProtocolServer {
     lifecycle: Lifecycle,
+    documents: DocumentStore,
 }
 
 impl Default for ProtocolServer {
     fn default() -> Self {
         Self {
             lifecycle: Lifecycle::Created,
+            documents: DocumentStore::new(),
         }
     }
 }
@@ -153,6 +158,37 @@ impl ProtocolServer {
         exit_code
     }
 
+    pub fn did_open(&mut self, params: DidOpenTextDocumentParams) -> bool {
+        self.documents.open(
+            params.text_document.uri.as_str(),
+            params.text_document.version,
+            params.text_document.text,
+        )
+    }
+
+    pub fn did_change(
+        &mut self,
+        params: DidChangeTextDocumentParams,
+    ) -> Result<bool, DocumentStoreError> {
+        self.documents.change(
+            params.text_document.uri.as_str(),
+            params.text_document.version,
+            &params.content_changes,
+        )
+    }
+
+    pub fn did_close(&mut self, params: DidCloseTextDocumentParams) -> bool {
+        self.documents.close(params.text_document.uri.as_str())
+    }
+
+    pub fn document(&self, uri: &str) -> Option<&DocumentSnapshot> {
+        self.documents.get(uri)
+    }
+
+    pub fn document_count(&self) -> usize {
+        self.documents.len()
+    }
+
     pub fn dispatch(&mut self, request: ProtocolRequest) -> ProtocolResponse {
         match request {
             ProtocolRequest::Initialize => {
@@ -183,7 +219,41 @@ mod tests {
     use super::{
         Lifecycle, ProtocolRequest, ProtocolResponse, ProtocolServer, SERVER_NOT_INITIALIZED,
     };
-    use lsp_types::{InitializeParams, InitializedParams};
+    use lsp_types::{
+        DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+        InitializeParams, InitializedParams, TextDocumentContentChangeEvent, TextDocumentIdentifier,
+        TextDocumentItem, Uri, VersionedTextDocumentIdentifier,
+    };
+    use std::str::FromStr;
+
+    fn uri() -> Uri {
+        Uri::from_str("file:///tmp/Main.enaml").unwrap()
+    }
+
+    fn did_open(version: i32, text: &str) -> DidOpenTextDocumentParams {
+        DidOpenTextDocumentParams {
+            text_document: TextDocumentItem {
+                uri: uri(),
+                language_id: "enaml".to_string(),
+                version,
+                text: text.to_string(),
+            },
+        }
+    }
+
+    fn did_change(version: i32, text: &str) -> DidChangeTextDocumentParams {
+        DidChangeTextDocumentParams {
+            text_document: VersionedTextDocumentIdentifier {
+                uri: uri(),
+                version,
+            },
+            content_changes: vec![TextDocumentContentChangeEvent {
+                range: None,
+                range_length: None,
+                text: text.to_string(),
+            }],
+        }
+    }
 
     #[test]
     fn successful_handshake_advertises_no_unimplemented_capabilities() {
@@ -248,5 +318,33 @@ mod tests {
 
         let repeated = server.initialize(InitializeParams::default()).unwrap_err();
         assert_eq!(repeated.code, super::INVALID_REQUEST);
+    }
+
+    #[test]
+    fn document_open_change_close_and_out_of_order_versions() {
+        let mut server = ProtocolServer::new();
+
+        assert!(server.did_open(did_open(1, "value <<")));
+        assert_eq!(
+            server.document("file:///tmp/Main.enaml").unwrap().text(),
+            "value <<"
+        );
+        assert!(server.did_change(did_change(2, "value << source")).unwrap());
+        assert_eq!(
+            server.document("file:///tmp/Main.enaml").unwrap().text(),
+            "value << source"
+        );
+
+        assert!(!server.did_change(did_change(1, "older")).unwrap());
+        assert_eq!(
+            server.document("file:///tmp/Main.enaml").unwrap().text(),
+            "value << source"
+        );
+
+        assert!(server.did_close(DidCloseTextDocumentParams {
+            text_document: TextDocumentIdentifier { uri: uri() },
+        }));
+        assert!(server.document("file:///tmp/Main.enaml").is_none());
+        assert_eq!(server.document_count(), 0);
     }
 }
