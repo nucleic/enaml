@@ -23,9 +23,37 @@
           "type": "string",
           "default": "",
           "description": "Path to the enaml-lsp executable. An empty value uses the bundled executable or PATH."
+        },
+        "enaml-lsp.trace": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "messages",
+          "description": "Controls Enaml LSP trace output."
+        },
+        "enaml-lsp.extraEnvironment": {
+          "type": "object",
+          "default": {},
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Additional environment variables passed to enaml-lsp."
         }
       }
     },
+    "commands": [
+      {
+        "command": "enaml-lsp.restart",
+        "title": "Enaml: Restart Language Server"
+      },
+      {
+        "command": "enaml-lsp.openLog",
+        "title": "Enaml: Open Language Server Log"
+      }
+    ],
     "languages": [
       {
         "id": "enaml",

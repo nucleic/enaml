@@ -51,3 +51,15 @@ def test_executable_path_setting(package):
     setting = properties["enaml-lsp.path"]
     assert setting["type"] == "string"
     assert setting["default"] == ""
+
+
+def test_trace_extra_environment_and_commands(package):
+    properties = package["contributes"]["configuration"]["properties"]
+    assert properties["enaml-lsp.trace"]["default"] == "messages"
+    assert properties["enaml-lsp.extraEnvironment"]["default"] == {}
+
+    commands = {
+        command["command"] for command in package["contributes"]["commands"]
+    }
+    assert "enaml-lsp.restart" in commands
+    assert "enaml-lsp.openLog" in commands

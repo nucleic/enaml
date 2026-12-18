@@ -60,4 +60,13 @@ assert.deepStrictEqual(spawnOptions.args, []);
 assert.strictEqual(spawnOptions.options.shell, false);
 assert.strictEqual(spawnOptions.options.stdio[0], "pipe");
 
+const redacted = launcher.redactExtraEnvironment({
+    PYTHONPATH: "C:\\project",
+    API_KEY: "super-secret",
+    AUTH_TOKEN: "another-secret"
+});
+assert.strictEqual(redacted.PYTHONPATH, "C:\\project");
+assert.strictEqual(redacted.API_KEY, "<redacted>");
+assert.strictEqual(redacted.AUTH_TOKEN, "<redacted>");
+
 console.log("launcher tests passed");

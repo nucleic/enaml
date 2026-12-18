@@ -66,10 +66,20 @@ function launchServer(options) {
     );
 }
 
+function redactExtraEnvironment(extraEnvironment) {
+    const redacted = {};
+    const secretPattern = /(token|secret|password|passwd|credential|authorization|auth|api[_-]?key)/i;
+    for (const [name, value] of Object.entries(extraEnvironment || {})) {
+        redacted[name] = secretPattern.test(name) ? "<redacted>" : value;
+    }
+    return redacted;
+}
+
 module.exports = {
     buildServerArguments,
     findOnPath,
     launchServer,
+    redactExtraEnvironment,
     resolveExecutable,
     resolveServerExecutable
 };
