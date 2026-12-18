@@ -30,9 +30,20 @@ From the root of the Enaml repository:
 
    Replace the example with the absolute path to the checkout.
 
-4. In that host, configure `enaml-lsp.path` with the absolute path to the
-   server built in step 1:
+4. In that host:
+   - Open the Command Palette
+   - Run **Preference: open User Settings (JSON)**
+   - Add:
 
+     ``` json
+     {
+        "enaml-lsp.path": "path to server built in step 1",
+        "enaml-lsp.trace": "verbose",
+        "enaml-lsp.diagnosticsMode": "normal"
+     }
+     ```
+
+   Path to the server is:
    - Windows: `<repository>\target\debug\enaml-lsp.exe`
    - macOS/Linux: `<repository>/target/debug/enaml-lsp`
 
