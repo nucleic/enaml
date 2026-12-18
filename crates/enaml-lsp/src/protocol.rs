@@ -10,6 +10,7 @@ use tower_lsp::lsp_types::notification::Notification;
 use tower_lsp::lsp_types::{
     ClientCapabilities, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
     DidOpenTextDocumentParams, DocumentSymbolParams, DocumentSymbolResponse,
+    DocumentHighlight, DocumentHighlightParams,
     FoldingRange, FoldingRangeParams, FoldingRangeProviderCapability,
     InitializeParams, InitializeResult, InitializedParams, OneOf,
     SelectionRange, SelectionRangeParams, SelectionRangeProviderCapability,
@@ -22,6 +23,7 @@ use tower_lsp::{Client, LanguageServer};
 use crate::diagnostics::diagnostics_for_snapshot;
 use crate::document::DocumentStore;
 use crate::document_symbols::document_symbols;
+use crate::document_highlights::document_highlights;
 use crate::folding_ranges::folding_ranges;
 use crate::selection_ranges::selection_ranges;
 use crate::semantic_tokens::{full_semantic_tokens, semantic_tokens_legend};
@@ -379,6 +381,7 @@ impl LanguageServer for ProtocolServer {
                 )),
                 document_symbol_provider: Some(OneOf::Left(true)),
                 folding_range_provider: Some(FoldingRangeProviderCapability::Simple(true)),
+                document_highlight_provider: Some(OneOf::Left(true)),
                 selection_range_provider: Some(SelectionRangeProviderCapability::Simple(true)),
                 semantic_tokens_provider: Some(
                     SemanticTokensServerCapabilities::SemanticTokensOptions(
@@ -539,6 +542,22 @@ impl LanguageServer for ProtocolServer {
             return Ok(None);
         };
         Ok(Some(folding_ranges(&snapshot)))
+    }
+
+    async fn document_highlight(
+        &self,
+        params: DocumentHighlightParams,
+    ) -> Result<Option<Vec<DocumentHighlight>>> {
+        let position_params = params.text_document_position_params;
+        let uri = position_params.text_document.uri;
+        let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
+        let Some(snapshot) = snapshot else {
+            return Ok(None);
+        };
+        Ok(Some(document_highlights(
+            &snapshot,
+            position_params.position,
+        )))
     }
 
     async fn semantic_tokens_full(
