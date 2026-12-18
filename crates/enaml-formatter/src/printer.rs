@@ -109,6 +109,18 @@ impl<'a> TokenPrinter<'a> {
         } else if self.needs_space(&token) {
             self.output.push(' ');
         }
+        if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+            && self.previous == Some(SyntaxKind::Comma)
+            && self.bracket_depth > 0
+            && self.current_line_length() > self.options.line_width as usize
+        {
+            self.output = self.output.trim_end_matches([' ', '\t']).to_string();
+            self.output.push('\n');
+            self.output.extend(std::iter::repeat_n(
+                ' ',
+                (self.depth + 1).saturating_mul(self.options.indent_width as usize),
+            ));
+        }
         let text = normalized_text(&token);
         self.output.push_str(&text);
         if matches!(
@@ -254,6 +266,10 @@ impl<'a> TokenPrinter<'a> {
         while self.output.ends_with([' ', '\t']) {
             self.output.pop();
         }
+    }
+
+    fn current_line_length(&self) -> usize {
+        self.output.rsplit(['\n', '\r']).next().map_or(0, str::len)
     }
 
     fn needs_space(&self, token: &SyntaxToken) -> bool {
@@ -444,6 +460,12 @@ fn compact_equal(token: &SyntaxToken) -> bool {
             .descendants_with_tokens()
             .any(|child| child.kind() == SyntaxKind::Colon);
     }
+    if token
+        .parent_ancestors()
+        .any(|node| node.kind() == SyntaxKind::TypeParam)
+    {
+        return true;
+    }
     let Some(parent) = token.parent() else {
         return false;
     };
@@ -451,6 +473,8 @@ fn compact_equal(token: &SyntaxToken) -> bool {
         parent.kind(),
         SyntaxKind::TemplateParam
             | SyntaxKind::TemplateArg
+            | SyntaxKind::TypeParam
+            | SyntaxKind::TypeParamBound
             | SyntaxKind::CallExpr
             | SyntaxKind::PragmaArg
             | SyntaxKind::ClassDef
@@ -470,6 +494,8 @@ fn is_starred_context(token: &SyntaxToken) -> bool {
                 | SyntaxKind::ParamList
                 | SyntaxKind::TemplateParam
                 | SyntaxKind::TemplateArg
+                | SyntaxKind::TypeParam
+                | SyntaxKind::TypeParamList
                 | SyntaxKind::CallExpr
                 | SyntaxKind::TemplateArgList
                 | SyntaxKind::Pattern
@@ -499,11 +525,14 @@ fn is_postfix_opening(token: &SyntaxToken) -> bool {
             SyntaxKind::CallExpr
                 | SyntaxKind::IndexExpr
                 | SyntaxKind::ParamList
+                | SyntaxKind::FunctionDef
+                | SyntaxKind::AsyncFunctionDef
+                | SyntaxKind::ClassDef
+                | SyntaxKind::TypeAliasStmt
                 | SyntaxKind::TemplateParamList
                 | SyntaxKind::TemplateArgList
                 | SyntaxKind::EnamlDef
                 | SyntaxKind::DeclFunc
-                | SyntaxKind::ClassDef
                 | SyntaxKind::Pragma
                 | SyntaxKind::ClassPattern
         )
