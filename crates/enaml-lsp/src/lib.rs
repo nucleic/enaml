@@ -22,6 +22,7 @@ pub mod uri;
 
 pub use diagnostics::{
     diagnostics_for_snapshot, instantiation_diagnostics_for_snapshot,
+    dynamic_diagnostics_for_snapshot,
 };
 pub use document::{DocumentStore, DocumentStoreError};
 pub use document_highlights::{document_highlights, document_highlights_for_position};

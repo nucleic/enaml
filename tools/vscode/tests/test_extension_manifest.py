@@ -132,3 +132,10 @@ def test_trace_extra_environment_and_commands(package):
     }
     assert "enaml-lsp.restart" in commands
     assert "enaml-lsp.openLog" in commands
+
+
+def test_dynamic_diagnostics_mode_setting(package):
+    properties = package["contributes"]["configuration"]["properties"]
+    setting = properties["enaml-lsp.diagnosticsMode"]
+    assert setting["default"] == "normal"
+    assert setting["enum"] == ["normal", "strict"]

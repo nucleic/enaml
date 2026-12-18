@@ -24,7 +24,8 @@ use tower_lsp::{Client, LanguageServer};
 
 use crate::analysis::AnalysisControl;
 use crate::diagnostics::{
-    diagnostics_for_snapshot, instantiation_diagnostics_for_snapshot,
+    diagnostics_for_snapshot, dynamic_diagnostics_for_snapshot,
+    instantiation_diagnostics_for_snapshot,
 };
 use crate::document::DocumentStore;
 use crate::document_highlights::document_highlights;
@@ -72,6 +73,7 @@ pub struct InitializationState {
     pub workspace_paths: Vec<PathBuf>,
     pub root_uri: Option<Url>,
     pub target_version: (u8, u8),
+    pub strict_dynamic_diagnostics: bool,
     pub client_capabilities: ClientCapabilities,
 }
 
@@ -82,6 +84,7 @@ impl Default for InitializationState {
             workspace_paths: Vec::new(),
             root_uri: None,
             target_version: (3, 15),
+            strict_dynamic_diagnostics: false,
             client_capabilities: ClientCapabilities::default(),
         }
     }
@@ -530,14 +533,23 @@ impl ProtocolServer {
         let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
         if let Some(snapshot) = snapshot {
             let document_generation = self.document_generation(uri.as_str()).await;
+            let strict_dynamic_diagnostics = self
+                .initialization
+                .read()
+                .await
+                .strict_dynamic_diagnostics;
             if let Some(diagnostics) = self
                 .run_blocking_analysis(
                     uri.as_str(),
                     snapshot.clone(),
                     document_generation,
-                    |snapshot, _control| {
+                    move |snapshot, _control| {
                         let mut diagnostics = diagnostics_for_snapshot(snapshot);
                         diagnostics.extend(instantiation_diagnostics_for_snapshot(snapshot));
+                        diagnostics.extend(dynamic_diagnostics_for_snapshot(
+                            snapshot,
+                            strict_dynamic_diagnostics,
+                        ));
                         Some(diagnostics)
                     },
                 )
@@ -556,6 +568,18 @@ impl LanguageServer for ProtocolServer {
     async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
         let target_version = configured_target_version(params.initialization_options.as_ref())
             .map_err(tower_lsp::jsonrpc::Error::invalid_params)?;
+        let strict_dynamic_diagnostics = params
+            .initialization_options
+            .as_ref()
+            .and_then(|options| options.as_object())
+            .and_then(|object| {
+                object
+                    .get("diagnosticsMode")
+                    .or_else(|| object.get("diagnostics_mode"))
+                    .and_then(|value| value.as_str())
+                    .map(|value| value == "strict")
+            })
+            .unwrap_or(false);
 
         let mut workspace_roots = Vec::new();
         if let Some(root_uri) = params.root_uri.clone() {
@@ -602,6 +626,7 @@ impl LanguageServer for ProtocolServer {
                 workspace_paths,
                 root_uri: params.root_uri.clone(),
                 target_version,
+                strict_dynamic_diagnostics,
                 client_capabilities: params.capabilities,
             };
         }
@@ -655,6 +680,45 @@ impl LanguageServer for ProtocolServer {
 
     async fn did_change_configuration(&self, params: DidChangeConfigurationParams) {
         let object = params.settings.as_object();
+        let strict_value = object
+            .and_then(|object| {
+                object
+                    .get("diagnosticsMode")
+                    .or_else(|| object.get("diagnostics_mode"))
+            })
+            .or_else(|| {
+                ["enaml-lsp", "enaml"].iter().find_map(|section| {
+                    object
+                        .and_then(|object| object.get(*section))
+                        .and_then(|settings| settings.as_object())
+                        .and_then(|settings| {
+                            settings
+                                .get("diagnosticsMode")
+                                .or_else(|| settings.get("diagnostics_mode"))
+                        })
+                })
+            });
+        let mut strict_changed = false;
+        if let Some(strict_value) = strict_value {
+            let strict = match strict_value.as_str() {
+                Some("strict") => true,
+                Some("normal") => false,
+                _ => {
+                    self.client
+                        .log_message(
+                            tower_lsp::lsp_types::MessageType::WARNING,
+                            "invalid diagnosticsMode configuration",
+                        )
+                        .await;
+                    false
+                }
+            };
+            let mut initialization = self.initialization.write().await;
+            strict_changed =
+                initialization.strict_dynamic_diagnostics != strict;
+            initialization.strict_dynamic_diagnostics = strict;
+        }
+
         let target_value = object
             .and_then(|object| {
                 object
@@ -673,6 +737,15 @@ impl LanguageServer for ProtocolServer {
             });
 
         let Some(target_value) = target_value else {
+            if strict_changed {
+                let open_documents = self.documents.read().await.snapshots();
+                for (uri, snapshot) in open_documents {
+                    if let Ok(uri) = tower_lsp::lsp_types::Url::parse(&uri) {
+                        self.publish_current_diagnostics(uri, snapshot.version() as i32)
+                            .await;
+                    }
+                }
+            }
             return;
         };
         let target = match parse_target_version(target_value) {
@@ -690,6 +763,18 @@ impl LanguageServer for ProtocolServer {
         {
             let current = self.documents.read().await.target_version();
             if current == target {
+                if strict_changed {
+                    let open_documents = self.documents.read().await.snapshots();
+                    for (uri, snapshot) in open_documents {
+                        if let Ok(uri) = tower_lsp::lsp_types::Url::parse(&uri) {
+                            self.publish_current_diagnostics(
+                                uri,
+                                snapshot.version() as i32,
+                            )
+                            .await;
+                        }
+                    }
+                }
                 return;
             }
         }
@@ -723,6 +808,18 @@ impl LanguageServer for ProtocolServer {
                 {
                     let mut diagnostics = diagnostics_for_snapshot(&snapshot);
                     diagnostics.extend(instantiation_diagnostics_for_snapshot(&snapshot));
+                    let strict = self
+                        .initialization
+                        .read()
+                        .await
+                        .strict_dynamic_diagnostics;
+                    diagnostics.extend(dynamic_diagnostics_for_snapshot(&snapshot, strict));
+                    let strict = self
+                        .initialization
+                        .read()
+                        .await
+                        .strict_dynamic_diagnostics;
+                    diagnostics.extend(dynamic_diagnostics_for_snapshot(&snapshot, strict));
                     self.client
                         .publish_diagnostics(
                             uri,

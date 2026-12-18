@@ -11,6 +11,13 @@ use lsp_types::{
     DiagnosticRelatedInformation, Location,
 };
 use std::str::FromStr;
+use crate::{
+    NameResolutionKind,
+    parent_scope::{infer_parent_scope_contracts, is_ancestor_requirement},
+    symbol_table::build_symbol_table,
+};
+use enaml_syntax::SyntaxKind;
+use rowan::NodeOrToken;
 
 pub fn diagnostics_for_snapshot(snapshot: &DocumentSnapshot) -> Vec<Diagnostic> {
     let index = LineIndex::new(snapshot.text());
@@ -137,10 +144,97 @@ pub fn instantiation_diagnostics_for_snapshot(
         .collect()
 }
 
+pub fn dynamic_diagnostics_for_snapshot(
+    snapshot: &DocumentSnapshot,
+    strict: bool,
+) -> Vec<Diagnostic> {
+    if !strict {
+        return Vec::new();
+    }
+
+    let table = build_symbol_table(snapshot);
+    let index = LineIndex::new(snapshot.text());
+    let root = snapshot.parse().syntax();
+    let mut diagnostics = Vec::new();
+
+    for node in root.descendants() {
+        if node.kind() != enaml_syntax::SyntaxKind::NameExpr {
+            continue;
+        }
+        for element in node.children_with_tokens() {
+            let token = match element {
+                NodeOrToken::Token(token) => token,
+                NodeOrToken::Node(_) => continue,
+            };
+            if !matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
+                continue;
+            }
+            let offset = u32::from(token.text_range().start()) as usize;
+            let resolution = table.resolve_name(token.text(), offset);
+            let offset_size = u32::try_from(offset).ok();
+            let in_enaml_scope = offset_size.is_some_and(|offset| {
+                infer_parent_scope_contracts(snapshot)
+                    .iter()
+                    .any(|contract| {
+                        u32::from(contract.owner.start()) <= offset
+                            && offset <= u32::from(contract.owner.end())
+                    })
+            });
+            if !in_enaml_scope
+                || !matches!(
+                    resolution.kind,
+                    NameResolutionKind::UnknownDynamic
+                        | NameResolutionKind::Unresolved
+                )
+            {
+                continue;
+            }
+            if is_ancestor_requirement(snapshot, token.text(), offset) {
+                continue;
+            }
+            let Some(range) = index
+                .range_from_offsets(
+                    u32::from(token.text_range().start()) as usize,
+                    u32::from(token.text_range().end()) as usize,
+                )
+                .ok()
+            else {
+                continue;
+            };
+            diagnostics.push(Diagnostic::new(
+                LspRange {
+                    start: LspPosition::new(
+                        range.start.line,
+                        range.start.character,
+                    ),
+                    end: LspPosition::new(
+                        range.end.line,
+                        range.end.character,
+                    ),
+                },
+                Some(DiagnosticSeverity::HINT),
+                Some(NumberOrString::String(
+                    "DynamicName".to_string(),
+                )),
+                Some("enaml".to_string()),
+                format!(
+                    "Name `{}` cannot be proven statically",
+                    token.text()
+                ),
+                None,
+                None,
+            ));
+        }
+    }
+
+    diagnostics
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         diagnostics_for_snapshot, instantiation_diagnostics_for_snapshot,
+        dynamic_diagnostics_for_snapshot,
     };
     use crate::snapshot::DocumentSnapshot;
     use tower_lsp::lsp_types::DiagnosticSeverity;
@@ -241,5 +335,31 @@ enamldef MainView(Window):
         let diagnostics = instantiation_diagnostics_for_snapshot(&snapshot);
 
         assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn dynamic_diagnostic_mode_is_normal_by_default_and_optional_in_strict_mode() {
+        let source = r#"enamldef MainView(Window):
+    text << model.title
+"#;
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            8,
+            source,
+        );
+
+        assert!(dynamic_diagnostics_for_snapshot(&snapshot, false).is_empty());
+        let strict = dynamic_diagnostics_for_snapshot(&snapshot, true);
+        assert_eq!(strict.len(), 1);
+        assert_eq!(
+            strict[0].severity,
+            Some(DiagnosticSeverity::HINT)
+        );
+        assert_eq!(
+            strict[0].code,
+            Some(lsp_types::NumberOrString::String(
+                "DynamicName".to_string()
+            ))
+        );
     }
 }

@@ -45,6 +45,15 @@
             "type": "string"
           },
           "description": "Additional environment variables passed to enaml-lsp."
+        },
+        "enaml-lsp.diagnosticsMode": {
+          "type": "string",
+          "enum": [
+            "normal",
+            "strict"
+          ],
+          "default": "normal",
+          "description": "Controls optional conservative dynamic-name hints."
         }
       }
     },
