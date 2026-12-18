@@ -363,7 +363,10 @@ def test_milestone0_launch_contract_no_args_and_stdio():
             process.stdin,
             {"jsonrpc": "2.0", "id": 3, "method": "shutdown"},
         )
-        shutdown = read_frame(process.stdout)
+        while True:
+            shutdown = read_frame(process.stdout)
+            if shutdown is None or shutdown.get("id") == 3:
+                break
         assert shutdown["id"] == 3
         send_frame(
             process.stdin,

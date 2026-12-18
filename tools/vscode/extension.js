@@ -181,7 +181,6 @@ async function startServer(context, executable, extraEnvironment, trace) {
             lifecycle.markRunning(generation);
             recordLifecycleTransition(generation, "running");
         } else if (event.newState === State.Stopped) {
-            lastChildExitCode = null;
             activeChildPid = null;
             if (lifecycle.state !== "startFailed" && lifecycle.state !== "disposed") {
                 lifecycle.markStopped(generation);
