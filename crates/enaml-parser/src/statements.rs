@@ -248,7 +248,26 @@ impl<'a> Parser<'a> {
                 "del" => {
                     self.start_node(SyntaxKind::DelStmt);
                     self.bump();
-                    let _ = self.parse_expression_list();
+                    let checkpoint = self.builder.checkpoint();
+                    loop {
+                        if matches!(
+                            self.current_kind(),
+                            Some(SyntaxKind::Newline | SyntaxKind::Semicolon | SyntaxKind::Eof)
+                        ) {
+                            break;
+                        }
+                        let target_checkpoint = self.builder.checkpoint();
+                        let _ = self.parse_expression(0);
+                        self.start_node_at(target_checkpoint, SyntaxKind::Target);
+                        self.finish_node();
+                        if matches!(self.current_kind(), Some(SyntaxKind::Comma)) {
+                            self.bump();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.start_node_at(checkpoint, SyntaxKind::TargetList);
+                    self.finish_node();
                     self.finish_node();
                     return;
                 }
@@ -363,6 +382,28 @@ impl<'a> Parser<'a> {
         false
     }
 
+    fn assignment_target_is_parenthesized_tuple(&self) -> bool {
+        if !matches!(self.current_kind(), Some(SyntaxKind::LParen)) {
+            return false;
+        }
+        let mut round_depth = 0usize;
+        for token in &self.lex.tokens[self.index..] {
+            match token.kind {
+                TokenKind::Punctuation("(") => round_depth += 1,
+                TokenKind::Punctuation(")") if round_depth > 0 => {
+                    round_depth -= 1;
+                    if round_depth == 0 {
+                        break;
+                    }
+                }
+                TokenKind::Punctuation(",") if round_depth == 1 => return true,
+                TokenKind::Newline | TokenKind::Eof => break,
+                _ => {}
+            }
+        }
+        false
+    }
+
     fn parse_assignment_target_sequence(&mut self, checkpoint: rowan::Checkpoint) {
         loop {
             let before = self.index;
@@ -380,11 +421,14 @@ impl<'a> Parser<'a> {
         self.finish_node();
         self.start_node_at(checkpoint, SyntaxKind::Target);
         self.finish_node();
+        self.start_node_at(checkpoint, SyntaxKind::TargetList);
+        self.finish_node();
     }
 
     fn parse_assignment_or_expression(&mut self) {
         let checkpoint = self.builder.checkpoint();
-        let tuple_target = self.assignment_target_has_comma();
+        let tuple_target =
+            self.assignment_target_has_comma() || self.assignment_target_is_parenthesized_tuple();
         if tuple_target {
             self.parse_assignment_target_sequence(checkpoint);
         } else if !self.parse_expression(0) {
@@ -568,7 +612,7 @@ impl<'a> Parser<'a> {
             self.bump();
         }
         let checkpoint = self.builder.checkpoint();
-        if self.assignment_target_has_comma() {
+        if self.assignment_target_has_comma() || self.assignment_target_is_parenthesized_tuple() {
             loop {
                 if self.word_text() == Some("in") {
                     break;
@@ -596,6 +640,8 @@ impl<'a> Parser<'a> {
             self.start_node_at(checkpoint, SyntaxKind::TupleExpr);
             self.finish_node();
             self.start_node_at(checkpoint, SyntaxKind::Target);
+            self.finish_node();
+            self.start_node_at(checkpoint, SyntaxKind::TargetList);
             self.finish_node();
         } else {
             let _ = self.parse_primary();

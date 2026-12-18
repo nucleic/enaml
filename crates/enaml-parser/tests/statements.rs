@@ -164,6 +164,29 @@ fn suites_round_trip_without_synthetic_tokens() {
 }
 
 #[test]
+fn target_list_nodes_round_trip_for_assignment_for_and_del() {
+    for source in [
+        "a, b = values\n",
+        "(a, b,) = values\n",
+        "for i, in items:\n    pass\n",
+        "for (i,), in items:\n    pass\n",
+        "del a, b,\n",
+    ] {
+        let parsed = parse(source);
+        assert_eq!(parsed.text(), source, "{}", parsed.dump());
+        assert!(!parsed.has_errors(), "{source}\n{}", parsed.dump());
+        assert!(
+            parsed
+                .syntax()
+                .descendants()
+                .any(|node| node.kind() == SyntaxKind::TargetList),
+            "{source}: missing TargetList\n{}",
+            parsed.dump()
+        );
+    }
+}
+
+#[test]
 fn enaml_declarations_round_trip() {
     for source in [
         "enamldef Main(Window):\n    attr value: int = 1\n",

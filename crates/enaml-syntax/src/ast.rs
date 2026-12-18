@@ -178,11 +178,15 @@ typed_node!(WithItem, WithItem);
 typed_node!(WithStmt, WithStmt);
 typed_node!(MatchCase, MatchCase);
 typed_node!(FString, FString);
+typed_node!(TString, TString);
 typed_node!(FStringField, FStringField);
+typed_node!(TStringField, TStringField);
 typed_node!(FormatConversion, FormatConversion);
 typed_node!(FormatSpec, FormatSpec);
 typed_node!(StringConcat, StringConcat);
 typed_node!(StringExpr, StringExpr);
+typed_node!(PlainString, PlainString);
+typed_node!(TargetList, TargetList);
 
 impl EnamlDef {
     pub fn name(&self) -> Option<SyntaxToken> {
@@ -484,6 +488,13 @@ impl WithStmt {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypeParamKind {
+    TypeVar,
+    TypeVarTuple,
+    ParamSpec,
+}
+
 impl TypeParamList {
     pub fn parameters(&self) -> AstSeparatedList<TypeParam> {
         AstSeparatedList::cast(self.syntax.clone()).unwrap()
@@ -509,6 +520,26 @@ impl TypeParam {
         self.syntax
             .children_with_tokens()
             .any(|element| matches!(element, NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::Star | SyntaxKind::StarStar)))
+    }
+
+    pub fn kind(&self) -> TypeParamKind {
+        if self.syntax.children_with_tokens().any(|element| {
+            matches!(element, NodeOrToken::Token(token) if token.kind() == SyntaxKind::StarStar)
+        }) {
+            TypeParamKind::ParamSpec
+        } else if self.syntax.children_with_tokens().any(|element| {
+            matches!(element, NodeOrToken::Token(token) if token.kind() == SyntaxKind::Star)
+        }) {
+            TypeParamKind::TypeVarTuple
+        } else {
+            TypeParamKind::TypeVar
+        }
+    }
+
+    pub fn default(&self) -> Option<SyntaxNode> {
+        self.syntax
+            .children()
+            .find(|node| node.kind() == SyntaxKind::DefaultValue)
     }
 }
 
@@ -554,6 +585,72 @@ impl FStringField {
     }
 }
 
+impl FString {
+    pub fn opening(&self) -> Option<SyntaxToken> {
+        self.syntax.children_with_tokens().find_map(|element| {
+            element
+                .into_token()
+                .filter(|token| token.kind() == SyntaxKind::FStringStart)
+        })
+    }
+
+    pub fn closing(&self) -> Option<SyntaxToken> {
+        self.syntax.children_with_tokens().find_map(|element| {
+            element
+                .into_token()
+                .filter(|token| token.kind() == SyntaxKind::FStringEnd)
+        })
+    }
+
+    pub fn middle_parts(&self) -> Vec<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| {
+                element
+                    .into_token()
+                    .filter(|token| token.kind() == SyntaxKind::FStringMiddle)
+            })
+            .collect()
+    }
+
+    pub fn fields(&self) -> impl Iterator<Item = FStringField> + '_ {
+        self.syntax.children().filter_map(FStringField::cast)
+    }
+}
+
+impl TString {
+    pub fn opening(&self) -> Option<SyntaxToken> {
+        self.syntax.children_with_tokens().find_map(|element| {
+            element
+                .into_token()
+                .filter(|token| token.kind() == SyntaxKind::TStringStart)
+        })
+    }
+
+    pub fn closing(&self) -> Option<SyntaxToken> {
+        self.syntax.children_with_tokens().find_map(|element| {
+            element
+                .into_token()
+                .filter(|token| token.kind() == SyntaxKind::TStringEnd)
+        })
+    }
+
+    pub fn middle_parts(&self) -> Vec<SyntaxToken> {
+        self.syntax
+            .children_with_tokens()
+            .filter_map(|element| {
+                element
+                    .into_token()
+                    .filter(|token| token.kind() == SyntaxKind::TStringMiddle)
+            })
+            .collect()
+    }
+
+    pub fn fields(&self) -> impl Iterator<Item = TStringField> + '_ {
+        self.syntax.children().filter_map(TStringField::cast)
+    }
+}
+
 impl StringConcat {
     pub fn parts(&self) -> impl Iterator<Item = SyntaxNode> + '_ {
         self.syntax.children().filter(|node| {
@@ -568,9 +665,102 @@ impl StringConcat {
     }
 }
 
+impl PlainString {
+    pub fn source(&self) -> Option<SyntaxToken> {
+        self.syntax.children_with_tokens().find_map(|element| {
+            element
+                .into_token()
+                .filter(|token| token.kind() == SyntaxKind::PlainString)
+        })
+    }
+
+    pub fn prefix(&self) -> StringPrefix {
+        let source = self
+            .source()
+            .map(|token| token.text().to_string())
+            .unwrap_or_default();
+        StringPrefix::from_source(&source)
+    }
+
+    pub fn quote(&self) -> QuoteStyle {
+        QuoteStyle::from_source(
+            &self
+                .source()
+                .map(|token| token.text().to_string())
+                .unwrap_or_default(),
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StringPrefix {
+    Plain,
+    Bytes,
+    Raw,
+    Unicode,
+    RawBytes,
+}
+
+impl StringPrefix {
+    fn from_source(source: &str) -> StringPrefix {
+        let lower = source.to_ascii_lowercase();
+        if lower.starts_with("rb") || lower.starts_with("br") {
+            StringPrefix::RawBytes
+        } else if lower.starts_with('b') {
+            StringPrefix::Bytes
+        } else if lower.starts_with('r') {
+            StringPrefix::Raw
+        } else if lower.starts_with('u') {
+            StringPrefix::Unicode
+        } else {
+            StringPrefix::Plain
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuoteStyle {
+    Single,
+    Double,
+    TripleSingle,
+    TripleDouble,
+    Unknown,
+}
+
+impl QuoteStyle {
+    fn from_source(source: &str) -> QuoteStyle {
+        let quoted = source
+            .find(['\'', '"'])
+            .map(|index| &source[index..])
+            .unwrap_or("");
+        if quoted.starts_with("\"\"\"") {
+            QuoteStyle::TripleDouble
+        } else if quoted.starts_with("'''") {
+            QuoteStyle::TripleSingle
+        } else if quoted.starts_with('"') {
+            QuoteStyle::Double
+        } else if quoted.starts_with('\'') {
+            QuoteStyle::Single
+        } else {
+            QuoteStyle::Unknown
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     syntax: SyntaxNode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetKind {
+    Name,
+    Attribute,
+    Subscript,
+    Star,
+    Tuple,
+    List,
+    Unknown,
 }
 
 impl AstNode for Target {
@@ -587,12 +777,140 @@ impl AstNode for Target {
     }
 }
 
+impl Target {
+    pub fn kind(&self) -> TargetKind {
+        match self.syntax.kind() {
+            SyntaxKind::NameExpr => TargetKind::Name,
+            SyntaxKind::AttrExpr => TargetKind::Attribute,
+            SyntaxKind::IndexExpr => TargetKind::Subscript,
+            SyntaxKind::StarredExpr | SyntaxKind::StarTarget => TargetKind::Star,
+            SyntaxKind::TupleExpr => TargetKind::Tuple,
+            SyntaxKind::ListExpr => TargetKind::List,
+            SyntaxKind::Target => self
+                .syntax
+                .children()
+                .find_map(|child| {
+                    let target = Target::cast(child)?;
+                    Some(target.kind())
+                })
+                .unwrap_or(TargetKind::Unknown),
+            _ => TargetKind::Unknown,
+        }
+    }
+
+    pub fn name(&self) -> Option<SyntaxToken> {
+        self.syntax
+            .descendants_with_tokens()
+            .filter_map(|element| element.into_token())
+            .find(|token| matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword))
+    }
+
+    pub fn is_starred(&self) -> bool {
+        matches!(self.kind(), TargetKind::Star)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetListKind {
+    Assignment,
+    For,
+    Del,
+    With,
+    Unknown,
+}
+
+impl TargetList {
+    pub fn kind(&self) -> TargetListKind {
+        if self.syntax.ancestors().any(|ancestor| {
+            matches!(
+                ancestor.kind(),
+                SyntaxKind::ForStmt | SyntaxKind::AsyncForStmt
+            )
+        }) {
+            TargetListKind::For
+        } else if self
+            .syntax
+            .ancestors()
+            .any(|ancestor| ancestor.kind() == SyntaxKind::DelStmt)
+        {
+            TargetListKind::Del
+        } else if self.syntax.ancestors().any(|ancestor| {
+            matches!(
+                ancestor.kind(),
+                SyntaxKind::WithStmt | SyntaxKind::AsyncWithStmt
+            )
+        }) {
+            TargetListKind::With
+        } else if self
+            .syntax
+            .ancestors()
+            .any(|ancestor| ancestor.kind() == SyntaxKind::AssignStmt)
+        {
+            TargetListKind::Assignment
+        } else {
+            TargetListKind::Unknown
+        }
+    }
+
+    pub fn elements(&self) -> impl Iterator<Item = Target> + '_ {
+        self.syntax.children().filter_map(Target::cast)
+    }
+
+    pub fn is_parenthesized(&self) -> bool {
+        self.syntax.descendants_with_tokens().any(|element| {
+            matches!(
+                element,
+                NodeOrToken::Token(token)
+                    if token.kind() == SyntaxKind::LParen
+            )
+        })
+    }
+
+    pub fn trailing_comma(&self) -> bool {
+        let elements = self.syntax.children_with_tokens().collect::<Vec<_>>();
+        let mut last_comma = None;
+        for element in &elements {
+            if let NodeOrToken::Token(token) = element
+                && token.kind() == SyntaxKind::Comma
+            {
+                last_comma = Some(token.text_range());
+            }
+        }
+        last_comma.is_some_and(|comma| {
+            elements.iter().all(|element| match element {
+                NodeOrToken::Token(token)
+                    if token.text_range().start() > comma.end()
+                        && matches!(
+                            token.kind(),
+                            SyntaxKind::Ident
+                                | SyntaxKind::Keyword
+                                | SyntaxKind::Number
+                                | SyntaxKind::Star
+                                | SyntaxKind::LParen
+                                | SyntaxKind::LBracket
+                        ) =>
+                {
+                    false
+                }
+                NodeOrToken::Node(node)
+                    if node.text_range().start() > comma.end()
+                        && Target::cast(node.clone()).is_some() =>
+                {
+                    false
+                }
+                _ => true,
+            })
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expr {
     Name(SyntaxNode),
     Literal(SyntaxNode),
     String(SyntaxNode),
     FString(FString),
+    TString(TString),
     StringConcat(StringConcat),
     Binary(SyntaxNode),
     Unary(SyntaxNode),
@@ -613,6 +931,7 @@ impl AstNode for Expr {
             SyntaxKind::LiteralExpr => Expr::Literal(node),
             SyntaxKind::StringExpr => Expr::String(node),
             SyntaxKind::FString => Expr::FString(FString::cast(node)?),
+            SyntaxKind::TString => Expr::TString(TString::cast(node)?),
             SyntaxKind::StringConcat => Expr::StringConcat(StringConcat::cast(node)?),
             SyntaxKind::BinaryExpr => Expr::Binary(node),
             SyntaxKind::UnaryExpr => Expr::Unary(node),
@@ -637,7 +956,6 @@ impl AstNode for Expr {
             | SyntaxKind::YieldExpr
             | SyntaxKind::YieldFromExpr
             | SyntaxKind::AwaitExpr
-            | SyntaxKind::TString
             | SyntaxKind::NotExpr => Expr::Other(node),
             _ => return None,
         };
@@ -695,6 +1013,7 @@ impl AstNode for Expr {
             | Expr::Set(node)
             | Expr::Other(node) => node,
             Expr::FString(node) => node.syntax(),
+            Expr::TString(node) => node.syntax(),
             Expr::StringConcat(node) => node.syntax(),
             Expr::Call(node) => node.syntax(),
         }

@@ -3,7 +3,7 @@ use enaml_parser::{ParserDiagnostic, ParserDiagnosticKind, parse};
 use enaml_source::SourceMap;
 use enaml_syntax::{
     AstNode, AsyncFunctionDef, ClassDef, FunctionDef, KwargParam, Param, SyntaxKind, SyntaxNode,
-    VarargParam,
+    TypeParam, TypeParamKind, VarargParam,
 };
 use pyo3::exceptions::{PySyntaxError, PySyntaxWarning};
 use pyo3::prelude::*;
@@ -315,15 +315,28 @@ impl<'py> AstConversion<'py> {
     }
 
     fn lower_for(&mut self, node: &SyntaxNode, async_loop: bool) -> PyResult<Bound<'py, PyAny>> {
-        let expressions: Vec<_> = node
+        let target_node = node
             .children()
-            .filter(|child| is_expression_kind(child.kind()) || child.kind() == SyntaxKind::Target)
-            .collect();
-        if expressions.len() < 2 {
-            return Err(PySyntaxError::new_err("for requires target and iterable"));
-        }
-        let target = self.lower_target(&expressions[0])?;
-        let iter = self.lower_expression(&expressions[1])?;
+            .find(|child| matches!(child.kind(), SyntaxKind::TargetList | SyntaxKind::Target))
+            .ok_or_else(|| PySyntaxError::new_err("for requires target"))?;
+        let target = if target_node.kind() == SyntaxKind::TargetList {
+            if let Some(target) = target_node
+                .children()
+                .find(|child| child.kind() == SyntaxKind::Target)
+            {
+                self.lower_target(&target)?
+            } else {
+                self.lower_target(&target_node)?
+            }
+        } else {
+            self.lower_target(&target_node)?
+        };
+        let iter = node
+            .children()
+            .filter(|child| is_expression_kind(child.kind()))
+            .find(|child| child.text_range().start() > target_node.text_range().end())
+            .ok_or_else(|| PySyntaxError::new_err("for requires iterable"))?;
+        let iter = self.lower_expression(&iter)?;
         let body = self.lower_suite(node)?;
         let mut orelse = PyList::empty(self.py);
         for clause in node.children() {
@@ -2680,6 +2693,15 @@ impl<'py> AstConversion<'py> {
     fn lower_delete(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
         let mut targets = Vec::new();
         for child in node.children() {
+            if child.kind() == SyntaxKind::TargetList {
+                for target in child
+                    .children()
+                    .filter(|child| child.kind() == SyntaxKind::Target)
+                {
+                    targets.push(self.lower_delete_target(&target)?);
+                }
+                continue;
+            }
             if child.kind() == SyntaxKind::TupleExpr {
                 let parenthesized = child.descendants_with_tokens().any(|element| {
                     matches!(
@@ -2709,6 +2731,11 @@ impl<'py> AstConversion<'py> {
     }
 
     fn lower_delete_target(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        if node.kind() == SyntaxKind::Target
+            && let Some(child) = node.children().next()
+        {
+            return self.lower_delete_target(&child);
+        }
         match node.kind() {
             SyntaxKind::NameExpr => {
                 let name = node
@@ -2823,35 +2850,19 @@ impl<'py> AstConversion<'py> {
                 if param.kind() != SyntaxKind::TypeParam {
                     continue;
                 }
-                let param_name = param
-                    .descendants_with_tokens()
-                    .find_map(|element| match element {
-                        NodeOrToken::Token(token)
-                            if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
-                        {
-                            Some(token.text().to_string())
-                        }
-                        _ => None,
-                    })
+                let typed = TypeParam::cast(param.clone())
+                    .ok_or_else(|| PySyntaxError::new_err("missing type parameter"))?;
+                let param_name = typed
+                    .name()
+                    .map(|token| token.text().to_string())
                     .ok_or_else(|| PySyntaxError::new_err("missing type parameter name"))?;
-                let prefix = param.descendants_with_tokens().find_map(|element| {
-                    if let NodeOrToken::Token(token) = element {
-                        match token.kind() {
-                            SyntaxKind::StarStar => Some("ParamSpec"),
-                            SyntaxKind::Star => Some("TypeVarTuple"),
-                            _ => None,
-                        }
-                    } else {
-                        None
-                    }
-                });
-                let type_param = match prefix {
-                    Some("ParamSpec") => self.constructor(
+                let type_param = match typed.kind() {
+                    TypeParamKind::ParamSpec => self.constructor(
                         "ParamSpec",
                         &[("name", param_name.into_pyobject(self.py)?.into_any())],
                         self.semantic_range(&param),
                     )?,
-                    Some("TypeVarTuple") => self.constructor(
+                    TypeParamKind::TypeVarTuple => self.constructor(
                         "TypeVarTuple",
                         &[("name", param_name.into_pyobject(self.py)?.into_any())],
                         self.semantic_range(&param),
@@ -4593,14 +4604,24 @@ impl<'py> AstConversion<'py> {
         }
         let target_nodes: Vec<_> = children
             .iter()
-            .filter(|child| child.kind() == SyntaxKind::Target)
+            .filter(|child| matches!(child.kind(), SyntaxKind::Target | SyntaxKind::TargetList))
             .collect();
         if target_nodes.is_empty() {
             return Err(PySyntaxError::new_err("missing assignment target"));
         }
         let targets = target_nodes
             .into_iter()
-            .map(|target| self.lower_target(target))
+            .flat_map(|target| {
+                if target.kind() == SyntaxKind::TargetList {
+                    target
+                        .children()
+                        .filter(|child| child.kind() == SyntaxKind::Target)
+                        .collect::<Vec<_>>()
+                } else {
+                    vec![target.clone()]
+                }
+            })
+            .map(|target| self.lower_target(&target))
             .collect::<PyResult<Vec<_>>>()?;
         let value_node = children
             .iter()

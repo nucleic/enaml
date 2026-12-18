@@ -455,7 +455,8 @@ mod ast;
 pub use ast::{
     AliasExpr, AstNode, AstSeparatedList, AsyncFunctionDef, Binding, CallExpr, ChildDef, ClassDef,
     ConstExpr, DeclFunc, EnamlDef, Expr, FString, FStringField, FormatConversion, FormatSpec,
-    FunctionDef, ImportStmt, KwargParam, MatchCase, Param, ParamList, SeparatedElement,
-    StorageExpr, StringConcat, StringExpr, Target, Template, TypeParam, TypeParamList, VarargParam,
-    WithItem, WithStmt,
+    FunctionDef, ImportStmt, KwargParam, MatchCase, Param, ParamList, PlainString, QuoteStyle,
+    SeparatedElement, StorageExpr, StringConcat, StringExpr, StringPrefix, TString, TStringField,
+    Target, TargetKind, TargetList, TargetListKind, Template, TypeParam, TypeParamKind,
+    TypeParamList, VarargParam, WithItem, WithStmt,
 };
