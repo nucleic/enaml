@@ -98,6 +98,22 @@ impl SymbolTable {
     pub fn symbols_in_scope(&self, scope: usize) -> impl Iterator<Item = &SymbolTableSymbol> {
         self.symbols.iter().filter(move |symbol| symbol.scope == scope)
     }
+
+    pub fn resolve_implicit_member(
+        &self,
+        name: &str,
+        offset: usize,
+    ) -> Option<&SymbolTableSymbol> {
+        self.resolve(name, offset)
+    }
+
+    pub fn resolve_self_member(
+        &self,
+        member: &str,
+        offset: usize,
+    ) -> Option<&SymbolTableSymbol> {
+        self.resolve(member, offset)
+    }
 }
 
 fn direct_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
@@ -459,6 +475,61 @@ pub fn build_symbol_table(snapshot: &DocumentSnapshot) -> SymbolTable {
                     }
                 }
             }
+            SyntaxKind::Binding => {
+                let scope = scope_for_range(&scopes, node.text_range().start())
+                    .unwrap_or(0);
+                let mut lhs = None;
+                let mut assignment = false;
+                for element in node.children_with_tokens() {
+                    match element {
+                        NodeOrToken::Node(child) if child.kind() == SyntaxKind::OperatorExpr => {
+                            assignment = child.descendants_with_tokens().any(|element| {
+                                matches!(
+                                    element,
+                                    NodeOrToken::Token(token)
+                                        if matches!(
+                                            token.kind(),
+                                            SyntaxKind::Equal
+                                                | SyntaxKind::Walrus
+                                                | SyntaxKind::LShiftEqual
+                                                | SyntaxKind::RShiftEqual
+                                                | SyntaxKind::PlusEqual
+                                                | SyntaxKind::MinusEqual
+                                                | SyntaxKind::StarEqual
+                                                | SyntaxKind::SlashEqual
+                                                | SyntaxKind::SlashSlashEqual
+                                                | SyntaxKind::PercentEqual
+                                                | SyntaxKind::AmpEqual
+                                                | SyntaxKind::PipeEqual
+                                                | SyntaxKind::CaretEqual
+                                                | SyntaxKind::TildeEqual
+                                                | SyntaxKind::MatMulEqual
+                                                | SyntaxKind::StarStarEqual
+                                        )
+                                )
+                            });
+                            break;
+                        }
+                        NodeOrToken::Token(token)
+                            if lhs.is_none()
+                                && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+                        {
+                            lhs = Some((token.text().to_string(), token.text_range()));
+                        }
+                        _ => {}
+                    }
+                }
+                if assignment
+                    && let Some((name, range)) = lhs
+                {
+                    symbols.push(SymbolTableSymbol {
+                        name,
+                        kind: PythonSymbolKind::Assignment,
+                        declaration: range,
+                        scope,
+                    });
+                }
+            }
             SyntaxKind::ForStmt | SyntaxKind::AsyncForStmt => {
                 let scope = scope_ids
                     .get(&node.text_range())
@@ -764,5 +835,37 @@ template Panel(item, *rest):
 
         let title_use = table.resolve("title", source.find("pass").unwrap()).unwrap();
         assert_eq!(title_use.kind, PythonSymbolKind::EnamlAttr);
+    }
+
+    #[test]
+    fn implicit_self_and_explicit_self_resolve_members_and_local_assignment_shadows() {
+        let source = r#"enamldef MainWindow(Window):
+    attr title: str
+    text << title
+    self.title << title
+    func update(self):
+        title = "local"
+        print(title)
+"#;
+        let snapshot = DocumentSnapshot::new("file:///tmp/Main.enaml", 5, source);
+        let table = build_symbol_table(&snapshot);
+
+        let implicit_use = table.resolve_implicit_member(
+            "title",
+            source.find("text << title").unwrap() + 9,
+        );
+        assert_eq!(implicit_use.unwrap().kind, PythonSymbolKind::EnamlAttr);
+
+        let explicit_use = table.resolve_self_member(
+            "title",
+            source.find("self.title << title").unwrap() + 5,
+        );
+        assert_eq!(explicit_use.unwrap().kind, PythonSymbolKind::EnamlAttr);
+
+        let local_use = table.resolve(
+            "title",
+            source.find("print(title)").unwrap() + 6,
+        );
+        assert_eq!(local_use.unwrap().kind, PythonSymbolKind::Assignment);
     }
 }
