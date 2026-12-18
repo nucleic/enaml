@@ -248,6 +248,9 @@ async function restartServer(context, executable, extraEnvironment, trace) {
             } catch (_) {
             }
         }
+        if (deactivating) {
+            return;
+        }
         if (lifecycle.pendingRestart) {
             return;
         }
@@ -261,6 +264,9 @@ async function restartServer(context, executable, extraEnvironment, trace) {
                 stopPromise = stopCurrentClient(generation);
                 await stopPromise;
                 stopPromise = null;
+                if (deactivating) {
+                    return;
+                }
             } else {
                 try {
                     languageClient.dispose();
@@ -269,6 +275,9 @@ async function restartServer(context, executable, extraEnvironment, trace) {
                 languageClient = null;
                 lifecycle.markDisposed(generation);
             }
+        }
+        if (deactivating) {
+            return;
         }
         lifecycle.markStopped(generation);
         await startServer(
