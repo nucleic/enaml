@@ -84,6 +84,20 @@ pub fn document_highlights_for_position(
             continue;
         }
         if resolver
+            .identity_for_range(range)
+            .is_some_and(|declaration| {
+                declaration.kind == identity.kind && declaration.scope_range == identity.scope_range
+            })
+        {
+            if let Some(lsp_range) = lsp_range(&index, range) {
+                highlights.push(DocumentHighlight {
+                    range: lsp_range,
+                    kind: Some(DocumentHighlightKind::WRITE),
+                });
+            }
+            continue;
+        }
+        if resolver
             .resolve_name(
                 range,
                 &token.text,
