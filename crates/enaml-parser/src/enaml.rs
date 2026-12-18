@@ -66,6 +66,9 @@ impl<'a> Parser<'a> {
                     continue;
                 }
                 self.start_node(SyntaxKind::TemplateParam);
+                if matches!(self.current_kind(), Some(SyntaxKind::Star)) {
+                    self.bump();
+                }
                 if matches!(self.current_kind(), Some(SyntaxKind::Ident)) {
                     self.bump();
                 }

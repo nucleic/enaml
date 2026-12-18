@@ -1065,32 +1065,50 @@ impl<'py> AstConversion<'py> {
             .children()
             .filter(|child| is_expression_kind(child.kind()))
             .collect();
-        let typename = expressions
-            .first()
-            .map(|child| self.lower_expression(child))
-            .transpose()?
-            .unwrap_or_else(|| self.py.None().into_bound(self.py));
-        let expr = expressions
-            .get(1)
-            .map(|child| self.lower_python_expression(child))
-            .transpose()?
-            .unwrap_or_else(|| {
-                self.constructor_from(
-                    &self.enaml_ast,
-                    "PythonExpression",
-                    &[(
-                        "ast",
-                        self.constructor(
-                            "Expression",
-                            &[("body", self.py.None().into_bound(self.py))],
-                            self.semantic_range(node),
-                        )
-                        .unwrap_or_else(|_| self.py.None().into_bound(self.py)),
-                    )],
-                    self.semantic_range(node),
-                )
-                .unwrap_or_else(|_| self.py.None().into_bound(self.py))
-            });
+        let has_colon = node.children_with_tokens().any(|element| match element {
+            NodeOrToken::Token(token) => token.kind() == SyntaxKind::Colon,
+            _ => false,
+        });
+        let has_equal = node.children_with_tokens().any(|element| match element {
+            NodeOrToken::Token(token) => token.kind() == SyntaxKind::Equal,
+            _ => false,
+        });
+
+        let typename = if has_colon {
+            expressions
+                .first()
+                .map(|expression| self.lower_expression(expression))
+                .transpose()?
+                .unwrap_or_else(|| self.py.None().into_bound(self.py))
+        } else {
+            self.py.None().into_bound(self.py)
+        };
+        let expr_node = if has_colon && has_equal && expressions.len() > 1 {
+            Some(&expressions[1])
+        } else if has_equal {
+            expressions.first()
+        } else {
+            None
+        };
+        let expr = if let Some(expr_node) = expr_node {
+            self.lower_python_expression(expr_node)?
+        } else {
+            self.constructor_from(
+                &self.enaml_ast,
+                "PythonExpression",
+                &[(
+                    "ast",
+                    self.constructor(
+                        "Expression",
+                        &[("body", self.py.None().into_bound(self.py))],
+                        self.semantic_range(node),
+                    )
+                    .unwrap_or_else(|_| self.py.None().into_bound(self.py)),
+                )],
+                self.semantic_range(node),
+            )
+            .unwrap_or_else(|_| self.py.None().into_bound(self.py))
+        };
 
         self.constructor_from(
             &self.enaml_ast,
@@ -1310,10 +1328,366 @@ impl<'py> AstConversion<'py> {
                 SyntaxKind::ExBinding => body.push(self.lower_ex_binding(&child)?),
                 SyntaxKind::ChildDef => body.push(self.lower_child_def(&child)?),
                 SyntaxKind::DeclFunc => body.push(self.lower_decl_func(&child)?),
+                SyntaxKind::Template => body.push(self.lower_template(&child)?),
+                SyntaxKind::TemplateInst => body.push(self.lower_template_inst(&child)?),
                 _ => {}
             }
         }
         Ok(body)
+    }
+
+    fn lower_template_python_expression(
+        &mut self,
+        expression: &SyntaxNode,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        self.lower_python_expression(expression)
+    }
+
+    fn lower_template_parameters(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let mut positional = Vec::new();
+        let mut keywords = Vec::new();
+        let mut starparam = String::new();
+
+        for param in node
+            .children()
+            .filter(|child| child.kind() == SyntaxKind::TemplateParam)
+        {
+            let name = param
+                .children_with_tokens()
+                .find_map(|element| match element {
+                    NodeOrToken::Token(token)
+                        if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+                    {
+                        Some(token.text().to_string())
+                    }
+                    _ => None,
+                })
+                .ok_or_else(|| PySyntaxError::new_err("template parameter requires a name"))?;
+
+            let has_star = param
+                .descendants_with_tokens()
+                .any(|element| match element {
+                    NodeOrToken::Token(token) => token.kind() == SyntaxKind::Star,
+                    _ => false,
+                });
+            let has_colon = param.children_with_tokens().any(|element| match element {
+                NodeOrToken::Token(token) => token.kind() == SyntaxKind::Colon,
+                _ => false,
+            });
+            let has_equal = param.children_with_tokens().any(|element| match element {
+                NodeOrToken::Token(token) => token.kind() == SyntaxKind::Equal,
+                _ => false,
+            });
+
+            if has_star {
+                starparam = name;
+                continue;
+            }
+
+            if has_colon {
+                let specialization = param
+                    .children()
+                    .find(|child| is_expression_kind(child.kind()))
+                    .map(|child| self.lower_template_python_expression(&child))
+                    .transpose()?
+                    .unwrap_or_else(|| self.py.None().into_bound(self.py));
+                positional.push(self.constructor_from(
+                    &self.enaml_ast,
+                    "PositionalParameter",
+                    &[
+                        ("name", name.clone().into_pyobject(self.py)?.into_any()),
+                        ("specialization", specialization),
+                    ],
+                    self.semantic_range(&param),
+                )?);
+            } else if has_equal {
+                let default = param
+                    .children()
+                    .find(|child| is_expression_kind(child.kind()))
+                    .map(|child| self.lower_template_python_expression(&child))
+                    .transpose()?
+                    .unwrap_or_else(|| self.py.None().into_bound(self.py));
+                keywords.push(self.constructor_from(
+                    &self.enaml_ast,
+                    "KeywordParameter",
+                    &[
+                        ("name", name.clone().into_pyobject(self.py)?.into_any()),
+                        ("default", default),
+                    ],
+                    self.semantic_range(&param),
+                )?);
+            } else {
+                positional.push(self.constructor_from(
+                    &self.enaml_ast,
+                    "PositionalParameter",
+                    &[
+                        ("name", name.clone().into_pyobject(self.py)?.into_any()),
+                        ("specialization", self.py.None().into_bound(self.py)),
+                    ],
+                    self.semantic_range(&param),
+                )?);
+            }
+        }
+
+        self.constructor_from(
+            &self.enaml_ast,
+            "TemplateParameters",
+            &[
+                ("positional", PyList::new(self.py, positional)?.into_any()),
+                ("keywords", PyList::new(self.py, keywords)?.into_any()),
+                ("starparam", starparam.into_pyobject(self.py)?.into_any()),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_template(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let name = node
+            .children_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token)
+                    if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+                {
+                    if token.text() == "template" {
+                        None
+                    } else {
+                        Some(token.text().to_string())
+                    }
+                }
+                _ => None,
+            })
+            .ok_or_else(|| PySyntaxError::new_err("template requires a name"))?;
+
+        let parameters = if let Some(param_list) = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::TemplateParamList)
+        {
+            self.lower_template_parameters(&param_list)?
+        } else {
+            self.constructor_from(
+                &self.enaml_ast,
+                "TemplateParameters",
+                &[
+                    ("positional", PyList::empty(self.py).into_any()),
+                    ("keywords", PyList::empty(self.py).into_any()),
+                    (
+                        "starparam",
+                        String::new().into_pyobject(self.py)?.into_any(),
+                    ),
+                ],
+                self.semantic_range(node),
+            )?
+        };
+
+        let mut body = Vec::new();
+        if let Some(body_node) = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::TemplateBody)
+        {
+            for child in body_node.children() {
+                match child.kind() {
+                    SyntaxKind::ConstExpr => body.push(self.lower_const_expr(&child)?),
+                    SyntaxKind::ChildDef => body.push(self.lower_child_def(&child)?),
+                    SyntaxKind::TemplateInst => body.push(self.lower_template_inst(&child)?),
+                    _ => {}
+                }
+            }
+        }
+
+        self.constructor_from(
+            &self.enaml_ast,
+            "Template",
+            &[
+                ("name", name.into_pyobject(self.py)?.into_any()),
+                ("pragmas", PyList::empty(self.py).into_any()),
+                ("parameters", parameters),
+                (
+                    "docstring",
+                    String::new().into_pyobject(self.py)?.into_any(),
+                ),
+                ("body", PyList::new(self.py, body)?.into_any()),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_template_inst(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let name = node
+            .children_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token)
+                    if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+                {
+                    Some(token.text().to_string())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| PySyntaxError::new_err("template instantiation requires a name"))?;
+
+        let mut args = Vec::new();
+        let mut stararg = None;
+        if let Some(arg_list) = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::TemplateArgList)
+        {
+            for arg in arg_list.children() {
+                if arg.kind() != SyntaxKind::TemplateArg {
+                    continue;
+                }
+                if let Some(expression) = arg
+                    .children()
+                    .find(|child| is_expression_kind(child.kind()))
+                {
+                    let expression = self.lower_template_python_expression(&expression)?;
+                    if arg.children_with_tokens().any(|element| match element {
+                        NodeOrToken::Token(token) => token.kind() == SyntaxKind::Star,
+                        _ => false,
+                    }) {
+                        stararg = Some(expression);
+                    } else {
+                        args.push(expression);
+                    }
+                }
+            }
+        }
+        let arguments = self.constructor_from(
+            &self.enaml_ast,
+            "TemplateArguments",
+            &[
+                ("args", PyList::new(self.py, args)?.into_any()),
+                (
+                    "stararg",
+                    match stararg {
+                        Some(value) => value,
+                        None => self.py.None().into_bound(self.py),
+                    },
+                ),
+            ],
+            self.semantic_range(node),
+        )?;
+
+        let colon_tokens: Vec<_> = node
+            .children_with_tokens()
+            .filter_map(|element| match element {
+                NodeOrToken::Token(token) if token.kind() == SyntaxKind::Colon => {
+                    Some(token.text_range())
+                }
+                _ => None,
+            })
+            .collect();
+        let mut names = Vec::new();
+        let mut starname = String::new();
+        if let Some(first_colon) = colon_tokens.first() {
+            for element in node.children_with_tokens() {
+                if let NodeOrToken::Token(token) = element
+                    && token.text_range().start() >= first_colon.end()
+                    && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+                {
+                    if names.is_empty() {
+                        names.push(token.text().to_string());
+                    } else if names.len() == 1
+                        && node.children_with_tokens().any(|element| match element {
+                            NodeOrToken::Token(t) => {
+                                t.kind() == SyntaxKind::Star
+                                    && t.text_range().start() < token.text_range().start()
+                            }
+                            _ => false,
+                        })
+                    {
+                        starname = token.text().to_string();
+                    } else {
+                        names.push(token.text().to_string());
+                    }
+                }
+            }
+        }
+        let identifiers = self.constructor_from(
+            &self.enaml_ast,
+            "TemplateIdentifiers",
+            &[
+                ("names", PyList::new(self.py, names)?.into_any()),
+                ("starname", starname.into_pyobject(self.py)?.into_any()),
+            ],
+            self.semantic_range(node),
+        )?;
+
+        let mut body = Vec::new();
+        if let Some(body_node) = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::TemplateInstBody)
+        {
+            for child in body_node.children() {
+                match child.kind() {
+                    SyntaxKind::ExBinding => {
+                        let chain = child
+                            .children_with_tokens()
+                            .filter_map(|element| match element {
+                                NodeOrToken::Token(token)
+                                    if matches!(
+                                        token.kind(),
+                                        SyntaxKind::Ident | SyntaxKind::Keyword
+                                    ) =>
+                                {
+                                    Some(token.text().to_string())
+                                }
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>();
+                        if let Some(name) = chain.first() {
+                            let remaining = chain.iter().skip(1).cloned().collect::<Vec<_>>();
+                            if let Some(operator) = child
+                                .children()
+                                .find(|child| child.kind() == SyntaxKind::OperatorExpr)
+                            {
+                                let expr = self.lower_operator_expr(&operator)?;
+                                body.push(self.constructor_from(
+                                    &self.enaml_ast,
+                                    "TemplateInstBinding",
+                                    &[
+                                        ("name", name.clone().into_pyobject(self.py)?.into_any()),
+                                        ("chain", PyTuple::new(self.py, remaining)?.into_any()),
+                                        ("expr", expr),
+                                    ],
+                                    self.semantic_range(&child),
+                                )?);
+                            }
+                        }
+                    }
+                    _ => {
+                        if matches!(
+                            child.kind(),
+                            SyntaxKind::Binding
+                                | SyntaxKind::StorageExpr
+                                | SyntaxKind::ConstExpr
+                                | SyntaxKind::AliasExpr
+                                | SyntaxKind::ChildDef
+                        ) {
+                            body.push(match child.kind() {
+                                SyntaxKind::Binding => self.lower_binding(&child)?,
+                                SyntaxKind::StorageExpr => self.lower_storage_expr(&child)?,
+                                SyntaxKind::ConstExpr => self.lower_const_expr(&child)?,
+                                SyntaxKind::AliasExpr => self.lower_alias_expr(&child)?,
+                                SyntaxKind::ChildDef => self.lower_child_def(&child)?,
+                                _ => unreachable!(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        self.constructor_from(
+            &self.enaml_ast,
+            "TemplateInst",
+            &[
+                ("name", name.into_pyobject(self.py)?.into_any()),
+                ("pragmas", PyList::empty(self.py).into_any()),
+                ("arguments", arguments),
+                ("identifiers", identifiers),
+                ("body", PyList::new(self.py, body)?.into_any()),
+            ],
+            self.semantic_range(node),
+        )
     }
 
     fn lower_decl_func(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
@@ -4415,6 +4789,8 @@ pub fn lower_enaml_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
                 body.push(enamldef);
             }
             SyntaxKind::Template => {
+                let template = conversion.lower_template(&node)?;
+                body.push(template);
                 std::mem::take(&mut pending_pragmas);
             }
             _ => {}

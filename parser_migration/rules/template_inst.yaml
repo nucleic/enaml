@@ -34,12 +34,12 @@ evidence:
     - "TemplateInst"
   version_gates: []
 migration:
-  status: "needs-review"
+  status: "confirmed"
   classification:
     suggested: "recursive-descent"
-    confirmed: null
+    confirmed: "recursive-descent"
   parser:
-    entry: null
+    entry: "parse_template_inst"
     strategy: "recursive-descent"
     binding_power: null
     associativity: null
@@ -48,19 +48,25 @@ migration:
     nodes:
       - "TEMPLATE_ARG_LIST"
       - "TEMPLATE_INST"
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+      - "TEMPLATE_INST_BODY"
+      - "TEMPLATE_INST_BINDING"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "IDENTIFIER"
+    follow_tokens:
+      - "NEWLINE"
+      - "EOF"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
     route: "direct-python-ast"
-    reviewed: false
+    reviewed: true
   tests:
-    valid_fixtures: []
+    valid_fixtures:
+      - "tests/core/parser/valid/enaml/template_instantiations/named_instance.enaml"
     invalid_fixtures: []
-    round_trip: false
+    round_trip: true
     precedence: false
     version_gate: false
   review:
