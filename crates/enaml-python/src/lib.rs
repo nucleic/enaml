@@ -38,10 +38,16 @@ fn lower_expression_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
     enaml_ast::lower_expression_ast(py, source)
 }
 
+#[pyfunction]
+fn lower_assignment_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
+    enaml_ast::lower_assignment_ast(py, source)
+}
+
 /// Python module entry point for enaml Rust extensions
 #[pymodule]
 fn _rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(lower_expression_ast, m)?)?;
+    m.add_function(wrap_pyfunction!(lower_assignment_ast, m)?)?;
     // Color class
     m.add_class::<Color>()?;
 

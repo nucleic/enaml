@@ -176,6 +176,9 @@ pub enum SyntaxKind {
     YieldExpr,
     YieldFromExpr,
     AwaitExpr,
+    Target,
+    TargetList,
+    StarTarget,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -360,6 +363,9 @@ impl rowan::Language for EnamlLanguage {
             1098 => SyntaxKind::YieldExpr,
             1099 => SyntaxKind::YieldFromExpr,
             1100 => SyntaxKind::AwaitExpr,
+            1101 => SyntaxKind::Target,
+            1102 => SyntaxKind::TargetList,
+            1103 => SyntaxKind::StarTarget,
             _ => SyntaxKind::Unknown,
         }
     }

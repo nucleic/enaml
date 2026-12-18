@@ -62,33 +62,41 @@ evidence:
   version_gates:
     - "3.5"
 migration:
-  status: "needs-review"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
-    confirmed: null
+    confirmed: "recursive-descent"
   parser:
-    entry: null
+    entry: "parse_assignment_or_expression"
     strategy: "recursive-descent"
     binding_power: null
     associativity: null
     expression_context: null
   syntax:
-    nodes: []
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    nodes:
+      - "AUG_ASSIGN_STMT"
+      - "TARGET"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "AUGASSIGN"
+    follow_tokens:
+      - "NEWLINE"
+      - "SEMICOLON"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
     route: "direct-python-ast"
-    reviewed: false
+    reviewed: true
   tests:
-    valid_fixtures: []
-    invalid_fixtures: []
-    round_trip: false
-    precedence: false
-    version_gate: false
+    valid_fixtures:
+      - "tests/core/parser/valid/python/assignment/augmented_assignment_targets.py"
+      - "tests/core/parser/test_rust_ast_assignment.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/assignments/targets/augmented_raise_target.py"
+    round_trip: true
+    precedence: true
+    version_gate: true
   review:
     owner: null
     notes: []

@@ -1,4 +1,4 @@
-use enaml_parser::parse_expression;
+use enaml_parser::{parse, parse_expression};
 use enaml_syntax::{SyntaxKind, SyntaxNode};
 use pyo3::exceptions::PySyntaxError;
 use pyo3::prelude::*;
@@ -160,6 +160,9 @@ impl<'py> AstConversion<'py> {
             SyntaxKind::CallExpr => self.lower_call(node),
             SyntaxKind::AttrExpr => self.lower_attr(node),
             SyntaxKind::IndexExpr => self.lower_subscript(node),
+            SyntaxKind::AssignStmt => self.lower_assign(node),
+            SyntaxKind::AugAssignStmt => self.lower_aug_assign(node),
+            SyntaxKind::Target => self.lower_target(node),
             SyntaxKind::ErrorNode => Err(PySyntaxError::new_err(
                 "cannot lower an expression containing an ERROR node",
             )),
@@ -704,6 +707,183 @@ impl<'py> AstConversion<'py> {
         self.constructor(
             "NamedExpr",
             &[("target", target), ("value", value)],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_target(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let child = if node.kind() == SyntaxKind::Target {
+            node.children()
+                .next()
+                .ok_or_else(|| PySyntaxError::new_err("missing assignment target"))?
+        } else {
+            node.clone()
+        };
+        match child.kind() {
+            SyntaxKind::NameExpr => {
+                let name = child
+                    .descendants_with_tokens()
+                    .find_map(|element| match element {
+                        NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::Ident) => {
+                            Some(token.text().to_string())
+                        }
+                        _ => None,
+                    })
+                    .ok_or_else(|| PySyntaxError::new_err("missing target name"))?;
+                let store = self.ast.getattr("Store")?.call0()?;
+                self.constructor(
+                    "Name",
+                    &[
+                        ("id", name.into_pyobject(self.py)?.into_any()),
+                        ("ctx", store),
+                    ],
+                    self.semantic_range(&child),
+                )
+            }
+            SyntaxKind::AttrExpr => self.lower_attr_target(&child),
+            SyntaxKind::IndexExpr => self.lower_subscript_target(&child),
+            SyntaxKind::TupleExpr | SyntaxKind::ListExpr => {
+                let mut elts = Vec::new();
+                for element in child.children() {
+                    if is_expression_kind(element.kind()) {
+                        elts.push(self.lower_target(&element)?);
+                    } else if element.kind() == SyntaxKind::StarredExpr {
+                        elts.push(self.lower_star_target(&element)?);
+                    }
+                }
+                let elts = PyList::new(self.py, elts)?;
+                let ctx = self.ast.getattr("Store")?.call0()?;
+                let constructor_name = if child.kind() == SyntaxKind::TupleExpr {
+                    "Tuple"
+                } else {
+                    "List"
+                };
+                self.constructor(
+                    constructor_name,
+                    &[("elts", elts.into_any()), ("ctx", ctx)],
+                    self.semantic_range(&child),
+                )
+            }
+            SyntaxKind::StarredExpr | SyntaxKind::StarTarget => self.lower_star_target(&child),
+            other => Err(PySyntaxError::new_err(format!(
+                "unsupported assignment target: {other:?}"
+            ))),
+        }
+    }
+
+    fn lower_attr_target(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let mut children = node.children();
+        let value_node = children
+            .next()
+            .ok_or_else(|| PySyntaxError::new_err("missing attribute target value"))?;
+        let value = self.lower_expression(&value_node)?;
+        let attr = node
+            .descendants_with_tokens()
+            .filter_map(|element| match element {
+                NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::Ident) => {
+                    Some(token.text().to_string())
+                }
+                _ => None,
+            })
+            .last()
+            .ok_or_else(|| PySyntaxError::new_err("missing attribute target name"))?;
+        let store = self.ast.getattr("Store")?.call0()?;
+        self.constructor(
+            "Attribute",
+            &[
+                ("value", value),
+                ("attr", attr.into_pyobject(self.py)?.into_any()),
+                ("ctx", store),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_subscript_target(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let children: Vec<_> = node.children().collect();
+        let value_node = children
+            .first()
+            .ok_or_else(|| PySyntaxError::new_err("missing subscript target value"))?;
+        let value = self.lower_expression(value_node)?;
+        let slice_node = children
+            .get(1)
+            .ok_or_else(|| PySyntaxError::new_err("missing subscript target slice"))?;
+        let slice = self.lower_expression(slice_node)?;
+        let store = self.ast.getattr("Store")?.call0()?;
+        self.constructor(
+            "Subscript",
+            &[("value", value), ("slice", slice), ("ctx", store)],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_star_target(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let value_node = node
+            .children()
+            .next()
+            .ok_or_else(|| PySyntaxError::new_err("missing starred target value"))?;
+        let value = self.lower_target(&value_node)?;
+        let store = self.ast.getattr("Store")?.call0()?;
+        self.constructor(
+            "Starred",
+            &[("value", value), ("ctx", store)],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_assign(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let children: Vec<_> = node.children().collect();
+        if children.len() < 2 {
+            return Err(PySyntaxError::new_err(
+                "assignment requires target and value",
+            ));
+        }
+        let target_node = children
+            .iter()
+            .find(|child| child.kind() == SyntaxKind::Target)
+            .ok_or_else(|| PySyntaxError::new_err("missing assignment target"))?;
+        let target = self.lower_target(target_node)?;
+        let value_node = children
+            .iter()
+            .rev()
+            .find(|child| is_expression_kind(child.kind()))
+            .ok_or_else(|| PySyntaxError::new_err("missing assignment value"))?;
+        let value = self.lower_expression(value_node)?;
+        let targets = PyList::new(self.py, [target])?;
+        self.constructor(
+            "Assign",
+            &[("targets", targets.into_any()), ("value", value)],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_aug_assign(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let target_node = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::Target)
+            .ok_or_else(|| PySyntaxError::new_err("missing augmented assignment target"))?;
+        let target = self.lower_target(&target_node)?;
+        let value_node = node
+            .children()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .find(|child| is_expression_kind(child.kind()))
+            .ok_or_else(|| PySyntaxError::new_err("missing augmented assignment value"))?;
+        let value = self.lower_expression(&value_node)?;
+        let operator_token = node
+            .children_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token) if is_aug_assign_operator(token.kind()) => Some(token),
+                _ => None,
+            })
+            .ok_or_else(|| PySyntaxError::new_err("missing augmented assignment operator"))?;
+        let operator_name = aug_assign_operator_name(operator_token.kind())
+            .ok_or_else(|| PySyntaxError::new_err("unsupported augmented assignment operator"))?;
+        let operator = self.ast.getattr(operator_name)?.call0()?;
+        self.constructor(
+            "AugAssign",
+            &[("target", target), ("op", operator), ("value", value)],
             self.semantic_range(node),
         )
     }
@@ -1375,6 +1555,44 @@ fn binary_operator_name(kind: SyntaxKind) -> Option<&'static str> {
     }
 }
 
+fn is_aug_assign_operator(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::PlusEqual
+            | SyntaxKind::MinusEqual
+            | SyntaxKind::StarEqual
+            | SyntaxKind::StarStarEqual
+            | SyntaxKind::SlashEqual
+            | SyntaxKind::SlashSlashEqual
+            | SyntaxKind::PercentEqual
+            | SyntaxKind::MatMulEqual
+            | SyntaxKind::AmpEqual
+            | SyntaxKind::PipeEqual
+            | SyntaxKind::CaretEqual
+            | SyntaxKind::LShiftEqual
+            | SyntaxKind::RShiftEqual
+    )
+}
+
+fn aug_assign_operator_name(kind: SyntaxKind) -> Option<&'static str> {
+    match kind {
+        SyntaxKind::PlusEqual => Some("Add"),
+        SyntaxKind::MinusEqual => Some("Sub"),
+        SyntaxKind::StarEqual => Some("Mult"),
+        SyntaxKind::StarStarEqual => Some("Pow"),
+        SyntaxKind::SlashEqual => Some("Div"),
+        SyntaxKind::SlashSlashEqual => Some("FloorDiv"),
+        SyntaxKind::PercentEqual => Some("Mod"),
+        SyntaxKind::MatMulEqual => Some("MatMult"),
+        SyntaxKind::AmpEqual => Some("BitAnd"),
+        SyntaxKind::PipeEqual => Some("BitOr"),
+        SyntaxKind::CaretEqual => Some("BitXor"),
+        SyntaxKind::LShiftEqual => Some("LShift"),
+        SyntaxKind::RShiftEqual => Some("RShift"),
+        _ => None,
+    }
+}
+
 fn find_outer_expression(root: &SyntaxNode) -> Option<SyntaxNode> {
     root.descendants().find(|node| {
         is_expression_kind(node.kind())
@@ -1404,4 +1622,48 @@ pub fn lower_expression_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>>
     let kwargs = PyDict::new(py);
     kwargs.set_item("body", body)?;
     Ok(expression_constructor.call((), Some(&kwargs))?.unbind())
+}
+
+pub fn lower_assignment_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
+    let parsed = parse(source);
+    if parsed.has_errors() {
+        let message = parsed
+            .diagnostics()
+            .first()
+            .map(|diagnostic| diagnostic.message.clone())
+            .unwrap_or_else(|| "invalid assignment".to_string());
+        return Err(PySyntaxError::new_err(message));
+    }
+
+    let root = parsed.syntax();
+    let statement = root
+        .descendants()
+        .find(|node| {
+            matches!(
+                node.kind(),
+                SyntaxKind::AssignStmt | SyntaxKind::AugAssignStmt | SyntaxKind::AnnAssignStmt
+            )
+        })
+        .ok_or_else(|| PySyntaxError::new_err("missing assignment statement"))?;
+
+    let mut conversion = AstConversion::new(py, source)?;
+    let lowered = match statement.kind() {
+        SyntaxKind::AssignStmt | SyntaxKind::AugAssignStmt => {
+            conversion.lower_expression(&statement)?
+        }
+        SyntaxKind::AnnAssignStmt => {
+            return Err(PySyntaxError::new_err(
+                "annotated assignment lowering is not in this slice",
+            ));
+        }
+        _ => unreachable!(),
+    };
+
+    let body = PyList::new(py, [lowered])?;
+    let type_ignores = PyList::empty(py);
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("body", body)?;
+    kwargs.set_item("type_ignores", type_ignores)?;
+    let module = conversion.ast.getattr("Module")?;
+    Ok(module.call((), Some(&kwargs))?.unbind())
 }

@@ -253,9 +253,60 @@ impl<'a> Parser<'a> {
         self.parse_assignment_or_expression();
     }
 
+    fn assignment_target_has_comma(&self) -> bool {
+        if matches!(self.current_kind(), Some(SyntaxKind::LParen)) {
+            return false;
+        }
+        for token in &self.lex.tokens[self.index..] {
+            match token.kind {
+                TokenKind::Punctuation(",") => return true,
+                TokenKind::Punctuation(":")
+                | TokenKind::Operator("=")
+                | TokenKind::Operator("+=")
+                | TokenKind::Operator("-=")
+                | TokenKind::Operator("*=")
+                | TokenKind::Operator("/=")
+                | TokenKind::Operator("//=")
+                | TokenKind::Operator("%=")
+                | TokenKind::Operator("@=")
+                | TokenKind::Operator("&=")
+                | TokenKind::Operator("|=")
+                | TokenKind::Operator("^=")
+                | TokenKind::Operator("<<=")
+                | TokenKind::Operator(">>=")
+                | TokenKind::Operator("**=") => break,
+                TokenKind::Newline => break,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn parse_assignment_target_sequence(&mut self, checkpoint: rowan::Checkpoint) {
+        loop {
+            let before = self.index;
+            let _ = self.parse_expression(0);
+            if self.index == before {
+                self.bump();
+            }
+            if matches!(self.current_kind(), Some(SyntaxKind::Comma)) {
+                self.bump();
+                continue;
+            }
+            break;
+        }
+        self.start_node_at(checkpoint, SyntaxKind::TupleExpr);
+        self.finish_node();
+        self.start_node_at(checkpoint, SyntaxKind::Target);
+        self.finish_node();
+    }
+
     fn parse_assignment_or_expression(&mut self) {
         let checkpoint = self.builder.checkpoint();
-        if !self.parse_expression(0) {
+        let tuple_target = self.assignment_target_has_comma();
+        if tuple_target {
+            self.parse_assignment_target_sequence(checkpoint);
+        } else if !self.parse_expression(0) {
             self.start_node_at(checkpoint, SyntaxKind::ErrorNode);
             if !matches!(
                 self.current_kind(),
@@ -268,11 +319,17 @@ impl<'a> Parser<'a> {
         }
 
         if matches!(self.current_kind(), Some(SyntaxKind::Equal)) {
+            if !tuple_target {
+                self.start_node_at(checkpoint, SyntaxKind::Target);
+                self.finish_node();
+            }
             self.start_node_at(checkpoint, SyntaxKind::AssignStmt);
             self.bump();
             let _ = self.parse_expression(0);
             self.finish_node();
         } else if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
+            self.start_node_at(checkpoint, SyntaxKind::Target);
+            self.finish_node();
             self.start_node_at(checkpoint, SyntaxKind::AnnAssignStmt);
             self.bump();
             let _ = self.parse_expression(0);
@@ -299,6 +356,8 @@ impl<'a> Parser<'a> {
                     | SyntaxKind::StarStarEqual
             )
         ) {
+            self.start_node_at(checkpoint, SyntaxKind::Target);
+            self.finish_node();
             self.start_node_at(checkpoint, SyntaxKind::AugAssignStmt);
             self.bump();
             let _ = self.parse_expression(0);
