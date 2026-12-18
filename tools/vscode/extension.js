@@ -123,15 +123,17 @@ async function startServer(context, executable, extraEnvironment, trace) {
 
 async function restartServer(context, executable, extraEnvironment, trace) {
     restartPromise = lifecycle.coalesceRestart(async () => {
-    const generation = lifecycle.generation;
-    if (languageClient) {
-        lifecycle.generation += 1;
-        stopPromise = stopCurrentClient(generation);
-        await stopPromise;
-        stopPromise = null;
-    }
-    lifecycle.markStopped(lifecycle.generation);
-    await startServer(context, executable, extraEnvironment, trace);
+        const generation = lifecycle.generation;
+        if (languageClient) {
+            if (!lifecycle.beginStop(generation)) {
+                return;
+            }
+            stopPromise = stopCurrentClient(generation);
+            await stopPromise;
+            stopPromise = null;
+        }
+        lifecycle.markStopped(generation);
+        await startServer(context, executable, extraEnvironment, trace);
     });
     try {
         await restartPromise;
@@ -176,12 +178,9 @@ function activate(context) {
         dispose: () => {
             if (languageClient) {
                 const client = languageClient;
-                lifecycle.generation += 1;
-                lifecycle.state = "stopping";
-                Promise.resolve(client.stop()).finally(() => {
-                    languageClient = null;
-                    lifecycle.state = "stopped";
-                });
+                const generation = lifecycle.generation;
+                lifecycle.beginStop(generation);
+                Promise.resolve(stopCurrentClient(generation));
             }
         }
     });
@@ -191,8 +190,9 @@ function activate(context) {
 
 function deactivate() {
     if (languageClient) {
-        lifecycle.generation += 1;
-        return languageClient.stop();
+        const generation = lifecycle.generation;
+        lifecycle.beginStop(generation);
+        return stopCurrentClient(generation);
     }
     return undefined;
 }

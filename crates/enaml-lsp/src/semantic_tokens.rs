@@ -335,7 +335,10 @@ pub fn full_semantic_tokens(snapshot: &DocumentSnapshot) -> SemanticTokens {
 #[cfg(test)]
 mod tests {
     use super::{full_semantic_tokens, semantic_tokens_legend};
+    use crate::diagnostics::diagnostics_for_snapshot;
     use crate::snapshot::DocumentSnapshot;
+    use std::process::Command;
+    use std::time::Instant;
 
     fn decode(snapshot: &DocumentSnapshot) -> Vec<(u32, u32, u32, u32, u32)> {
         let tokens = full_semantic_tokens(snapshot);
@@ -407,5 +410,87 @@ mod tests {
         );
         let tokens = full_semantic_tokens(&snapshot);
         assert!(!tokens.data.is_empty());
+    }
+
+    #[test]
+    fn milestone0_performance_gate_for_one_mib_document() {
+        let mut source = String::from("enamldef LargeView(Window):\n");
+        source.push_str("    #");
+        while source.len() < 1024 * 1024 {
+            source.push('#');
+        }
+        source.push_str("    text <<\n");
+        assert!(source.len() >= 1024 * 1024);
+
+        let mut open_to_diagnostic_times = Vec::new();
+        let mut parse_times = Vec::new();
+        let mut token_times = Vec::new();
+        for _ in 0..3 {
+            let started = Instant::now();
+            let snapshot = DocumentSnapshot::new(
+                "file:///tmp/Large.enaml",
+                1,
+                source.clone(),
+            );
+            let parse_elapsed = started.elapsed();
+            parse_times.push(parse_elapsed);
+
+            let started = Instant::now();
+            let _diagnostics = diagnostics_for_snapshot(&snapshot);
+            open_to_diagnostic_times.push(parse_elapsed + started.elapsed());
+
+            let started = Instant::now();
+            let tokens = full_semantic_tokens(&snapshot);
+            token_times.push(started.elapsed());
+            assert!(!tokens.data.is_empty());
+        }
+
+        open_to_diagnostic_times.sort();
+        parse_times.sort();
+        token_times.sort();
+        let open_to_diagnostic_median =
+            open_to_diagnostic_times[open_to_diagnostic_times.len() / 2];
+        let open_to_diagnostic_tail = open_to_diagnostic_times
+            [(open_to_diagnostic_times.len() * 95 / 100)
+                .min(open_to_diagnostic_times.len() - 1)];
+        let parse_median = parse_times[parse_times.len() / 2];
+        let parse_tail = parse_times[(parse_times.len() * 95 / 100).min(parse_times.len() - 1)];
+        let token_median = token_times[token_times.len() / 2];
+        let token_tail = token_times[(token_times.len() * 95 / 100).min(token_times.len() - 1)];
+
+        let rustc_version = Command::new("rustc")
+            .arg("--version")
+            .output()
+            .ok()
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .unwrap_or_else(|| "unknown".to_string());
+        let build_profile = if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        };
+        eprintln!(
+            "M0 benchmark: os={} arch={} rustc={} profile={} source={} bytes open_to_diagnostic_median={:?} open_to_diagnostic_tail={:?} parse_median={:?} parse_tail={:?} token_median={:?} token_tail={:?}",
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            rustc_version.trim(),
+            build_profile,
+            source.len(),
+            open_to_diagnostic_median,
+            open_to_diagnostic_tail,
+            parse_median,
+            parse_tail,
+            token_median,
+            token_tail,
+        );
+        assert!(
+            open_to_diagnostic_median.as_millis() < 500
+                && open_to_diagnostic_tail.as_millis() < 500,
+            "open-to-diagnostic gate exceeded: median={open_to_diagnostic_median:?} tail={open_to_diagnostic_tail:?}"
+        );
+        assert!(
+            token_median.as_millis() < 150 && token_tail.as_millis() < 150,
+            "semantic-token gate exceeded: median={token_median:?} tail={token_tail:?}"
+        );
     }
 }

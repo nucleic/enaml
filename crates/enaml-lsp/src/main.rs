@@ -1,4 +1,6 @@
 use std::env;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 #[tokio::main]
 async fn main() {
@@ -14,9 +16,20 @@ async fn main() {
 
     let stdin = tokio::io::stdin();
     let stdout = tokio::io::stdout();
-    let (service, socket) = tower_lsp::LspService::new(enaml_lsp::ProtocolServer::new);
+    let shutdown_received = Arc::new(AtomicBool::new(false));
+    let backend_shutdown = Arc::clone(&shutdown_received);
+    let (service, socket) = tower_lsp::LspService::new(move |client| {
+        enaml_lsp::ProtocolServer::with_shutdown_state(
+            client,
+            Arc::clone(&backend_shutdown),
+        )
+    });
     tower_lsp::Server::new(stdin, stdout, socket)
         .concurrency_level(4)
         .serve(service)
         .await;
+    if shutdown_received.load(std::sync::atomic::Ordering::SeqCst) {
+        std::process::exit(0);
+    }
+    std::process::exit(1);
 }

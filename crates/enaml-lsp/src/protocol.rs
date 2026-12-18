@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::sync::RwLock;
 use tower_lsp::jsonrpc::Result;
@@ -19,12 +20,21 @@ use crate::semantic_tokens::{full_semantic_tokens, semantic_tokens_legend};
 pub struct ProtocolServer {
     client: Client,
     documents: Arc<RwLock<DocumentStore>>,
+    shutdown_received: Arc<AtomicBool>,
 }
 impl ProtocolServer {
     pub fn new(client: Client) -> Self {
+        Self::with_shutdown_state(client, Arc::new(AtomicBool::new(false)))
+    }
+
+    pub fn with_shutdown_state(
+        client: Client,
+        shutdown_received: Arc<AtomicBool>,
+    ) -> Self {
         Self {
             client,
             documents: Arc::new(RwLock::new(DocumentStore::new())),
+            shutdown_received,
         }
     }
 
@@ -82,6 +92,7 @@ impl LanguageServer for ProtocolServer {
     }
 
     async fn shutdown(&self) -> Result<()> {
+        self.shutdown_received.store(true, Ordering::SeqCst);
         Ok(())
     }
 
@@ -134,6 +145,8 @@ impl LanguageServer for ProtocolServer {
 
 #[cfg(test)]
 mod tower_lsp_tests {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
     use serde_json::json;
     use tower::ServiceExt;
     use tower::Service;
@@ -165,12 +178,17 @@ mod tower_lsp_tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn tower_lsp_shutdown_then_exit_obeys_service_lifecycle() {
-        let (mut service, _) = LspService::new(ProtocolServer::new);
+        let shutdown_received = Arc::new(AtomicBool::new(false));
+        let state = Arc::clone(&shutdown_received);
+        let (mut service, _) = LspService::new(move |client| {
+            ProtocolServer::with_shutdown_state(client, Arc::clone(&state))
+        });
         let initialize = initialize_request(1);
         let _ = service.ready().await.unwrap().call(initialize).await;
 
         let shutdown = Request::build("shutdown").id(2).finish();
         let _ = service.ready().await.unwrap().call(shutdown.clone()).await;
+        assert!(shutdown_received.load(std::sync::atomic::Ordering::SeqCst));
         let duplicate = service.ready().await.unwrap().call(shutdown).await;
         assert!(matches!(duplicate, Ok(Some(response)) if response.error().is_some()));
 

@@ -191,7 +191,7 @@ def test_milestone0_subprocess_smoke():
 
     send_frame(
         process.stdin,
-        {"jsonrpc": "2.0", "id": 4, "method": "shutdown", "params": None},
+        {"jsonrpc": "2.0", "id": 4, "method": "shutdown"},
     )
     shutdown = read_frame(process.stdout)
     assert shutdown["id"] == 4
@@ -202,8 +202,8 @@ def test_milestone0_subprocess_smoke():
     process.stdin.close()
     process.wait(timeout=10)
 
-    assert process.returncode == 0
     stderr = process.stderr.read()
+    assert process.returncode == 0, stderr
     assert stderr == b""
 
     diagnostics = [
@@ -211,7 +211,19 @@ def test_milestone0_subprocess_smoke():
         if frame.get("method") == "textDocument/publishDiagnostics"
     ]
     assert diagnostics, frames
-    assert diagnostics[0]["params"]["diagnostics"]
+    assert diagnostics[0]["params"]["version"] == 1
+    assert diagnostics[0]["params"]["diagnostics"] == [
+        {
+            "range": {
+                "start": {"line": 5, "character": 0},
+                "end": {"line": 5, "character": 0},
+            },
+            "severity": 1,
+            "code": "MissingToken",
+            "source": "enaml",
+            "message": "expected an indented block",
+        }
+    ]
     assert diagnostics[-1]["params"]["diagnostics"] == []
 
     semantic_responses = [
@@ -219,6 +231,70 @@ def test_milestone0_subprocess_smoke():
         if frame.get("id") in (2, 3)
     ]
     assert len(semantic_responses) == 2
-    assert all(
-        response["result"]["data"] for response in semantic_responses
+    assert semantic_responses[0]["result"]["data"] == [
+        0, 0, 8, 3, 0, 0, 9, 10, 7, 1, 0, 11, 6, 7, 1,
+        1, 4, 4, 3, 0, 0, 5, 5, 9, 1, 1, 4, 5, 10, 1,
+        1, 13, 2, 5, 0, 1, 4, 6, 10, 1,
+    ]
+    assert semantic_responses[1]["result"]["data"] == [
+        0, 0, 8, 3, 0, 0, 9, 10, 7, 1, 0, 11, 6, 7, 1,
+        1, 4, 4, 3, 0, 0, 5, 5, 9, 1, 1, 4, 5, 10, 1,
+        1, 13, 2, 5, 0, 0, 3, 7, 1, 0, 1, 4, 6, 10, 1,
+        1, 8, 4, 4, 0,
+    ]
+
+
+def test_milestone0_exit_before_shutdown_is_nonzero():
+    assert EXE.is_file()
+    process = subprocess.Popen(
+        [str(EXE)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
     )
+    send_frame(
+        process.stdin,
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "processId": None,
+                "rootUri": None,
+                "workspaceFolders": None,
+                "capabilities": {},
+            },
+        },
+    )
+    assert read_frame(process.stdout)["id"] == 1
+    send_frame(
+        process.stdin,
+        {"jsonrpc": "2.0", "method": "exit", "params": None},
+    )
+    process.stdin.close()
+    assert process.wait(timeout=10) == 1
+    assert process.stderr.read() == b""
+
+
+def test_milestone0_malformed_executable_framing_terminates():
+    malformed_payloads = (
+        b"Content-Length: nope\r\n\r\n{}",
+        b"Content-Type: application/json\r\n\r\n{}",
+        b"Content-Length: 100\r\n\r\n{}",
+    )
+    for payload in malformed_payloads:
+        process = subprocess.Popen(
+            [str(EXE)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        process.stdin.write(payload)
+        process.stdin.close()
+        assert process.wait(timeout=10) in (0, 1)
+        response = read_frame(process.stdout)
+        assert response == {
+            "jsonrpc": "2.0",
+            "error": {"code": -32700, "message": "Parse error"},
+            "id": None,
+        }

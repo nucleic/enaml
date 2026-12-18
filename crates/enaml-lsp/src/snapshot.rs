@@ -158,4 +158,37 @@ mod tests {
         assert!(snapshot.parse().has_errors());
         assert_eq!(snapshot.diagnostics().len(), snapshot.parse().diagnostics().len());
     }
+
+    #[test]
+    fn bom_pep263_unicode_and_crlf_inputs_round_trip() {
+        let bom_utf8 = [
+            0xef, 0xbb, 0xbf,
+            b'e', b'n', b'a', b'm', b'l', b'd', b'e', b'f', b' ',
+            b'M', b'a', b'i', b'n', b'(', b'W', b'i', b'n', b'd', b'o', b'w', b')',
+            b':', b'\r', b'\n',
+            b' ', b' ', b'a', b't', b't', b'r', b' ',
+            b't', b'i', b't', b'l', b'e', b':',
+            b' ', b'\"',
+            0xf0, 0x9f, 0x98, 0x80,
+            b'\"', b'\r', b'\n',
+        ];
+        let snapshot = DocumentSnapshot::from_bytes(
+            "file:///tmp/bom.enaml",
+            10,
+            &bom_utf8,
+        )
+        .unwrap();
+        assert!(snapshot.text().starts_with("enamldef"));
+        assert!(snapshot.text().contains('\r'));
+        assert!(snapshot.text().contains('\n'));
+
+        let pep263 = b"# -*- coding: latin-1 -*-\ntext = \"caf\xe9\"\n";
+        let snapshot = DocumentSnapshot::from_bytes(
+            "file:///tmp/pep263.enaml",
+            11,
+            pep263,
+        )
+        .unwrap();
+        assert!(snapshot.text().contains("café"));
+    }
 }
