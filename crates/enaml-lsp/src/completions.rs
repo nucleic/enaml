@@ -5,7 +5,126 @@ use crate::{
     parent_matching::{ParentMatchStatus, aggregate_parent_requirements},
     parent_scope::infer_parent_scope_contracts,
     snapshot::DocumentSnapshot,
+    ExportKind, ProjectIndex,
 };
+
+fn completion_prefix(text: &str, position: LspPosition) -> String {
+    let Some(line) = text.split_inclusive('\n').nth(position.line as usize) else {
+        return String::new();
+    };
+    let line = line.trim_end_matches(['\r', '\n']);
+    let character = position.character as usize;
+    let byte_index = line
+        .char_indices()
+        .nth(character)
+        .map(|(index, _)| index)
+        .unwrap_or(line.len());
+    line[..byte_index.min(line.len())]
+        .chars()
+        .rev()
+        .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect()
+}
+
+fn export_completion_kind(kind: ExportKind) -> CompletionItemKind {
+    match kind {
+        ExportKind::EnamlDef
+        | ExportKind::PythonClass => CompletionItemKind::CLASS,
+        ExportKind::Template
+        | ExportKind::PythonFunction => CompletionItemKind::FUNCTION,
+        ExportKind::Import => CompletionItemKind::MODULE,
+        ExportKind::Assignment => CompletionItemKind::VARIABLE,
+    }
+}
+
+pub fn completion_items_for_project(
+    snapshot: &DocumentSnapshot,
+    position: LspPosition,
+    index: &ProjectIndex,
+) -> Vec<CompletionItem> {
+    let mut items = completion_items_for_position(snapshot, position);
+    let prefix = completion_prefix(snapshot.text(), position);
+
+    for (path, file) in index.entries() {
+        for export in &file.exports {
+            if export.name.starts_with(&prefix) {
+                let container = std::path::Path::new(path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(path);
+                items.push(CompletionItem {
+                    label: export.name.clone(),
+                    kind: Some(export_completion_kind(export.kind)),
+                    detail: Some(format!("project export in {container}")),
+                    insert_text: Some(export.name.clone()),
+                    ..CompletionItem::default()
+                });
+            }
+        }
+    }
+
+    for line in snapshot.text().lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("import ") {
+            for imported in rest.split(',') {
+                let imported = imported.trim();
+                let label = imported
+                    .split('.')
+                    .next()
+                    .unwrap_or(imported);
+                if label.starts_with(&prefix) {
+                    items.push(CompletionItem {
+                        label: label.to_string(),
+                        kind: Some(CompletionItemKind::MODULE),
+                        detail: Some(format!("import {imported}")),
+                        insert_text: Some(label.to_string()),
+                        ..CompletionItem::default()
+                    });
+                }
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("from ") {
+            if let Some((module, imports)) = rest.split_once(" import ") {
+                for imported in imports.split(',') {
+                    let imported = imported.trim();
+                    let mut parts = imported.split_whitespace();
+                    let original = parts.next().unwrap_or("");
+                    let alias = if parts.next() == Some("as") {
+                        parts.next()
+                    } else {
+                        None
+                    };
+                    let label = alias.unwrap_or(original);
+                    if label.starts_with(&prefix) {
+                        items.push(CompletionItem {
+                            label: label.to_string(),
+                            kind: Some(CompletionItemKind::VARIABLE),
+                            detail: Some(format!(
+                                "from {} import {}",
+                                module.trim(),
+                                original
+                            )),
+                            insert_text: Some(label.to_string()),
+                            ..CompletionItem::default()
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    items.sort_by(|left, right| {
+        (&left.label, &left.detail)
+            .cmp(&(&right.label, &right.detail))
+    });
+    items.dedup_by(|left, right| {
+        left.label == right.label
+            && left.insert_text == right.insert_text
+    });
+    items
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SyntacticContext {
@@ -184,41 +303,35 @@ pub fn completion_items_for_position(
     position: LspPosition,
 ) -> Vec<CompletionItem> {
     let index = snapshot.line_index();
-    let Ok(offset) = index.position_to_offset(crate::Position {
+    let offset = index.position_to_offset(crate::Position {
         line: position.line,
         character: position.character,
-    }) else {
-        return Vec::new();
-    };
+    }).ok();
     let table = snapshot.analysis().symbol_table();
-    let Some(mut scope) = table.scope_at_offset(offset) else {
-        return Vec::new();
-    };
-
     let mut names = std::collections::HashMap::new();
-    loop {
-        for symbol in table.symbols_in_scope(scope) {
-            if u32::from(symbol.declaration.start()) <= u32::try_from(offset).unwrap_or(u32::MAX) {
-                names
-                    .entry(symbol.name.clone())
-                    .or_insert((symbol.kind, None::<String>));
+    if let Some(offset) = offset
+        && let Some(mut scope) = table.scope_at_offset(offset)
+    {
+        loop {
+            for symbol in table.symbols_in_scope(scope) {
+                if u32::from(symbol.declaration.start()) <= u32::try_from(offset).unwrap_or(u32::MAX) {
+                    names.entry(symbol.name.clone())
+                        .or_insert((symbol.kind, None::<String>));
+                }
             }
+            let Some(parent) = table.scopes[scope].parent else {
+                break;
+            };
+            scope = parent;
         }
-        let Some(parent) = table.scopes[scope].parent else {
-            break;
-        };
-        scope = parent;
-    }
-
-    let contracts = infer_parent_scope_contracts(snapshot);
-    let parent_aggregates = aggregate_parent_requirements(snapshot);
-    for contract in contracts {
-        let owner_start = u32::from(contract.owner.start()) as usize;
-        let owner_end = u32::from(contract.owner.end()) as usize;
-        if owner_start <= offset && offset <= owner_end {
-            for requirement in contract.requirements {
-                let offset_u32 = u32::try_from(offset).unwrap_or(u32::MAX);
-                let detail = match parent_aggregates
+        let parent_aggregates = aggregate_parent_requirements(snapshot);
+        for contract in infer_parent_scope_contracts(snapshot) {
+            let owner_start = u32::from(contract.owner.start()) as usize;
+            let owner_end = u32::from(contract.owner.end()) as usize;
+            if owner_start <= offset && offset <= owner_end {
+                for requirement in contract.requirements {
+                    let offset_u32 = u32::try_from(offset).unwrap_or(u32::MAX);
+                    let detail = match parent_aggregates
                     .iter()
                     .find(|aggregate| {
                         aggregate.name == requirement.name
@@ -256,13 +369,17 @@ pub fn completion_items_for_position(
                     }
                     None => Some("unsatisfied parent requirement".to_string()),
                 };
-                names
-                    .entry(requirement.name)
-                    .or_insert((PythonSymbolKind::EnamlAttr, detail));
+                    names
+                        .entry(requirement.name)
+                        .or_insert((PythonSymbolKind::EnamlAttr, detail));
+                }
             }
         }
     }
-    for (name, kind) in table.intrinsic_names_at_offset(offset) {
+    for (name, kind) in offset
+        .map(|offset| table.intrinsic_names_at_offset(offset))
+        .unwrap_or_default()
+    {
         let completion_kind = match kind {
             crate::NameResolutionKind::ImplicitSelf => PythonSymbolKind::EnamlChild,
             crate::NameResolutionKind::NotificationChange => PythonSymbolKind::Argument,
@@ -274,15 +391,20 @@ pub fn completion_items_for_position(
         ));
     }
 
-    let text = snapshot.text();
-    let prefix = text[..offset]
-        .chars()
-        .rev()
-        .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
-        .collect::<String>()
-        .chars()
-        .rev()
-        .collect::<String>();
+    let prefix = if let Some(offset) = offset
+        && offset <= snapshot.text().len()
+    {
+        snapshot.text()[..offset]
+            .chars()
+            .rev()
+            .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect::<String>()
+    } else {
+        completion_prefix(snapshot.text(), position)
+    };
 
     let mut items = names
         .into_iter()
@@ -399,11 +521,7 @@ print(resource)
         let snapshot = DocumentSnapshot::new(
             "file:///tmp/Main.enaml",
             4,
-            r#"enamldef MainWindow(Window):
-    text <<
-    Label:
-        
-"#,
+            "enamldef MainWindow(Window):\n    text <<\n    Label:\n        \n",
         );
 
         let module = completion_items(
@@ -416,7 +534,7 @@ print(resource)
 
         let enaml_body = completion_items(
             &snapshot,
-            Position::new(1, 4),
+            Position::new(1, 11),
         );
         assert!(enaml_body.iter().any(|item| item.label == "<<"));
 
@@ -443,5 +561,45 @@ print(resource)
         );
         assert!(template.iter().any(|item| item.label == "attr"));
         assert!(template.iter().any(|item| item.label == "pass"));
+    }
+
+    #[test]
+    fn project_completion_includes_closed_exports_and_aliases() {
+        let root = std::env::temp_dir().join(format!(
+            "enaml-lsp-completion-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let model = root.join("model.py");
+        std::fs::write(
+            &model,
+            "class Person:\n    pass\n",
+        )
+        .unwrap();
+        let view = root.join("view.enaml");
+        std::fs::write(
+            &view,
+            "from model import Person as Human\n",
+        )
+        .unwrap();
+
+        let mut index = crate::ProjectIndex::new();
+        index.reindex_paths(&[model.clone(), view.clone()]);
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            6,
+            "from model import Person as Human\n\nenamldef Main(Window):\n    H",
+        );
+        let items = super::completion_items_for_project(
+            &snapshot,
+            Position::new(3, 5),
+            &index,
+        );
+
+        assert!(items.iter().any(|item| item.label == "Human"));
+        assert!(items.iter().all(|item| item.insert_text.is_some()));
+
+        let _ = std::fs::remove_dir_all(root);
     }
 }
