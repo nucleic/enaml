@@ -8,6 +8,7 @@ use crate::{
     LineIndex, PythonSymbolKind,
     parent_matching::{ParentMatchStatus, aggregate_parent_requirements},
     snapshot::DocumentSnapshot,
+    metadata_for_snapshot,
 };
 
 fn lsp_range(index: &LineIndex, range: TextRange) -> Option<LspRange> {
@@ -102,6 +103,33 @@ pub fn hover_for_position(snapshot: &DocumentSnapshot, position: LspPosition) ->
         })
         .ok()? as u32;
     let root = snapshot.parse().syntax();
+    if let Some(token) = snapshot
+        .analysis()
+        .tokens()
+        .iter()
+        .find(|token| {
+            matches!(
+                token.kind,
+                SyntaxKind::LShift | SyntaxKind::RShift | SyntaxKind::Walrus | SyntaxKind::Equal
+            ) && u32::from(token.range.start()) <= offset
+                && offset <= u32::from(token.range.end())
+        })
+    {
+        let operator_text = match token.text.as_str() {
+            "<<" => "One-way binding: the RHS is evaluated reactively.",
+            ">>" => "Notification binding: notify downstream consumers of updates.",
+            ":=" => "Two-way binding: read and write updates between both sides.",
+            "=" => "Enaml assignment or named binding.",
+            text => text,
+        };
+        return Some(Hover {
+            contents: HoverContents::Markup(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value: format!("**Binding operator**\n\n{operator_text}"),
+            }),
+            range: lsp_range(&index, token.range),
+        });
+    }
 
     let mut token_range = None;
     let mut name = None;
@@ -189,6 +217,22 @@ pub fn hover_for_position(snapshot: &DocumentSnapshot, position: LspPosition) ->
             ),
             None => format!("**`{}`** — {}", symbol.name, symbol_kind_label(symbol.kind)),
         });
+        if let Some(metadata) = metadata_for_snapshot(snapshot)
+            .into_iter()
+            .find(|metadata| metadata.name == symbol.name)
+        {
+            if let Some(current) = text.as_mut() {
+                if let Some(type_name) = metadata.type_name {
+                    current.push_str(&format!("\n\nType: `{type_name}`"));
+                }
+                if let Some(default) = metadata.default {
+                    current.push_str(&format!("\n\nDefault: `{default}`"));
+                }
+                if metadata.read_only {
+                    current.push_str("\n\nRead-only");
+                }
+            }
+        }
     }
 
     for aggregate in aggregate_parent_requirements(snapshot) {
