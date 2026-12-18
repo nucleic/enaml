@@ -3,3 +3,7 @@ name = "enaml-lsp"
 version = "0.1.0"
 edition = "2024"
 publish = false
+
+[dependencies]
+enaml-lexer = { path = "../enaml-lexer" }
+enaml-parser = { path = "../enaml-parser" }
