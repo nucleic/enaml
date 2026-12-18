@@ -1282,6 +1282,59 @@ mod tower_lsp_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_cancel_request_without_a_document_mutation() {
+        let barrier = Arc::new(AnalysisBarrier::new());
+        let barrier_for_server = Arc::clone(&barrier);
+        let (mut service, _) = LspService::new(move |client| {
+            let mut server = ProtocolServer::new(client);
+            server.set_analysis_barrier(Arc::clone(&barrier_for_server));
+            server
+        });
+        let _ = service
+            .ready()
+            .await
+            .unwrap()
+            .call(initialize_request(1))
+            .await;
+        let open = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/PureCancel.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": "enamldef Main(Window):\n    pass\n"
+                }
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(open).await;
+
+        barrier.enable();
+        let held = Request::build("textDocument/semanticTokens/full")
+            .params(json!({"textDocument":{"uri":"file:///tmp/PureCancel.enaml"}}))
+            .id(2)
+            .finish();
+        let held_future = service.ready().await.unwrap().call(held);
+        let held_task = tokio::spawn(held_future);
+        barrier.wait_entered().await;
+
+        let cancel = Request::build("$/cancelRequest")
+            .params(json!({"id":2}))
+            .finish();
+        let _ = service.ready().await.unwrap().call(cancel).await;
+        barrier.disable();
+        barrier.release();
+
+        let response = held_task.await.unwrap();
+        assert!(matches!(
+            response,
+            Ok(Some(response))
+                if response.error().is_some_and(|error| {
+                    error.code == tower_lsp::jsonrpc::ErrorCode::RequestCancelled
+                })
+        ));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn tower_lsp_shutdown_then_exit_obeys_service_lifecycle() {
         let shutdown_received = Arc::new(AtomicBool::new(false));
         let state = Arc::clone(&shutdown_received);
