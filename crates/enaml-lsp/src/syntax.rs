@@ -1,7 +1,7 @@
 use enaml_parser::Parse;
 use enaml_syntax::{
-    AliasExpr, AstNode, AsyncFunctionDef, Binding, ChildDef, ConstExpr, DeclFunc, EnamlDef,
-    FunctionDef, StorageExpr, SyntaxKind, SyntaxNode, Template,
+    AliasExpr, AstNode, AsyncFunctionDef, Binding, ChildDef, ClassDef, ConstExpr, DeclFunc,
+    EnamlDef, FunctionDef, StorageExpr, SyntaxKind, SyntaxNode, Template,
 };
 use rowan::{NodeOrToken, TextRange};
 use std::collections::HashSet;
@@ -91,6 +91,11 @@ pub fn direct_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
         }
     }
     if let Some(typed) = AsyncFunctionDef::cast(node.clone()) {
+        if let Some(token) = typed.name() {
+            return Some((token.text().to_string(), token.text_range()));
+        }
+    }
+    if let Some(typed) = ClassDef::cast(node.clone()) {
         if let Some(token) = typed.name() {
             return Some((token.text().to_string(), token.text_range()));
         }
