@@ -172,6 +172,223 @@ impl<'py> AstConversion<'py> {
         }
     }
 
+    fn lower_import_stmt(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let mut words = Vec::new();
+        for element in node.descendants_with_tokens() {
+            if let NodeOrToken::Token(token) = element
+                && !matches!(
+                    token.kind(),
+                    SyntaxKind::Whitespace
+                        | SyntaxKind::Comment
+                        | SyntaxKind::Nl
+                        | SyntaxKind::Newline
+                        | SyntaxKind::Indent
+                        | SyntaxKind::Dedent
+                )
+            {
+                words.push(token.text().to_string());
+            }
+        }
+
+        let first = words.first().map(String::as_str);
+        if first == Some("from") {
+            let mut level = 0usize;
+            let import_index = words.iter().position(|word| word == "import");
+            let import_index =
+                import_index.ok_or_else(|| PySyntaxError::new_err("missing import keyword"))?;
+
+            let module_words = &words[1..import_index];
+            let mut module_start = 0usize;
+            while module_start < module_words.len()
+                && matches!(module_words[module_start].as_str(), "." | "...")
+            {
+                level += if module_words[module_start] == "..." {
+                    3
+                } else {
+                    1
+                };
+                module_start += 1;
+            }
+            let module = module_words[module_start..]
+                .iter()
+                .filter(|word| !matches!(word.as_str(), "." | "..."))
+                .map(|word| word.as_str())
+                .collect::<Vec<_>>()
+                .join(".");
+            let module = if module.is_empty() {
+                None
+            } else {
+                Some(module)
+            };
+
+            let names_words = &words[import_index + 1..];
+            let mut names = Vec::new();
+            let mut index = 0usize;
+            while index < names_words.len() {
+                let name = names_words[index].clone();
+                if name == "*" {
+                    names.push(self.create_alias(node, "*", None)?);
+                    index += 1;
+                    continue;
+                }
+                let mut asname = None;
+                if index + 2 < names_words.len() && names_words[index + 1] == "as" {
+                    asname = Some(names_words[index + 2].clone());
+                    index += 3;
+                } else {
+                    index += 1;
+                }
+                names.push(self.create_alias(node, &name, asname.as_deref())?);
+                if index < names_words.len() && names_words[index] == "," {
+                    index += 1;
+                }
+            }
+            let names = PyList::new(self.py, names)?;
+            let module = match module {
+                Some(name) => name.into_pyobject(self.py)?.into_any(),
+                None => self.py.None().into_bound(self.py),
+            };
+            self.constructor(
+                "ImportFrom",
+                &[
+                    ("module", module),
+                    ("names", names.into_any()),
+                    ("level", level.into_pyobject(self.py)?.into_any()),
+                ],
+                self.semantic_range(node),
+            )
+        } else {
+            let mut start = 0usize;
+            if words.first().map(String::as_str) == Some("lazy") {
+                start = 1;
+            }
+            if words.get(start).map(String::as_str) == Some("import") {
+                start += 1;
+            }
+            let mut names = Vec::new();
+            let mut index = start;
+            while index < words.len() {
+                let mut name = words[index].clone();
+                index += 1;
+                while index < words.len() && words[index] == "." {
+                    index += 1;
+                    if index < words.len() {
+                        name.push('.');
+                        name.push_str(&words[index]);
+                        index += 1;
+                    }
+                }
+                let mut asname = None;
+                if index + 1 < words.len() && words[index] == "as" {
+                    asname = Some(words[index + 1].clone());
+                    index += 2;
+                }
+                names.push(self.create_alias(node, &name, asname.as_deref())?);
+                if index < words.len() && words[index] == "," {
+                    index += 1;
+                }
+            }
+            let names = PyList::new(self.py, names)?;
+            self.constructor(
+                "Import",
+                &[("names", names.into_any())],
+                self.semantic_range(node),
+            )
+        }
+    }
+
+    fn alias_range(&self, node: &SyntaxNode, name: &str, asname: Option<&str>) -> SourceRange {
+        let mut tokens = Vec::new();
+        for element in node.descendants_with_tokens() {
+            if let NodeOrToken::Token(token) = element
+                && !matches!(
+                    token.kind(),
+                    SyntaxKind::Whitespace
+                        | SyntaxKind::Comment
+                        | SyntaxKind::Nl
+                        | SyntaxKind::Newline
+                        | SyntaxKind::Indent
+                        | SyntaxKind::Dedent
+                )
+            {
+                let range = token.text_range();
+                tokens.push((
+                    token.text().to_string(),
+                    u32::from(range.start()) as usize,
+                    u32::from(range.end()) as usize,
+                ));
+            }
+        }
+
+        if name == "*"
+            && let Some((_, start, end)) = tokens.iter().find(|(text, _, _)| text == "*")
+        {
+            return SourceRange {
+                start: self.line_index.position(*start),
+                end: self.line_index.position(*end),
+            };
+        }
+
+        let name_parts: Vec<_> = name.split('.').collect();
+        let mut start = None;
+        let mut end = None;
+        for index in 0..tokens.len() {
+            let mut matched = true;
+            for (offset, part) in name_parts.iter().enumerate() {
+                let token_index = index + offset * 2;
+                if token_index >= tokens.len() || tokens[token_index].0 != **part {
+                    matched = false;
+                    break;
+                }
+                if offset + 1 < name_parts.len()
+                    && (token_index + 1 >= tokens.len() || tokens[token_index + 1].0 != ".")
+                {
+                    matched = false;
+                    break;
+                }
+            }
+            if matched {
+                start = Some(tokens[index].1);
+                let last_index = index + (name_parts.len().saturating_sub(1)) * 2;
+                end = Some(tokens[last_index].2);
+                if let Some(asname) = asname
+                    && let Some(alias_index) = tokens[last_index + 1..]
+                        .iter()
+                        .position(|(text, _, _)| text == asname)
+                {
+                    end = Some(tokens[last_index + 1 + alias_index].2);
+                }
+                break;
+            }
+        }
+
+        match (start, end) {
+            (Some(start), Some(end)) => SourceRange {
+                start: self.line_index.position(start),
+                end: self.line_index.position(end),
+            },
+            _ => self.semantic_range(node),
+        }
+    }
+
+    fn create_alias(
+        &mut self,
+        node: &SyntaxNode,
+        name: &str,
+        asname: Option<&str>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let asname_value = match asname {
+            Some(name) => name.into_pyobject(self.py)?.into_any(),
+            None => self.py.None().into_bound(self.py),
+        };
+        let range = self.alias_range(node, name, asname);
+        let fields = [
+            ("name", name.into_pyobject(self.py)?.into_any()),
+            ("asname", asname_value),
+        ];
+        self.constructor("alias", &fields, range)
+    }
+
     fn lower_name(&self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
         let token = node
             .descendants_with_tokens()
@@ -829,6 +1046,56 @@ impl<'py> AstConversion<'py> {
             &[("value", value), ("ctx", store)],
             self.semantic_range(node),
         )
+    }
+
+    fn lower_ann_assign(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let target_node = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::Target)
+            .ok_or_else(|| PySyntaxError::new_err("missing annotated assignment target"))?;
+        let target = self.lower_target(&target_node)?;
+
+        let expressions: Vec<_> = node
+            .children()
+            .filter(|child| is_expression_kind(child.kind()))
+            .collect();
+        if expressions.is_empty() {
+            return Err(PySyntaxError::new_err(
+                "annotated assignment requires an annotation",
+            ));
+        }
+        let annotation = self.lower_expression(&expressions[0])?;
+
+        let value = if expressions.len() > 1 {
+            Some(self.lower_expression(&expressions[1])?)
+        } else {
+            None
+        };
+
+        let simple = if target_node
+            .children()
+            .next()
+            .is_some_and(|child| child.kind() == SyntaxKind::NameExpr)
+        {
+            1usize
+        } else {
+            0usize
+        };
+
+        let fields: Vec<(&str, Bound<'py, PyAny>)> = vec![
+            ("target", target),
+            ("annotation", annotation),
+            (
+                "value",
+                match value {
+                    Some(value) => value,
+                    None => self.py.None().into_bound(self.py),
+                },
+            ),
+            ("simple", simple.into_pyobject(self.py)?.into_any()),
+        ];
+        let target_range = self.semantic_range(node);
+        self.constructor("AnnAssign", &fields, target_range)
     }
 
     fn lower_assign(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
@@ -1641,7 +1908,10 @@ pub fn lower_assignment_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>>
         .find(|node| {
             matches!(
                 node.kind(),
-                SyntaxKind::AssignStmt | SyntaxKind::AugAssignStmt | SyntaxKind::AnnAssignStmt
+                SyntaxKind::AssignStmt
+                    | SyntaxKind::AugAssignStmt
+                    | SyntaxKind::AnnAssignStmt
+                    | SyntaxKind::ImportStmt
             )
         })
         .ok_or_else(|| PySyntaxError::new_err("missing assignment statement"))?;
@@ -1651,11 +1921,8 @@ pub fn lower_assignment_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>>
         SyntaxKind::AssignStmt | SyntaxKind::AugAssignStmt => {
             conversion.lower_expression(&statement)?
         }
-        SyntaxKind::AnnAssignStmt => {
-            return Err(PySyntaxError::new_err(
-                "annotated assignment lowering is not in this slice",
-            ));
-        }
+        SyntaxKind::AnnAssignStmt => conversion.lower_ann_assign(&statement)?,
+        SyntaxKind::ImportStmt => conversion.lower_import_stmt(&statement)?,
         _ => unreachable!(),
     };
 

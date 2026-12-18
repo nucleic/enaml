@@ -24,32 +24,40 @@ evidence:
   ast_references: []
   version_gates: []
 migration:
-  status: "needs-review"
+  status: "implemented"
   classification:
     suggested: "pratt-special"
-    confirmed: null
+    confirmed: "pratt-special"
   parser:
-    entry: null
+    entry: "parse_assignment_or_expression"
     strategy: "pratt-special"
     binding_power: null
     associativity: null
     expression_context: null
   syntax:
-    nodes: []
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    nodes:
+      - "ANN_ASSIGN_STMT"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "COLON"
+      - "EXPRESSION"
+    follow_tokens:
+      - "NEWLINE"
+      - "EQUAL"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
-    route: "no-ast"
-    reviewed: false
+    route: "direct-python-ast"
+    reviewed: true
   tests:
-    valid_fixtures: []
-    invalid_fixtures: []
-    round_trip: false
-    precedence: false
+    valid_fixtures:
+      - "tests/core/parser/valid/python/assignment/annotated_assignment.py"
+      - "tests/core/parser/test_rust_ast_assignment_import.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/assignments/targets/ann_assign_target.py"
+    round_trip: true
+    precedence: true
     version_gate: false
   review:
     owner: null
