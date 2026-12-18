@@ -727,7 +727,7 @@ impl<'a> Parser<'a> {
                 if is_yield {
                     let checkpoint = self.builder.checkpoint();
                     self.bump();
-                    if self.keyword_text_at_current() == Some("from") {
+                    if self.current().is_some_and(|token| token.text == "from") {
                         self.start_node_at(checkpoint, SyntaxKind::YieldFromExpr);
                         self.bump();
                         if !self.parse_expression(0) {
@@ -1177,11 +1177,18 @@ impl<'a> Parser<'a> {
     fn parse_braced(&mut self, checkpoint: rowan::Checkpoint) -> bool {
         let dict = self.brace_is_dict();
         let is_comp = self.contains_clauses_before(SyntaxKind::RBrace);
+        let empty = self
+            .lex
+            .tokens
+            .get(self.index + 1)
+            .is_some_and(|token| matches!(token.kind, TokenKind::Punctuation("}")));
         let kind = if is_comp && dict {
             SyntaxKind::DictComp
         } else if is_comp {
             SyntaxKind::SetComp
         } else if dict {
+            SyntaxKind::DictExpr
+        } else if empty {
             SyntaxKind::DictExpr
         } else {
             SyntaxKind::SetExpr
@@ -1495,6 +1502,7 @@ fn map_token_kind(kind: TokenKind<'_>) -> SyntaxKind {
         TokenKind::Operator(text) => match text {
             "+" => SyntaxKind::Plus,
             "-" => SyntaxKind::Minus,
+            "!" => SyntaxKind::Bang,
             "*" => SyntaxKind::Star,
             "**" => SyntaxKind::StarStar,
             "/" => SyntaxKind::Slash,

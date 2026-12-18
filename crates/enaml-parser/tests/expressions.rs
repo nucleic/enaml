@@ -176,6 +176,8 @@ fn yield_and_fstring_rowan_shapes() {
         "yield from a",
         "f'{a * x()}'",
         "f'{expr:.3}'",
+        "f'{expr!r}'",
+        "f'{x:{y}{z}}'",
     ] {
         let parsed = parse_expression(source);
         println!("{source:?}\n{}", parsed.dump());

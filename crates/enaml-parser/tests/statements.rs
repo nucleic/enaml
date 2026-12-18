@@ -96,6 +96,7 @@ fn compound_statements_have_typed_nodes() {
         "for i, j in items:\n    pass\nelse:\n    pass\n",
     ] {
         let parsed = parse(source);
+        println!("{source}\n{}", parsed.dump());
         assert_eq!(parsed.text(), source, "{}", parsed.dump());
         assert!(
             !parsed.has_errors(),

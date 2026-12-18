@@ -517,10 +517,25 @@ impl<'a> Parser<'a> {
         let checkpoint = self.builder.checkpoint();
         if self.assignment_target_has_comma() {
             loop {
-                if matches!(
+                if matches!(self.current_kind(), Some(SyntaxKind::Star)) {
+                    self.start_node(SyntaxKind::StarredExpr);
+                    self.bump();
+                    if matches!(
+                        self.current_kind(),
+                        Some(SyntaxKind::Ident | SyntaxKind::Keyword)
+                    ) {
+                        self.start_node(SyntaxKind::NameExpr);
+                        self.bump();
+                        self.finish_node();
+                    }
+                    self.finish_node();
+                } else if matches!(self.current_kind(), Some(SyntaxKind::LParen)) {
+                    let _ = self.parse_expression(0);
+                } else if matches!(
                     self.current_kind(),
                     Some(SyntaxKind::Ident | SyntaxKind::Keyword)
-                ) {
+                ) && self.word_text() != Some("in")
+                {
                     self.start_node(SyntaxKind::NameExpr);
                     self.bump();
                     self.finish_node();
@@ -785,6 +800,20 @@ impl<'a> Parser<'a> {
         self.bump();
         let subject_checkpoint = self.builder.checkpoint();
         let _ = self.parse_expression(0);
+        if matches!(self.current_kind(), Some(SyntaxKind::Comma)) {
+            self.start_node_at(subject_checkpoint, SyntaxKind::TupleExpr);
+            while matches!(self.current_kind(), Some(SyntaxKind::Comma)) {
+                self.bump();
+                if matches!(
+                    self.current_kind(),
+                    Some(SyntaxKind::Colon) | Some(SyntaxKind::Newline) | Some(SyntaxKind::Eof)
+                ) {
+                    break;
+                }
+                let _ = self.parse_expression(0);
+            }
+            self.finish_node();
+        }
         self.start_node_at(subject_checkpoint, SyntaxKind::SubjectExpr);
         self.finish_node();
         self.expect(SyntaxKind::Colon, "expected ':' after match subject");
