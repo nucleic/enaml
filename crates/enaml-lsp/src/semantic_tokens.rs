@@ -1047,17 +1047,50 @@ def title():
     text =>
     value == text
     # text << title
+    label = "<<"
+
+def python_shift(left, right):
+    left << right
+    left >> right
+    if (left := right):
+        pass
 "#,
         );
         let legend = semantic_tokens_legend();
         let decoded = decode(&snapshot);
-        let binding_count = decoded
+        let binding_type = legend
+            .token_types
             .iter()
-            .filter(|(_, _, _, kind, _)| {
-                legend.token_types[*kind as usize].as_str() == "bindingOperator"
-            })
-            .count();
-        assert_eq!(binding_count, 6);
+            .position(|kind| kind.as_str() == "bindingOperator")
+            .unwrap() as u32;
+
+        for (line, start, length) in [
+            (1, 9, 1),
+            (2, 9, 2),
+            (3, 9, 2),
+            (4, 9, 2),
+            (5, 9, 2),
+            (6, 9, 2),
+        ] {
+            assert!(
+                decoded
+                    .iter()
+                    .any(|(actual_line, actual_start, actual_length, kind, _)| {
+                        *actual_line == line
+                            && *actual_start == start
+                            && *actual_length == length
+                            && *kind == binding_type
+                    })
+            );
+        }
+
+        assert!(!decoded.iter().any(|(line, start, length, kind, _)| {
+            (*line == 7 && *start == 12 && *length == 2)
+                || (*line == 8 && *kind == binding_type)
+                || (*line == 12 && *kind == binding_type)
+                || (*line == 13 && *kind == binding_type)
+                || (*line == 14 && *kind == binding_type)
+        }));
     }
 
     #[test]
@@ -1099,6 +1132,15 @@ def title():
             start: tower_lsp::lsp_types::Position::new(2, 8),
             end: tower_lsp::lsp_types::Position::new(2, 17),
         };
+        let full_decoded = decode(&snapshot);
+        let binding_type = semantic_tokens_legend()
+            .token_types
+            .iter()
+            .position(|kind| kind.as_str() == "bindingOperator")
+            .unwrap() as u32;
+        assert!(full_decoded.iter().any(|(line, start, length, kind, _)| {
+            *line == 2 && *start == 9 && *length == 2 && *kind == binding_type
+        }));
         let ranged = range_semantic_tokens(&snapshot, range);
         assert!(!ranged.data.is_empty());
         assert!(
