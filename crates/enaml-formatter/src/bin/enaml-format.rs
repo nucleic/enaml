@@ -254,11 +254,21 @@ fn create_job(
 }
 
 fn format_bytes(label: &str, bytes: &[u8], options: &FormatOptions) -> Result<Vec<u8>, String> {
+    let newline = if bytes.windows(2).any(|window| window == b"\r\n") {
+        "\r\n"
+    } else if bytes.contains(&b'\r') && !bytes.contains(&b'\n') {
+        "\r"
+    } else {
+        "\n"
+    };
     let decoded =
         enaml_lexer::decode_source_bytes(bytes).map_err(|error| format!("{label}: {error}"))?;
-    let formatted = format_source(&decoded.text, options)
+    let mut formatted = format_source(&decoded.text, options)
         .map_err(|error| format!("{label}: {error}"))?
         .into_string();
+    if newline != "\n" {
+        formatted = formatted.replace('\n', newline);
+    }
     let encoding = Encoding::for_label(decoded.encoding.as_bytes())
         .ok_or_else(|| format!("{label}: unknown encoding {}", decoded.encoding))?;
     let (encoded, _, had_errors) = encoding.encode(&formatted);

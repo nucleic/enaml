@@ -40,6 +40,25 @@ fn stdin_defaults_to_formatted_stdout() {
 }
 
 #[test]
+fn stdin_preserves_crlf_newlines() {
+    let mut child = Command::new(binary())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"value=1\r\nnext_value=2\r\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"value = 1\r\nnext_value = 2\r\n");
+}
+
+#[test]
 fn check_diff_write_and_invalid_input_are_safe() {
     let directory = temporary_directory();
     let nested = directory.join("nested");
