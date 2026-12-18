@@ -1,5 +1,6 @@
 use enaml_syntax::SyntaxKind;
-use rowan::TextRange;
+use rowan::{NodeOrToken, TextRange};
+use std::collections::HashSet;
 use tower_lsp::lsp_types::{
     Range as LspRange, SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens,
     SemanticTokensLegend,
@@ -10,6 +11,9 @@ use crate::analysis::AnalysisControl;
 use crate::analysis::SnapshotAnalysis;
 use crate::snapshot::DocumentSnapshot;
 use crate::symbols::SymbolKind;
+use crate::parent_matching::{match_parent_requirements, ParentMatchStatus};
+use crate::parent_scope::infer_parent_scope_contracts;
+use crate::symbol_table::{build_symbol_table, NameResolutionKind};
 
 pub const ENAML_KEYWORD: SemanticTokenType = SemanticTokenType::new("enamlKeyword");
 pub const PYTHON_KEYWORD: SemanticTokenType = SemanticTokenType::new("pythonKeyword");
@@ -22,6 +26,14 @@ pub const ALIAS_SUBTYPE: SemanticTokenType = SemanticTokenType::new("alias");
 pub const TEMPLATE_SUBTYPE: SemanticTokenType = SemanticTokenType::new("template");
 pub const DECLARATIVE_FUNCTION: SemanticTokenType = SemanticTokenType::new("declarativeFunction");
 pub const BINDING_OPERATOR: SemanticTokenType = SemanticTokenType::new("bindingOperator");
+pub const ANCESTOR_PROVIDED: SemanticTokenType =
+    SemanticTokenType::new("ancestorProvided");
+pub const ANCESTOR_REQUIREMENT: SemanticTokenType =
+    SemanticTokenType::new("ancestorRequirement");
+pub const UNKNOWN_DYNAMIC: SemanticTokenType =
+    SemanticTokenType::new("unknownDynamic");
+pub const UNRESOLVED_NAME: SemanticTokenType =
+    SemanticTokenType::new("unresolvedName");
 
 pub fn semantic_tokens_legend() -> SemanticTokensLegend {
     SemanticTokensLegend {
@@ -48,6 +60,10 @@ pub fn semantic_tokens_legend() -> SemanticTokensLegend {
             TEMPLATE_SUBTYPE,
             DECLARATIVE_FUNCTION,
             BINDING_OPERATOR,
+            ANCESTOR_PROVIDED,
+            ANCESTOR_REQUIREMENT,
+            UNKNOWN_DYNAMIC,
+            UNRESOLVED_NAME,
         ],
         token_modifiers: vec![
             SemanticTokenModifier::DECLARATION,
@@ -177,11 +193,67 @@ fn is_string(kind: SyntaxKind) -> bool {
 
 struct SemanticSubtypeContext<'a> {
     analysis: &'a SnapshotAnalysis,
+    ancestor_requirement_ranges: HashSet<TextRange>,
+    ancestor_provided_ranges: HashSet<TextRange>,
+    unknown_dynamic_ranges: HashSet<TextRange>,
+    unresolved_ranges: HashSet<TextRange>,
 }
 
 fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext<'_> {
+    let mut ancestor_requirement_ranges = HashSet::new();
+    for contract in infer_parent_scope_contracts(snapshot) {
+        for requirement in contract.requirements {
+            ancestor_requirement_ranges.extend(requirement.use_ranges);
+        }
+    }
+
+    let mut ancestor_provided_ranges = HashSet::new();
+    for matched in match_parent_requirements(snapshot) {
+        if matches!(
+            matched.status,
+            ParentMatchStatus::SatisfiedParent
+                | ParentMatchStatus::SatisfiedIntermediate
+                | ParentMatchStatus::Shadowed
+        ) {
+            ancestor_provided_ranges.extend(matched.use_ranges);
+        }
+    }
+
+    let mut unknown_dynamic_ranges = HashSet::new();
+    let mut unresolved_ranges = HashSet::new();
+    let table = build_symbol_table(snapshot);
+    for node in snapshot.parse().syntax().descendants() {
+        if node.kind() != SyntaxKind::NameExpr {
+            continue;
+        }
+        for element in node.children_with_tokens() {
+            let token = match element {
+                NodeOrToken::Token(token) => token,
+                NodeOrToken::Node(_) => continue,
+            };
+            if !matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
+                continue;
+            }
+            let offset = u32::from(token.text_range().start()) as usize;
+            let resolution = table.resolve_name(token.text(), offset);
+            match resolution.kind {
+                NameResolutionKind::UnknownDynamic => {
+                    unknown_dynamic_ranges.insert(token.text_range());
+                }
+                NameResolutionKind::Unresolved => {
+                    unresolved_ranges.insert(token.text_range());
+                }
+                _ => {}
+            }
+        }
+    }
+
     SemanticSubtypeContext {
         analysis: snapshot.analysis(),
+        ancestor_requirement_ranges,
+        ancestor_provided_ranges,
+        unknown_dynamic_ranges,
+        unresolved_ranges,
     }
 }
 
@@ -204,6 +276,18 @@ fn classification(
             }
         }
         SyntaxKind::Keyword | SyntaxKind::Ident => {
+            if context.ancestor_provided_ranges.contains(&range) {
+                return Some((ANCESTOR_PROVIDED, 0));
+            }
+            if context.ancestor_requirement_ranges.contains(&range) {
+                return Some((ANCESTOR_REQUIREMENT, 0));
+            }
+            if context.unknown_dynamic_ranges.contains(&range) {
+                return Some((UNKNOWN_DYNAMIC, 0));
+            }
+            if context.unresolved_ranges.contains(&range) {
+                return Some((UNRESOLVED_NAME, 0));
+            }
             if let Some(declaration) = context.analysis.resolver().identity_for_range(range) {
                 let kind = match declaration.kind {
                     SymbolKind::EnamlDef => COMPONENT_CLASS,
