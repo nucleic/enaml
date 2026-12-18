@@ -1,3 +1,5 @@
 enamldef Main(Window):
     Item(1, *items): first, *others:
         first.value = 1
+    Item(): *rest:
+        pass

@@ -1,0 +1,4 @@
+# messages = ["duplicate template identifier"]
+# --- source ---
+template Main(Arg):
+    const Arg = 12

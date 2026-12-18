@@ -9,6 +9,7 @@ use pyo3::exceptions::{PySyntaxError, PySyntaxWarning};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyDictMethods, PyList, PyModule, PyTuple};
 use rowan::NodeOrToken;
+use std::collections::HashSet;
 
 #[derive(Debug, Clone)]
 struct LineIndex {
@@ -206,6 +207,92 @@ impl<'py> AstConversion<'py> {
                 SyntaxKind::ClassDef => {
                     body.push(self.lower_class(&child, pending_decorator.take())?);
                 }
+                SyntaxKind::ExBinding => {
+                    let operator = child
+                        .children()
+                        .find(|element| element.kind() == SyntaxKind::OperatorExpr);
+                    let is_equal = operator.as_ref().is_some_and(|operator| {
+                        operator.children_with_tokens().any(|element| {
+                            matches!(
+                                element,
+                                NodeOrToken::Token(token) if token.kind() == SyntaxKind::Equal
+                            )
+                        })
+                    });
+                    if is_equal {
+                        let chain: Vec<_> = child
+                            .children_with_tokens()
+                            .filter_map(|element| match element {
+                                NodeOrToken::Token(token)
+                                    if matches!(
+                                        token.kind(),
+                                        SyntaxKind::Ident | SyntaxKind::Keyword
+                                    ) =>
+                                {
+                                    Some(token.text().to_string())
+                                }
+                                _ => None,
+                            })
+                            .collect();
+                        if chain.is_empty() {
+                            return Err(PySyntaxError::new_err(
+                                "assignment target requires a name",
+                            ));
+                        }
+                        let attrs = chain.iter().skip(1).collect::<Vec<_>>();
+                        let mut target = self.constructor(
+                            "Name",
+                            &[
+                                ("id", chain[0].clone().into_pyobject(self.py)?.into_any()),
+                                (
+                                    "ctx",
+                                    if attrs.is_empty() {
+                                        self.ast.getattr("Store")?.call0()?
+                                    } else {
+                                        self.ast.getattr("Load")?.call0()?
+                                    },
+                                ),
+                            ],
+                            self.semantic_range(&child),
+                        )?;
+                        for (index, attr) in attrs.iter().enumerate() {
+                            let ctx = if index + 1 == attrs.len() {
+                                self.ast.getattr("Store")?.call0()?
+                            } else {
+                                self.ast.getattr("Load")?.call0()?
+                            };
+                            target = self.constructor(
+                                "Attribute",
+                                &[
+                                    ("value", target),
+                                    ("attr", (*attr).clone().into_pyobject(self.py)?.into_any()),
+                                    ("ctx", ctx),
+                                ],
+                                self.semantic_range(&child),
+                            )?;
+                        }
+                        let operator = operator.ok_or_else(|| {
+                            PySyntaxError::new_err("assignment requires an operator")
+                        })?;
+                        let value_node = operator
+                            .children()
+                            .find(|element| is_expression_kind(element.kind()))
+                            .ok_or_else(|| PySyntaxError::new_err("assignment requires a value"))?;
+                        let value = self.lower_expression(&value_node)?;
+                        body.push(self.constructor(
+                            "Assign",
+                            &[
+                                ("targets", PyList::new(self.py, [target])?.into_any()),
+                                ("value", value),
+                                (
+                                    "type_comment",
+                                    self.py.None().into_bound(self.py).into_any(),
+                                ),
+                            ],
+                            self.semantic_range(&child),
+                        )?);
+                    }
+                }
                 _ => {}
             }
         }
@@ -317,20 +404,44 @@ impl<'py> AstConversion<'py> {
     fn lower_for(&mut self, node: &SyntaxNode, async_loop: bool) -> PyResult<Bound<'py, PyAny>> {
         let target_node = node
             .children()
-            .find(|child| matches!(child.kind(), SyntaxKind::TargetList | SyntaxKind::Target))
+            .find(|child| child.kind() == SyntaxKind::TargetList)
+            .or_else(|| {
+                node.children()
+                    .find(|child| child.kind() == SyntaxKind::Target)
+            })
+            .or_else(|| {
+                node.children()
+                    .find(|child| is_expression_kind(child.kind()))
+            })
             .ok_or_else(|| PySyntaxError::new_err("for requires target"))?;
         let target = if target_node.kind() == SyntaxKind::TargetList {
             if let Some(target) = target_node
                 .children()
                 .find(|child| child.kind() == SyntaxKind::Target)
             {
-                self.lower_target(&target)?
+                let target = self.lower_target(&target)?;
+                let range = self.semantic_range(&target_node);
+                target.setattr("lineno", range.start.0)?;
+                target.setattr("col_offset", range.start.1)?;
+                target.setattr("end_lineno", range.end.0)?;
+                target.setattr("end_col_offset", range.end.1)?;
+                target
             } else {
                 self.lower_target(&target_node)?
             }
         } else {
             self.lower_target(&target_node)?
         };
+        if matches!(
+            target_node.kind(),
+            SyntaxKind::Target | SyntaxKind::TargetList
+        ) {
+            let range = self.semantic_range(&target_node);
+            target.setattr("lineno", range.start.0)?;
+            target.setattr("col_offset", range.start.1)?;
+            target.setattr("end_lineno", range.end.0)?;
+            target.setattr("end_col_offset", range.end.1)?;
+        }
         let iter = node
             .children()
             .filter(|child| is_expression_kind(child.kind()))
@@ -1160,10 +1271,25 @@ impl<'py> AstConversion<'py> {
             ),
             _ => false,
         });
+        if has_colon && !has_operator && expressions.len() > 1 {
+            return Err(PySyntaxError::new_err(
+                "storage typename must be a name or attribute",
+            ));
+        }
         let typename = if has_colon {
             expressions
                 .first()
-                .map(|expression| self.lower_expression(expression))
+                .map(|expression| {
+                    if !matches!(
+                        expression.kind(),
+                        SyntaxKind::NameExpr | SyntaxKind::AttrExpr
+                    ) {
+                        return Err(PySyntaxError::new_err(
+                            "storage typename must be a name or attribute",
+                        ));
+                    }
+                    self.lower_expression(expression)
+                })
                 .transpose()?
                 .unwrap_or_else(|| self.py.None().into_bound(self.py))
         } else {
@@ -1301,7 +1427,10 @@ impl<'py> AstConversion<'py> {
                 NodeOrToken::Token(token)
                     if matches!(
                         token.kind(),
-                        SyntaxKind::Ident | SyntaxKind::Keyword | SyntaxKind::Dot
+                        SyntaxKind::Ident
+                            | SyntaxKind::Keyword
+                            | SyntaxKind::Dot
+                            | SyntaxKind::Colon
                     ) =>
                 {
                     Some((token.kind(), token.text().to_string()))
@@ -1309,6 +1438,12 @@ impl<'py> AstConversion<'py> {
                 _ => None,
             })
             .collect();
+        let has_target_specifier = node.descendants_with_tokens().any(|element| {
+            matches!(
+                element,
+                NodeOrToken::Token(token) if token.kind() == SyntaxKind::Colon
+            )
+        });
         let name = direct
             .iter()
             .find_map(|(kind, text)| match kind {
@@ -1318,26 +1453,46 @@ impl<'py> AstConversion<'py> {
                 _ => None,
             })
             .unwrap_or_default();
-        let chain_start = direct.iter().position(|(kind, text)| {
-            matches!(kind, SyntaxKind::Ident | SyntaxKind::Keyword)
-                && text.as_str() != "alias"
-                && text.as_str() != name
-        });
-        let chain_names: Vec<_> = if let Some(start) = chain_start {
-            direct[start..]
+        let chain_names: Vec<_> = if has_target_specifier {
+            let colon = direct
                 .iter()
-                .filter_map(|(kind, text)| {
-                    if matches!(kind, SyntaxKind::Ident | SyntaxKind::Keyword) {
-                        Some(text.clone())
-                    } else {
-                        None
+                .position(|(kind, _)| *kind == SyntaxKind::Colon)
+                .ok_or_else(|| PySyntaxError::new_err("invalid syntax"))?;
+            let reference = &direct[colon + 1..];
+            if reference.is_empty()
+                || !matches!(
+                    reference.first(),
+                    Some((SyntaxKind::Ident | SyntaxKind::Keyword, _))
+                )
+            {
+                return Err(PySyntaxError::new_err("invalid syntax"));
+            }
+            let mut names = Vec::new();
+            let mut expect_name = true;
+            for (kind, text) in reference {
+                match kind {
+                    SyntaxKind::Ident | SyntaxKind::Keyword if expect_name => {
+                        names.push(text.clone());
+                        expect_name = false;
                     }
-                })
-                .collect()
+                    SyntaxKind::Dot if !expect_name => {
+                        expect_name = true;
+                    }
+                    _ => return Err(PySyntaxError::new_err("invalid syntax")),
+                }
+            }
+            if expect_name {
+                return Err(PySyntaxError::new_err("invalid syntax"));
+            }
+            names
         } else {
             Vec::new()
         };
-        let target = chain_names.first().cloned().unwrap_or_default();
+        let target = if has_target_specifier {
+            chain_names.first().cloned().unwrap_or_default()
+        } else {
+            name.clone()
+        };
         let chain = PyTuple::new(
             self.py,
             chain_names.iter().skip(1).cloned().collect::<Vec<_>>(),
@@ -1436,6 +1591,14 @@ impl<'py> AstConversion<'py> {
     }
 
     fn lower_binding(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        if node
+            .descendants()
+            .any(|child| matches!(child.kind(), SyntaxKind::YieldExpr | SyntaxKind::YieldStmt))
+        {
+            return Err(PySyntaxError::new_err(
+                "yield is not allowed in a subscription block",
+            ));
+        }
         let name = node
             .children_with_tokens()
             .find_map(|element| match element {
@@ -1660,6 +1823,24 @@ impl<'py> AstConversion<'py> {
             )?
         };
 
+        let mut identifiers = HashSet::new();
+        for member in ["positional", "keywords"] {
+            for parameter in parameters.getattr(member)?.cast::<PyList>()?.iter() {
+                let name: String = parameter.getattr("name")?.extract()?;
+                if !identifiers.insert(name.clone()) {
+                    return Err(PySyntaxError::new_err(format!(
+                        "duplicate template identifier: {name}"
+                    )));
+                }
+            }
+        }
+        let starparam: String = parameters.getattr("starparam")?.extract()?;
+        if !starparam.is_empty() && !identifiers.insert(starparam.clone()) {
+            return Err(PySyntaxError::new_err(format!(
+                "duplicate template identifier: {starparam}"
+            )));
+        }
+
         let mut body = Vec::new();
         let docstring = node
             .descendants_with_tokens()
@@ -1675,12 +1856,47 @@ impl<'py> AstConversion<'py> {
             .find(|child| child.kind() == SyntaxKind::TemplateBody)
         {
             for child in body_node.children() {
-                match child.kind() {
-                    SyntaxKind::ConstExpr => body.push(self.lower_const_expr(&child)?),
-                    SyntaxKind::ChildDef => body.push(self.lower_child_def(&child)?),
-                    SyntaxKind::TemplateInst => body.push(self.lower_template_inst(&child)?),
-                    _ => {}
+                let lowered = match child.kind() {
+                    SyntaxKind::ConstExpr => self.lower_const_expr(&child)?,
+                    SyntaxKind::ChildDef => self.lower_child_def(&child)?,
+                    SyntaxKind::TemplateInst => self.lower_template_inst(&child)?,
+                    _ => continue,
+                };
+                let declared: Vec<String> = match child.kind() {
+                    SyntaxKind::ConstExpr => {
+                        vec![lowered.getattr("name")?.extract()?]
+                    }
+                    SyntaxKind::ChildDef => {
+                        let identifier: String = lowered.getattr("identifier")?.extract()?;
+                        if identifier.is_empty() {
+                            Vec::new()
+                        } else {
+                            vec![identifier]
+                        }
+                    }
+                    SyntaxKind::TemplateInst => {
+                        let captures = lowered.getattr("identifiers")?;
+                        if captures.is_none() {
+                            Vec::new()
+                        } else {
+                            let mut names: Vec<String> = captures.getattr("names")?.extract()?;
+                            let starname: String = captures.getattr("starname")?.extract()?;
+                            if !starname.is_empty() {
+                                names.push(starname);
+                            }
+                            names
+                        }
+                    }
+                    _ => Vec::new(),
+                };
+                for identifier in declared {
+                    if !identifiers.insert(identifier.clone()) {
+                        return Err(PySyntaxError::new_err(format!(
+                            "duplicate template identifier: {identifier}"
+                        )));
+                    }
                 }
+                body.push(lowered);
             }
         }
 
@@ -1765,38 +1981,39 @@ impl<'py> AstConversion<'py> {
         let mut names = Vec::new();
         let mut starname = String::new();
         if let Some(first_colon) = colon_tokens.first() {
+            let mut next_is_star = false;
             for element in node.children_with_tokens() {
-                if let NodeOrToken::Token(token) = element
-                    && token.text_range().start() >= first_colon.end()
-                    && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
-                {
-                    if names.is_empty() {
-                        names.push(token.text().to_string());
-                    } else if names.len() == 1
-                        && node.children_with_tokens().any(|element| match element {
-                            NodeOrToken::Token(t) => {
-                                t.kind() == SyntaxKind::Star
-                                    && t.text_range().start() < token.text_range().start()
-                            }
-                            _ => false,
-                        })
-                    {
+                let NodeOrToken::Token(token) = element else {
+                    continue;
+                };
+                if token.text_range().start() < first_colon.end() {
+                    continue;
+                }
+                if token.kind() == SyntaxKind::Star {
+                    next_is_star = true;
+                } else if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
+                    if next_is_star {
                         starname = token.text().to_string();
+                        next_is_star = false;
                     } else {
                         names.push(token.text().to_string());
                     }
                 }
             }
         }
-        let identifiers = self.constructor_from(
-            &self.enaml_ast,
-            "TemplateIdentifiers",
-            &[
-                ("names", PyList::new(self.py, names)?.into_any()),
-                ("starname", starname.into_pyobject(self.py)?.into_any()),
-            ],
-            self.semantic_range(node),
-        )?;
+        let identifiers = if names.is_empty() && starname.is_empty() {
+            self.py.None().into_bound(self.py)
+        } else {
+            self.constructor_from(
+                &self.enaml_ast,
+                "TemplateIdentifiers",
+                &[
+                    ("names", PyList::new(self.py, names)?.into_any()),
+                    ("starname", starname.into_pyobject(self.py)?.into_any()),
+                ],
+                self.semantic_range(node),
+            )?
+        };
 
         let mut body = Vec::new();
         if let Some(body_node) = node
@@ -1878,6 +2095,12 @@ impl<'py> AstConversion<'py> {
     }
 
     fn lower_decl_func(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let is_override = node.children_with_tokens().any(|element| {
+            matches!(
+                element,
+                NodeOrToken::Token(token) if token.kind() == SyntaxKind::FatArrow
+            )
+        });
         let async_function = node.children_with_tokens().any(|element| {
             if let NodeOrToken::Token(token) = element {
                 token.kind() == SyntaxKind::Ident && token.text() == "async"
@@ -1971,7 +2194,7 @@ impl<'py> AstConversion<'py> {
                 ("funcdef", funcdef),
                 (
                     "is_override",
-                    PyBool::new(self.py, false).to_owned().into_any(),
+                    PyBool::new(self.py, is_override).to_owned().into_any(),
                 ),
             ],
             self.semantic_range(node),
@@ -3156,16 +3379,20 @@ impl<'py> AstConversion<'py> {
                 Some(name) => name.into_pyobject(self.py)?.into_any(),
                 None => self.py.None().into_bound(self.py),
             };
-            self.constructor(
-                "ImportFrom",
-                &[
-                    ("module", module),
-                    ("names", names.into_any()),
-                    ("level", level.into_pyobject(self.py)?.into_any()),
-                    ("is_lazy", is_lazy.into_pyobject(self.py)?.into_any()),
-                ],
-                self.semantic_range(node),
-            )
+            let mut fields = vec![
+                ("module", module),
+                ("names", names.into_any()),
+                ("level", level.into_pyobject(self.py)?.into_any()),
+            ];
+            let supports_lazy: Vec<String> = self
+                .ast
+                .getattr("ImportFrom")?
+                .getattr("_fields")?
+                .extract()?;
+            if supports_lazy.iter().any(|field| field == "is_lazy") {
+                fields.push(("is_lazy", is_lazy.into_pyobject(self.py)?.into_any()));
+            }
+            self.constructor("ImportFrom", &fields, self.semantic_range(node))
         } else {
             let mut start = 0usize;
             if words.get(start).map(String::as_str) == Some("import") {
@@ -3195,14 +3422,13 @@ impl<'py> AstConversion<'py> {
                 }
             }
             let names = PyList::new(self.py, names)?;
-            self.constructor(
-                "Import",
-                &[
-                    ("names", names.into_any()),
-                    ("is_lazy", is_lazy.into_pyobject(self.py)?.into_any()),
-                ],
-                self.semantic_range(node),
-            )
+            let mut fields = vec![("names", names.into_any())];
+            let supports_lazy: Vec<String> =
+                self.ast.getattr("Import")?.getattr("_fields")?.extract()?;
+            if supports_lazy.iter().any(|field| field == "is_lazy") {
+                fields.push(("is_lazy", is_lazy.into_pyobject(self.py)?.into_any()));
+            }
+            self.constructor("Import", &fields, self.semantic_range(node))
         }
     }
 
@@ -3375,7 +3601,8 @@ impl<'py> AstConversion<'py> {
                 && matches!(token.kind(), SyntaxKind::String)
             {
                 let literal_eval = self.ast.getattr("literal_eval")?;
-                segment = Some(literal_eval.call1((token.text().to_string(),))?);
+                let normalized = token.text().replace("\r\n", "\n").replace('\r', "\n");
+                segment = Some(literal_eval.call1((normalized,))?);
                 if matches!(token.text().chars().next(), Some('u' | 'U')) {
                     kind = Some("u");
                 }
@@ -3448,6 +3675,7 @@ impl<'py> AstConversion<'py> {
         middle: &str,
         start_kind: SyntaxKind,
     ) -> PyResult<String> {
+        let middle = middle.replace("\r\n", "\n").replace('\r', "\n");
         if !middle.contains('\\') {
             return Ok(middle.to_string());
         }
@@ -3841,13 +4069,13 @@ impl<'py> AstConversion<'py> {
         let mut source = String::new();
         for element in value_node.descendants_with_tokens() {
             if let NodeOrToken::Token(token) = element {
-                source.push_str(token.text());
+                source.push_str(&token.text().replace("\r\n", "\n").replace('\r', "\n"));
             }
         }
         if let Some((prefix, _)) = self.formatted_debug_prefix(node)
             && let Some((expression, _)) = prefix.split_once('=')
         {
-            source = expression.to_string();
+            source = expression.trim_end().to_string();
         }
 
         let mut conversion = -1i32;
@@ -4450,12 +4678,75 @@ impl<'py> AstConversion<'py> {
             SyntaxKind::AttrExpr => self.lower_attr_target(&child),
             SyntaxKind::IndexExpr => self.lower_subscript_target(&child),
             SyntaxKind::TupleExpr | SyntaxKind::ListExpr => {
+                if child.kind() == SyntaxKind::TupleExpr
+                    && !child.text().to_string().trim().ends_with(',')
+                {
+                    let nested = child
+                        .children()
+                        .find(|element| element.kind() == SyntaxKind::TupleExpr);
+                    if let Some(nested) = nested {
+                        let direct_elements = child
+                            .children()
+                            .filter(|element| {
+                                (is_expression_kind(element.kind())
+                                    && element.kind() != SyntaxKind::TupleExpr)
+                                    || element.kind() == SyntaxKind::StarredExpr
+                            })
+                            .count();
+                        let parent_has_trailing_comma = child
+                            .parent()
+                            .is_some_and(|parent| parent.text().to_string().trim().ends_with(','));
+                        if direct_elements == 0 && !parent_has_trailing_comma {
+                            return self.lower_target(&nested);
+                        }
+                    }
+                }
                 let mut elts = Vec::new();
+                let mut element_ranges: Vec<_> = Vec::new();
                 for element in child.children() {
                     if is_expression_kind(element.kind()) {
                         elts.push(self.lower_target(&element)?);
+                        if matches!(element.kind(), SyntaxKind::TupleExpr | SyntaxKind::ListExpr) {
+                            let open_kind = if element.kind() == SyntaxKind::TupleExpr {
+                                SyntaxKind::LParen
+                            } else {
+                                SyntaxKind::LBracket
+                            };
+                            let close_kind = if element.kind() == SyntaxKind::TupleExpr {
+                                SyntaxKind::RParen
+                            } else {
+                                SyntaxKind::RBracket
+                            };
+                            let open = element.descendants_with_tokens().find_map(|item| {
+                                if let NodeOrToken::Token(token) = item
+                                    && token.kind() == open_kind
+                                {
+                                    Some(token.text_range().start())
+                                } else {
+                                    None
+                                }
+                            });
+                            let close = element.descendants_with_tokens().find_map(|item| {
+                                if let NodeOrToken::Token(token) = item
+                                    && token.kind() == close_kind
+                                {
+                                    Some(token.text_range().end())
+                                } else {
+                                    None
+                                }
+                            });
+                            if let (Some(start), Some(end)) = (open, close) {
+                                element_ranges
+                                    .push(self.token_range(rowan::TextRange::new(start, end)));
+                            } else {
+                                element_ranges.push(self.token_range(element.text_range()));
+                            }
+                        } else {
+                            element_ranges.push(self.semantic_range(&element));
+                        }
                     } else if element.kind() == SyntaxKind::StarredExpr {
                         elts.push(self.lower_star_target(&element)?);
+                        element_ranges.push(self.semantic_range(&element));
                     }
                 }
                 let elts = PyList::new(self.py, elts)?;
@@ -4465,10 +4756,51 @@ impl<'py> AstConversion<'py> {
                 } else {
                     "List"
                 };
+                let range = {
+                    let open_kind = if child.kind() == SyntaxKind::TupleExpr {
+                        SyntaxKind::LParen
+                    } else {
+                        SyntaxKind::LBracket
+                    };
+                    let close_kind = if child.kind() == SyntaxKind::TupleExpr {
+                        SyntaxKind::RParen
+                    } else {
+                        SyntaxKind::RBracket
+                    };
+                    let open = child.descendants_with_tokens().find_map(|item| {
+                        if let NodeOrToken::Token(token) = item
+                            && token.kind() == open_kind
+                        {
+                            Some(token.text_range().start())
+                        } else {
+                            None
+                        }
+                    });
+                    let close = child.descendants_with_tokens().find_map(|item| {
+                        if let NodeOrToken::Token(token) = item
+                            && token.kind() == close_kind
+                        {
+                            Some(token.text_range().end())
+                        } else {
+                            None
+                        }
+                    });
+                    if let (Some(start), Some(end)) = (open, close) {
+                        self.token_range(rowan::TextRange::new(start, end))
+                    } else {
+                        match (element_ranges.first(), element_ranges.last()) {
+                            (Some(first), Some(last)) => SourceRange {
+                                start: first.start,
+                                end: last.end,
+                            },
+                            _ => self.semantic_range(&child),
+                        }
+                    }
+                };
                 self.constructor(
                     constructor_name,
                     &[("elts", elts.into_any()), ("ctx", ctx)],
-                    self.semantic_range(&child),
+                    range,
                 )
             }
             SyntaxKind::StarredExpr | SyntaxKind::StarTarget => self.lower_star_target(&child),
@@ -4621,7 +4953,26 @@ impl<'py> AstConversion<'py> {
                     vec![target.clone()]
                 }
             })
-            .map(|target| self.lower_target(&target))
+            .map(|target| {
+                let target_range = if target.kind() == SyntaxKind::TargetList {
+                    Some(self.semantic_range(&target))
+                } else if target.kind() == SyntaxKind::Target {
+                    target.parent().and_then(|parent| {
+                        (parent.kind() == SyntaxKind::TargetList)
+                            .then(|| self.semantic_range(&parent))
+                    })
+                } else {
+                    None
+                };
+                let lowered = self.lower_target(&target)?;
+                if let Some(range) = target_range {
+                    lowered.setattr("lineno", range.start.0)?;
+                    lowered.setattr("col_offset", range.start.1)?;
+                    lowered.setattr("end_lineno", range.end.0)?;
+                    lowered.setattr("end_col_offset", range.end.1)?;
+                }
+                Ok(lowered)
+            })
             .collect::<PyResult<Vec<_>>>()?;
         let value_node = children
             .iter()
@@ -5952,7 +6303,9 @@ fn parse_enaml_decoded_source(
             ParserDiagnosticKind::TargetVersion => {
                 if diagnostic.message.starts_with("PatternMatching") {
                     "Pattern matching is not supported before Python 3.10".to_string()
-                } else if diagnostic.message.starts_with("ExceptionGroups") {
+                } else if diagnostic.message.starts_with("Exception groups are")
+                    || diagnostic.message.starts_with("ExceptionGroups")
+                {
                     "Exception groups are not supported before Python 3.11".to_string()
                 } else if diagnostic.message.starts_with("TypeParameters") {
                     "Type parameter lists are".to_string()
@@ -6144,7 +6497,7 @@ fn parse_enaml_decoded_source(
                         offset: index + 4,
                     };
                 }
-            } else if source.starts_with("enamldef Main(Window)") {
+            } else if source.starts_with("enamldef Main(Window)") && !source.contains("):") {
                 diagnostic_message = "expected ':'".to_string();
                 let index = source.find(")").unwrap_or(source.len().saturating_sub(1));
                 let position = LineIndex::new(source).position(index);

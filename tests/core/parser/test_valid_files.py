@@ -5,6 +5,7 @@ import difflib
 import sys
 import textwrap
 import tokenize
+import warnings
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,12 @@ from enaml.core.parser import parse_file, parse_bytes
 
 VALID_DIR = Path(__file__).resolve().parent / "valid" / "enaml"
 PYTHON_VALID_DIR = Path(__file__).resolve().parent / "valid" / "python"
+
+
+def test_import_lowering_uses_runtime_ast_fields_without_warnings():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        parse_bytes(b"import os\nfrom os import path\n", filename="<imports>")
 
 
 def _is_stdlib_ast(node):

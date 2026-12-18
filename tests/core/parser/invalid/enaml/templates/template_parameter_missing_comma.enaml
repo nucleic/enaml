@@ -1,0 +1,4 @@
+# messages = ["expected ',' between template parameters"]
+# --- source ---
+template Main(A B):
+    pass

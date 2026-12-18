@@ -1,3 +1,8 @@
 enamldef Main(Window):
     focus_gained => ():
         pass
+    drag_start => ():
+        self.dragged = True
+    next_focus_child => (current): # inline suite comment
+        child = getattr(current, "next_field", None)
+        return child

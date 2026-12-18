@@ -254,9 +254,7 @@ impl<'a> Parser<'a> {
     }
 
     fn with_options(mut self, options: ParserOptions) -> Self {
-        self.options = ParserOptions {
-            target_version: options.target_version.max((3, 11)),
-        };
+        self.options = options;
         self
     }
 

@@ -1,0 +1,4 @@
+# messages = ["invalid syntax"]
+# --- source ---
+enamldef Main(Window):
+    alias pb: pb text

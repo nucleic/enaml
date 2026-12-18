@@ -404,6 +404,36 @@ impl<'a> Parser<'a> {
         false
     }
 
+    fn assignment_target_followed_by_assignment_operator(&self) -> bool {
+        let mut round_depth = 0usize;
+        let mut bracket_depth = 0usize;
+        let mut brace_depth = 0usize;
+        for token in &self.lex.tokens[self.index..] {
+            match token.kind {
+                TokenKind::Punctuation("(") => round_depth += 1,
+                TokenKind::Punctuation(")") if round_depth > 0 => round_depth -= 1,
+                TokenKind::Punctuation("[") => bracket_depth += 1,
+                TokenKind::Punctuation("]") if bracket_depth > 0 => bracket_depth -= 1,
+                TokenKind::Punctuation("{") => brace_depth += 1,
+                TokenKind::Punctuation("}") if brace_depth > 0 => brace_depth -= 1,
+                TokenKind::Punctuation(":")
+                    if round_depth == 0 && bracket_depth == 0 && brace_depth == 0 =>
+                {
+                    return true;
+                }
+                TokenKind::Operator(
+                    "=" | "+=" | "-=" | "*=" | "/=" | "//=" | "%=" | "@=" | "&=" | "|=" | "^="
+                    | "<<=" | ">>=" | "**=",
+                ) if round_depth == 0 && bracket_depth == 0 && brace_depth == 0 => {
+                    return true;
+                }
+                TokenKind::Newline | TokenKind::Eof => break,
+                _ => {}
+            }
+        }
+        false
+    }
+
     fn parse_assignment_target_sequence(&mut self, checkpoint: rowan::Checkpoint) {
         loop {
             let before = self.index;
@@ -427,8 +457,9 @@ impl<'a> Parser<'a> {
 
     fn parse_assignment_or_expression(&mut self) {
         let checkpoint = self.builder.checkpoint();
-        let tuple_target =
-            self.assignment_target_has_comma() || self.assignment_target_is_parenthesized_tuple();
+        let tuple_target = (self.assignment_target_has_comma()
+            || self.assignment_target_is_parenthesized_tuple())
+            && self.assignment_target_followed_by_assignment_operator();
         if tuple_target {
             self.parse_assignment_target_sequence(checkpoint);
         } else if !self.parse_expression(0) {

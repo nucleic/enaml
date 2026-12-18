@@ -1,0 +1,5 @@
+# messages = ["duplicate template identifier"]
+# --- source ---
+template Main():
+    Field: a: pass
+    Foo(): a: pass

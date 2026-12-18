@@ -1,0 +1,7 @@
+# messages = ["expected '(' after template name"]
+# start = [1, 14]
+# end_line = 1
+# end_offset = 15
+# --- source ---
+template Main:
+    pass

@@ -1,0 +1,10 @@
+enamldef Main(Window):
+    Container:
+        Field: pass
+        PushButton: text = "go"
+        GroupBox:
+            title = "First Group"
+            LinkField: first:
+                next_field = second
+            LinkField: second:
+                prev_field = first

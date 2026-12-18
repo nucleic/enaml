@@ -1,2 +1,3 @@
 enamldef Main(Window):
+    alias bare
     alias name: ns.value
