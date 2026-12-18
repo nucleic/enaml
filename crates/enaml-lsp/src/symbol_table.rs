@@ -67,6 +67,24 @@ pub struct SymbolTable {
     pub symbols: Vec<SymbolTableSymbol>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NameResolutionKind {
+    Local,
+    ImplicitSelf,
+    ChildAlias,
+    AncestorRequirement,
+    GlobalImport,
+    UnknownDynamic,
+    Unresolved,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameResolution {
+    pub kind: NameResolutionKind,
+    pub declaration: Option<TextRange>,
+    pub requirement_owner: Option<TextRange>,
+}
+
 impl SymbolTable {
     pub fn resolve(&self, name: &str, offset: usize) -> Option<&SymbolTableSymbol> {
         let offset = u32::try_from(offset).ok()?;
@@ -116,6 +134,54 @@ impl SymbolTable {
         offset: usize,
     ) -> Option<&SymbolTableSymbol> {
         self.resolve(member, offset)
+    }
+
+    pub fn resolve_name(&self, name: &str, offset: usize) -> NameResolution {
+        if let Some(symbol) = self.resolve(name, offset) {
+            let kind = match symbol.kind {
+                PythonSymbolKind::EnamlAttr | PythonSymbolKind::EnamlEvent => {
+                    NameResolutionKind::ImplicitSelf
+                }
+                PythonSymbolKind::EnamlChild | PythonSymbolKind::EnamlAlias => {
+                    NameResolutionKind::ChildAlias
+                }
+                PythonSymbolKind::Import => NameResolutionKind::GlobalImport,
+                _ => NameResolutionKind::Local,
+            };
+            return NameResolution {
+                kind,
+                declaration: Some(symbol.declaration),
+                requirement_owner: None,
+            };
+        }
+
+        let text_size = u32::try_from(offset)
+            .ok()
+            .map(rowan::TextSize::from);
+        if let Some(text_size) = text_size
+            && let Some(scope) = self.scope_at(text_size)
+        {
+            if matches!(
+                self.scopes[scope].kind,
+                ScopeKind::EnamlDef
+                    | ScopeKind::Template
+                    | ScopeKind::Child
+                    | ScopeKind::DeclarativeFunction
+                    | ScopeKind::TemplateInstantiation
+            ) {
+                return NameResolution {
+                    kind: NameResolutionKind::UnknownDynamic,
+                    declaration: None,
+                    requirement_owner: None,
+                };
+            }
+        }
+
+        NameResolution {
+            kind: NameResolutionKind::Unresolved,
+            declaration: None,
+            requirement_owner: None,
+        }
     }
 }
 
@@ -743,7 +809,7 @@ fn scope_for_range(scopes: &[ScopeSymbol], offset: rowan::TextSize) -> Option<us
 
 #[cfg(test)]
 mod tests {
-    use super::{PythonSymbolKind, build_symbol_table};
+    use super::{NameResolutionKind, PythonSymbolKind, build_symbol_table};
     use crate::snapshot::DocumentSnapshot;
 
     fn offset(source: &str, needle: &str) -> usize {
@@ -974,5 +1040,49 @@ enamldef MainWindow(Window):
             })
             .count()
             == 1);
+    }
+
+    #[test]
+    fn name_resolution_states_cover_scope_ladder() {
+        let source = r#"import os
+
+enamldef MainWindow(Window):
+    attr title: str
+    text << title
+    func update(self):
+        title = "local"
+        print(title)
+    missing_name
+"#;
+        let snapshot = DocumentSnapshot::new("file:///tmp/Main.enaml", 7, source);
+        let table = build_symbol_table(&snapshot);
+
+        let member = table.resolve_name(
+            "title",
+            source.find("text << title").unwrap() + 9,
+        );
+        assert_eq!(member.kind, NameResolutionKind::ImplicitSelf);
+        assert!(member.declaration.is_some());
+
+        let local = table.resolve_name(
+            "title",
+            source.find("print(title)").unwrap() + 6,
+        );
+        assert_eq!(local.kind, NameResolutionKind::Local);
+
+        let imported = table.resolve_name("os", source.find("import os").unwrap() + 7);
+        assert_eq!(imported.kind, NameResolutionKind::GlobalImport);
+
+        let unknown = table.resolve_name(
+            "missing_name",
+            source.find("missing_name").unwrap(),
+        );
+        assert_eq!(unknown.kind, NameResolutionKind::UnknownDynamic);
+
+        let unresolved = table.resolve_name(
+            "ordinary_missing",
+            source.find("import os").unwrap(),
+        );
+        assert_eq!(unresolved.kind, NameResolutionKind::Unresolved);
     }
 }

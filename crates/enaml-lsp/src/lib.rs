@@ -33,6 +33,7 @@ pub use semantic_tokens::{
 pub use snapshot::DocumentSnapshot;
 pub use symbol_table::{
     PythonSymbolKind, ScopeKind, ScopeSymbol, SymbolTable, SymbolTableSymbol,
+    NameResolution, NameResolutionKind,
 };
 pub use uri::{path_to_uri, uri_to_path};
 
