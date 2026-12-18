@@ -4,9 +4,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-pub use lexer::{
-    Diagnostic, LexResult, Position, Span, Token, TokenKind, Trivia, TriviaKind, lex,
-};
+pub use lexer::{Diagnostic, LexResult, Position, Span, Token, TokenKind, Trivia, TriviaKind, lex};
 
 /// Reads a Python source file, detects its encoding, and returns the content as a `String`.
 pub fn read_file(path: impl AsRef<Path>) -> std::io::Result<String> {
@@ -14,7 +12,6 @@ pub fn read_file(path: impl AsRef<Path>) -> std::io::Result<String> {
     let (encoding, source_bytes) = detect_python_encoding(&bytes)?;
     decode_python_source(source_bytes, &encoding)
 }
-
 
 fn detect_python_encoding(bytes: &[u8]) -> io::Result<(String, &[u8])> {
     let mut source = bytes;
@@ -28,8 +25,7 @@ fn detect_python_encoding(bytes: &[u8]) -> io::Result<(String, &[u8])> {
         .next();
     let second = source
         .split_inclusive(|&byte| byte == b'\n' || byte == b'\r')
-        .skip(1)
-        .next();
+        .nth(1);
 
     if let Some(line) = first {
         if let Some(name) = parse_python_encoding_cookie(line) {
@@ -40,16 +36,20 @@ fn detect_python_encoding(bytes: &[u8]) -> io::Result<(String, &[u8])> {
         }
     }
 
-    if let Some(line) = second {
-        if let Some(name) = parse_python_encoding_cookie(line) {
-            return validate_python_encoding(name, bom_found, source);
-        }
+    if let Some(line) = second
+        && let Some(name) = parse_python_encoding_cookie(line)
+    {
+        return validate_python_encoding(name, bom_found, source);
     }
 
     Ok(("utf-8".to_string(), source))
 }
 
-fn validate_python_encoding(name: String, bom_found: bool, source: &[u8]) -> io::Result<(String, &[u8])> {
+fn validate_python_encoding(
+    name: String,
+    bom_found: bool,
+    source: &[u8],
+) -> io::Result<(String, &[u8])> {
     let normalized = normalize_python_encoding_name(&name);
     if bom_found && normalized != "utf-8" {
         return Err(io::Error::new(
@@ -163,7 +163,10 @@ fn decode_python_source(bytes: &[u8], encoding_name: &str) -> io::Result<String>
     if had_errors {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("Input is not valid {}: invalid byte sequence", encoding_name),
+            format!(
+                "Input is not valid {}: invalid byte sequence",
+                encoding_name
+            ),
         ));
     }
 

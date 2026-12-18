@@ -97,6 +97,20 @@ impl<'a> LexResult<'a> {
     pub fn is_valid(&self) -> bool {
         self.diagnostics.is_empty()
     }
+
+    pub fn reconstruct(&self) -> String {
+        let mut result = String::new();
+        for token in &self.tokens {
+            for trivia in &token.leading_trivia {
+                result.push_str(trivia.text);
+            }
+            result.push_str(token.text);
+            for trivia in &token.trailing_trivia {
+                result.push_str(trivia.text);
+            }
+        }
+        result
+    }
 }
 
 pub fn lex<'a>(source: &'a str) -> LexResult<'a> {
@@ -112,6 +126,7 @@ pub struct Lexer<'a> {
     indent_stack: Vec<usize>,
     bracket_stack: Vec<char>,
     pending_trivia: Vec<Trivia<'a>>,
+    line_has_code: bool,
     tokens: Vec<Token<'a>>,
     diagnostics: Vec<Diagnostic>,
 }
@@ -128,6 +143,7 @@ impl<'a> Lexer<'a> {
             indent_stack: vec![0],
             bracket_stack: Vec::new(),
             pending_trivia: Vec::new(),
+            line_has_code: false,
             tokens: Vec::new(),
             diagnostics: Vec::new(),
         }
@@ -144,7 +160,12 @@ impl<'a> Lexer<'a> {
         }
 
         let eof_pos = offset_to_position(self.source, self.source.len());
-        self.emit(TokenKind::Eof, &self.source[self.source.len()..], self.source.len(), self.source.len());
+        self.emit(
+            TokenKind::Eof,
+            &self.source[self.source.len()..],
+            self.source.len(),
+            self.source.len(),
+        );
 
         let eof_token = self.tokens.last_mut().unwrap();
         eof_token.span = Span {
@@ -172,6 +193,38 @@ impl<'a> Lexer<'a> {
 
         let rest = &self.source[self.offset..];
 
+        if !rest.starts_with("\r\n")
+            && !rest.starts_with('\r')
+            && !rest.starts_with('\n')
+            && !rest.starts_with('#')
+            && !rest.starts_with(' ')
+            && !rest.starts_with('\t')
+            && !rest.starts_with('\x0c')
+        {
+            self.line_has_code = true;
+        }
+
+        if rest.starts_with('\\')
+            && let Some((newline_len, newline_text)) = line_ending_after_backslash(rest)
+        {
+            let start = self.offset;
+            let end = start + 1 + newline_len;
+            let text = &self.source[start..end];
+            self.attach_trivia(Trivia {
+                kind: TriviaKind::Nl,
+                text,
+                span: span_for(self.source, start, end),
+            });
+            self.offset = end;
+            self.line += newline_text.matches('\n').count();
+            if newline_text.starts_with('\r') && !newline_text.starts_with("\r\n") {
+                self.line += 1;
+            }
+            self.column = 1;
+            self.at_line_start = false;
+            return;
+        }
+
         if rest.starts_with("\r\n") || rest.starts_with("\n") || rest.starts_with("\r") {
             self.emit_newline();
             return;
@@ -192,7 +245,7 @@ impl<'a> Lexer<'a> {
             return;
         }
 
-        if rest.starts_with(' ') || rest.starts_with('\t') {
+        if rest.starts_with(' ') || rest.starts_with('\t') || rest.starts_with('\x0c') {
             let ws_end = self.scan_whitespace();
             let text = &self.source[self.offset..ws_end];
             self.attach_trivia(Trivia {
@@ -217,6 +270,32 @@ impl<'a> Lexer<'a> {
                 self.at_line_start = false;
                 return;
             }
+
+            if let Some((prefix_len, _)) = split_string_prefix(rest) {
+                let lower_prefix = rest[..prefix_len].to_ascii_lowercase();
+                if (lower_prefix.contains('f') || lower_prefix.contains('t'))
+                    && self.offset >= self.source.len()
+                {
+                    return;
+                }
+            }
+
+            if split_string_prefix(rest).is_some() {
+                let start = self.offset;
+                let end = self.source.len();
+                let text = &self.source[start..end];
+                let span = span_for(self.source, start, end);
+                self.diagnostics.push(Diagnostic {
+                    message: "unterminated string literal".to_string(),
+                    span,
+                    offending: text.to_string(),
+                });
+                self.emit(TokenKind::Error(text), text, start, end);
+                self.offset = end;
+                self.column += text.chars().count();
+                self.at_line_start = false;
+                return;
+            }
         }
 
         let first_is_digit = rest.chars().next().is_some_and(|ch| ch.is_ascii_digit());
@@ -224,19 +303,14 @@ impl<'a> Lexer<'a> {
             .get(1..)
             .and_then(|tail| tail.chars().next())
             .is_some_and(|ch| ch.is_ascii_digit());
-        if first_is_digit || (rest.starts_with('.') && next_after_dot_is_digit) {
-            if let Some((end, text)) = self.scan_number_literal() {
-                self.emit(
-                    TokenKind::Number(text),
-                    text,
-                    self.offset,
-                    end,
-                );
-                self.offset = end;
-                self.column += text.chars().count();
-                self.at_line_start = false;
-                return;
-            }
+        if (first_is_digit || (rest.starts_with('.') && next_after_dot_is_digit))
+            && let Some((end, text)) = self.scan_number_literal()
+        {
+            self.emit(TokenKind::Number(text), text, self.offset, end);
+            self.offset = end;
+            self.column += text.chars().count();
+            self.at_line_start = false;
+            return;
         }
 
         let ch = rest.chars().next().unwrap();
@@ -245,7 +319,7 @@ impl<'a> Lexer<'a> {
             let end = self.scan_identifier_end();
             let text = &self.source[self.offset..end];
             let token_kind = classify_identifier(text);
-            self.emit(token_kind.clone(), text, self.offset, end);
+            self.emit(token_kind, text, self.offset, end);
             self.offset = end;
             self.column += text.chars().count();
             self.at_line_start = false;
@@ -274,12 +348,7 @@ impl<'a> Lexer<'a> {
             let end = start + ch.len_utf8();
             let text = &self.source[start..end];
             self.bracket_stack.push(ch);
-            self.emit(
-                TokenKind::Punctuation(text),
-                text,
-                start,
-                end,
-            );
+            self.emit(TokenKind::Punctuation(text), text, start, end);
             self.offset = end;
             self.column += 1;
             self.at_line_start = false;
@@ -297,18 +366,13 @@ impl<'a> Lexer<'a> {
                     '}' => Some('{'),
                     _ => None,
                 };
-                if let Some(expected) = expected {
-                    if self.bracket_stack.last() == Some(&expected) {
-                        self.bracket_stack.pop();
-                    }
+                if let Some(expected) = expected
+                    && self.bracket_stack.last() == Some(&expected)
+                {
+                    self.bracket_stack.pop();
                 }
             }
-            self.emit(
-                TokenKind::Punctuation(text),
-                text,
-                start,
-                end,
-            );
+            self.emit(TokenKind::Punctuation(text), text, start, end);
             self.offset = end;
             self.column += 1;
             self.at_line_start = false;
@@ -319,12 +383,7 @@ impl<'a> Lexer<'a> {
             let start = self.offset;
             let end = start + operator.len();
             let text = &self.source[start..end];
-            self.emit(
-                TokenKind::Operator(text),
-                text,
-                start,
-                end,
-            );
+            self.emit(TokenKind::Operator(text), text, start, end);
             self.offset = end;
             self.column += text.chars().count();
             self.at_line_start = false;
@@ -345,24 +404,20 @@ impl<'a> Lexer<'a> {
         let start = self.offset;
         let end = start + ch.len_utf8();
         let text = &self.source[start..end];
-        self.emit(
-            TokenKind::Punctuation(text),
-            text,
-            start,
-            end,
-        );
+        self.emit(TokenKind::Punctuation(text), text, start, end);
         self.offset = end;
         self.column += 1;
         self.at_line_start = false;
     }
 
     fn handle_line_start(&mut self) {
+        self.line_has_code = false;
         let start = self.offset;
         let mut prefix_len = 0;
         while self.offset + prefix_len < self.source.len()
             && matches!(
                 self.source.as_bytes()[self.offset + prefix_len] as char,
-                ' ' | '\t'
+                ' ' | '\t' | '\x0c'
             )
         {
             prefix_len += 1;
@@ -443,24 +498,34 @@ impl<'a> Lexer<'a> {
 
         let text = &self.source[start..start + newline_len];
         let span = span_for(self.source, start, start + newline_len);
-        if !self.bracket_stack.is_empty() {
+        if !self.bracket_stack.is_empty() || !self.line_has_code {
             self.attach_trivia(Trivia {
                 kind: TriviaKind::Nl,
                 text,
                 span,
             });
             self.offset += newline_len;
-            self.line += text.matches('\n').count();
+            self.line += if text.contains('\n') || text.contains('\r') {
+                1
+            } else {
+                0
+            };
             self.column = 1;
             self.at_line_start = true;
+            self.line_has_code = false;
             return;
         }
 
         self.emit(TokenKind::Newline, text, start, start + newline_len);
         self.offset += newline_len;
-        self.line += text.matches('\n').count();
+        self.line += if text.contains('\n') || text.contains('\r') {
+            1
+        } else {
+            0
+        };
         self.column = 1;
         self.at_line_start = true;
+        self.line_has_code = false;
     }
 
     fn scan_until_line_end(&self) -> usize {
@@ -479,7 +544,7 @@ impl<'a> Lexer<'a> {
     fn scan_whitespace(&self) -> usize {
         let bytes = self.source.as_bytes();
         let mut i = self.offset;
-        while i < bytes.len() && matches!(bytes[i] as char, ' ' | '\t') {
+        while i < bytes.len() && matches!(bytes[i] as char, ' ' | '\t' | '\x0c') {
             i += 1;
         }
         i
@@ -517,7 +582,12 @@ impl<'a> Lexer<'a> {
         } else {
             TokenKind::TStringStart(start_text)
         };
-        self.emit(start_kind, start_text, self.offset, self.offset + start_text.len());
+        self.emit(
+            start_kind,
+            start_text,
+            self.offset,
+            self.offset + start_text.len(),
+        );
         self.offset += start_text.len();
         self.column += start_text.chars().count();
         self.at_line_start = false;
@@ -559,14 +629,23 @@ impl<'a> Lexer<'a> {
                     self.emit(kind, text, chunk_start, self.offset);
                 }
 
-                let literal = if remaining.starts_with("{{") { "{{" } else { "}}" };
+                let literal = if remaining.starts_with("{{") {
+                    "{{"
+                } else {
+                    "}}"
+                };
                 let literal_text = &self.source[self.offset..self.offset + literal.len()];
                 let literal_kind = if is_f_string {
                     TokenKind::FStringMiddle(literal_text)
                 } else {
                     TokenKind::TStringMiddle(literal_text)
                 };
-                self.emit(literal_kind, literal_text, self.offset, self.offset + literal.len());
+                self.emit(
+                    literal_kind,
+                    literal_text,
+                    self.offset,
+                    self.offset + literal.len(),
+                );
                 self.offset += literal.len();
                 self.column += literal.chars().count();
                 chunk_start = self.offset;
@@ -585,19 +664,53 @@ impl<'a> Lexer<'a> {
                 }
 
                 let brace_text = &self.source[self.offset..self.offset + 1];
-                self.emit(TokenKind::Punctuation(brace_text), brace_text, self.offset, self.offset + 1);
+                self.emit(
+                    TokenKind::Punctuation(brace_text),
+                    brace_text,
+                    self.offset,
+                    self.offset + 1,
+                );
                 self.offset += 1;
                 self.column += 1;
+                self.bracket_stack.push('{');
 
-                while self.offset < self.source.len() && !self.source[self.offset..].starts_with('}') {
+                let mut brace_depth = 1usize;
+                while self.offset < self.source.len() {
+                    let remaining = &self.source[self.offset..];
+                    if remaining.starts_with('}') {
+                        if brace_depth == 1 {
+                            break;
+                        }
+                        brace_depth -= 1;
+                        self.step();
+                        continue;
+                    }
+                    if remaining.starts_with('{') {
+                        brace_depth += 1;
+                        self.step();
+                        continue;
+                    }
                     self.step();
                 }
 
                 if self.offset >= self.source.len() {
+                    let start = self.offset.saturating_sub(1);
+                    let span = span_for(self.source, start, self.source.len());
+                    self.diagnostics.push(Diagnostic {
+                        message: format!(
+                            "unterminated {} literal",
+                            if is_f_string { "f-string" } else { "t-string" }
+                        ),
+                        span,
+                        offending: self.source[start..].to_string(),
+                    });
                     return false;
                 }
 
                 let closing_brace_text = &self.source[self.offset..self.offset + 1];
+                if self.bracket_stack.last() == Some(&'{') {
+                    self.bracket_stack.pop();
+                }
                 self.emit(
                     TokenKind::Punctuation(closing_brace_text),
                     closing_brace_text,
@@ -625,11 +738,22 @@ impl<'a> Lexer<'a> {
             self.emit(kind, text, chunk_start, self.source.len());
         }
 
+        let start = self.offset.saturating_sub(1);
+        let span = span_for(self.source, start, self.source.len());
+        self.diagnostics.push(Diagnostic {
+            message: format!(
+                "unterminated {} literal",
+                if is_f_string { "f-string" } else { "t-string" }
+            ),
+            span,
+            offending: self.source[start..].to_string(),
+        });
+
         false
     }
 
     fn scan_string_literal(&self) -> Option<(usize, &'a str, TokenKind<'a>)> {
-        let rest = &self.source[self.offset.clone()..];
+        let rest = &self.source[self.offset..];
         let mut prefix_len = 0usize;
         while prefix_len < rest.len() {
             let ch = rest.as_bytes()[prefix_len] as char;
@@ -658,20 +782,17 @@ impl<'a> Lexer<'a> {
             quote.to_string()
         };
         let mut escaped = false;
-        let is_raw = rest[..prefix_len]
-            .chars()
-            .any(|prefix| matches!(prefix, 'r' | 'R'));
         let mut i = self.offset + prefix_len + quote_len;
 
         while i < self.source.len() {
             let slice = &self.source[i..];
-            if !is_raw && escaped {
+            if escaped {
                 escaped = false;
                 let next_char = slice.chars().next().unwrap();
                 i += next_char.len_utf8();
                 continue;
             }
-            if !is_raw && self.source[i..].starts_with('\\') {
+            if self.source[i..].starts_with('\\') {
                 escaped = true;
                 i += '\\'.len_utf8();
                 continue;
@@ -689,7 +810,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn scan_number_literal(&self) -> Option<(usize, &'a str)> {
-        let rest = &self.source[self.offset.clone()..];
+        let rest = &self.source[self.offset..];
         let mut i = 0usize;
         let bytes = rest.as_bytes();
 
@@ -809,25 +930,33 @@ impl<'a> Lexer<'a> {
     }
 }
 
-fn longest_operator(rest: &str) -> Option<&str> {
-    for candidate in [
-        "::", "**", "==", "!=", "<=", ">=", ":=", "<<", ">>", "//", "+=", "-=", "*=", "/=", "%=",
-        "@=", "&=", "|=", "^=", "~=", "//", "+", "-", "*", "/", "%", "@", "&", "|", "^", "~", "<",
-        ">", "=", "!", "|", "\\", "\n",
-    ] {
-        if rest.starts_with(candidate) {
-            return Some(candidate);
-        }
+fn line_ending_after_backslash(rest: &str) -> Option<(usize, &str)> {
+    let tail = rest.get(1..)?;
+    if tail.starts_with("\r\n") {
+        Some((2, &tail[..2]))
+    } else if tail.starts_with('\r') || tail.starts_with('\n') {
+        Some((1, &tail[..1]))
+    } else {
+        None
     }
-    None
+}
+
+fn longest_operator(rest: &str) -> Option<&str> {
+    [
+        "...", "::", "->", "**=", "<<=", ">>=", "//=", "**", "==", "!=", "<=", ">=", ":=", "<<",
+        ">>", "//", "+=", "-=", "*=", "/=", "%=", "@=", "&=", "|=", "^=", "~=", "+", "-", "*", "/",
+        "%", "@", "&", "|", "^", "~", "<", ">", "=", "!", "|", "\\", "\n",
+    ]
+    .into_iter()
+    .find(|&candidate| rest.starts_with(candidate))
 }
 
 fn classify_identifier(text: &str) -> TokenKind<'_> {
     match text {
         "False" | "None" | "True" | "and" | "as" | "assert" | "async" | "await" | "break"
-        | "class" | "continue" | "def" | "del" | "elif" | "else" | "except" | "finally"
-        | "for" | "from" | "global" | "if" | "import" | "in" | "is" | "lambda" | "nonlocal"
-        | "not" | "or" | "pass" | "raise" | "return" | "try" | "while" | "with" | "yield" => {
+        | "class" | "continue" | "def" | "del" | "elif" | "else" | "except" | "finally" | "for"
+        | "from" | "global" | "if" | "import" | "in" | "is" | "lambda" | "nonlocal" | "not"
+        | "or" | "pass" | "raise" | "return" | "try" | "while" | "with" | "yield" => {
             TokenKind::Keyword(text)
         }
         _ => TokenKind::Identifier(text),
@@ -846,7 +975,10 @@ fn split_string_prefix(rest: &str) -> Option<(usize, &str)> {
     let mut prefix_len = 0usize;
     while prefix_len < rest.len() {
         let ch = rest.as_bytes()[prefix_len] as char;
-        if matches!(ch, 'r' | 'R' | 'u' | 'U' | 'b' | 'B' | 'f' | 'F' | 't' | 'T') {
+        if matches!(
+            ch,
+            'r' | 'R' | 'u' | 'U' | 'b' | 'B' | 'f' | 'F' | 't' | 'T'
+        ) {
             prefix_len += ch.len_utf8();
             continue;
         }

@@ -15,7 +15,9 @@ fn normalize_python_token_stream(tokens: &[Token]) -> Vec<(String, String)> {
         for trivia in &token.leading_trivia {
             match trivia.kind {
                 TriviaKind::Whitespace => {}
-                TriviaKind::Comment => normalized.push(("COMMENT".to_string(), trivia.text.to_string())),
+                TriviaKind::Comment => {
+                    normalized.push(("COMMENT".to_string(), trivia.text.to_string()))
+                }
                 TriviaKind::Nl => normalized.push(("NL".to_string(), trivia.text.to_string())),
             }
         }
@@ -25,25 +27,41 @@ fn normalize_python_token_stream(tokens: &[Token]) -> Vec<(String, String)> {
             TokenKind::Keyword(name) => normalized.push(("NAME".to_string(), name.to_string())),
             TokenKind::Number(value) => normalized.push(("NUMBER".to_string(), value.to_string())),
             TokenKind::String(value) => normalized.push(("STRING".to_string(), value.to_string())),
-            TokenKind::FStringStart(value) => normalized.push(("FSTRING_START".to_string(), value.to_string())),
-            TokenKind::FStringMiddle(value) => normalized.push(("FSTRING_MIDDLE".to_string(), value.to_string())),
-            TokenKind::FStringEnd(value) => normalized.push(("FSTRING_END".to_string(), value.to_string())),
-            TokenKind::TStringStart(value) => normalized.push(("TSTRING_START".to_string(), value.to_string())),
-            TokenKind::TStringMiddle(value) => normalized.push(("TSTRING_MIDDLE".to_string(), value.to_string())),
-            TokenKind::TStringEnd(value) => normalized.push(("TSTRING_END".to_string(), value.to_string())),
+            TokenKind::FStringStart(value) => {
+                normalized.push(("FSTRING_START".to_string(), value.to_string()))
+            }
+            TokenKind::FStringMiddle(value) => {
+                normalized.push(("FSTRING_MIDDLE".to_string(), value.to_string()))
+            }
+            TokenKind::FStringEnd(value) => {
+                normalized.push(("FSTRING_END".to_string(), value.to_string()))
+            }
+            TokenKind::TStringStart(value) => {
+                normalized.push(("TSTRING_START".to_string(), value.to_string()))
+            }
+            TokenKind::TStringMiddle(value) => {
+                normalized.push(("TSTRING_MIDDLE".to_string(), value.to_string()))
+            }
+            TokenKind::TStringEnd(value) => {
+                normalized.push(("TSTRING_END".to_string(), value.to_string()))
+            }
             TokenKind::Newline => normalized.push(("NEWLINE".to_string(), token.text.to_string())),
             TokenKind::Indent => normalized.push(("INDENT".to_string(), String::new())),
             TokenKind::Dedent => normalized.push(("DEDENT".to_string(), String::new())),
             TokenKind::Punctuation(value) => normalized.push(("OP".to_string(), value.to_string())),
             TokenKind::Operator(value) => normalized.push(("OP".to_string(), value.to_string())),
             TokenKind::Eof => {}
-            TokenKind::Error(value) => normalized.push(("ERRORTOKEN".to_string(), value.to_string())),
+            TokenKind::Error(value) => {
+                normalized.push(("ERRORTOKEN".to_string(), value.to_string()))
+            }
         }
 
         for trivia in &token.trailing_trivia {
             match trivia.kind {
                 TriviaKind::Whitespace => {}
-                TriviaKind::Comment => normalized.push(("COMMENT".to_string(), trivia.text.to_string())),
+                TriviaKind::Comment => {
+                    normalized.push(("COMMENT".to_string(), trivia.text.to_string()))
+                }
                 TriviaKind::Nl => normalized.push(("NL".to_string(), trivia.text.to_string())),
             }
         }
@@ -62,7 +80,11 @@ fn python_repr(value: &str) -> String {
         + value.chars().filter(|&ch| ch == '\n').count()
         + value.chars().filter(|&ch| ch == '\r').count()
         + value.chars().filter(|&ch| ch == '\t').count();
-    let quote = if single_quote_cost <= double_quote_cost { "'" } else { "\"" };
+    let quote = if single_quote_cost <= double_quote_cost {
+        "'"
+    } else {
+        "\""
+    };
 
     let mut result = String::from(quote);
     for ch in value.chars() {
@@ -229,7 +251,7 @@ fn enaml_double_colon_operator_is_tokenized() {
         result
             .tokens
             .iter()
-            .any(|token| matches!(token.kind, TokenKind::Operator(ref op) if *op == "::"))
+            .any(|token| matches!(token.kind, TokenKind::Operator(op) if op == "::"))
     );
 }
 
@@ -267,12 +289,17 @@ fn indentation_preserves_real_whitespace_tokens() {
         })
         .collect();
 
-    assert!(trivia_text.iter().any(|text| *text == " "), "missing space token");
+    assert!(trivia_text.contains(&" "), "missing space token");
     assert!(
-        trivia_text.iter().any(|text| *text == "    "),
+        trivia_text.contains(&"    "),
         "missing indentation whitespace token"
     );
-    assert!(result.tokens.iter().any(|token| matches!(token.kind, TokenKind::Indent)));
+    assert!(
+        result
+            .tokens
+            .iter()
+            .any(|token| matches!(token.kind, TokenKind::Indent))
+    );
     assert!(
         result
             .tokens
@@ -290,14 +317,152 @@ fn basic_python_keywords_and_enaml_soft_keywords() {
         "diagnostics: {:?}",
         result.diagnostics
     );
-    let kinds: Vec<_> = result
-        .tokens
-        .iter()
-        .map(|token| token.kind.clone())
-        .collect();
+    let kinds: Vec<_> = result.tokens.iter().map(|token| token.kind).collect();
     assert!(
         kinds
             .iter()
             .any(|kind| matches!(kind, TokenKind::Keyword(_)))
     );
+}
+
+#[test]
+fn lex_result_reconstructs_source_exactly() {
+    for source in [
+        "",
+        "x = 1\n",
+        "if café:\r\n\treturn 1\r\n",
+        "x = 1  # trailing comment\n\n# leading comment\n",
+        "x = (\n    1 + 2\n)\n",
+        "f\"hello {name!r:{width}.{precision}}\"\n",
+        "t'hello {value}'\n",
+        "x = 0xFF; y = ...\n",
+    ] {
+        let result = lex(source);
+        assert_eq!(
+            result.reconstruct(),
+            source,
+            "lexer should reconstruct source exactly"
+        );
+    }
+}
+
+#[test]
+fn compound_peg_operators_are_single_tokens() {
+    let source = "x += y; z **= q; a <<= b; c >>= d; e //= f; def f() -> x: ...";
+    let result = lex(source);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+
+    let operators: Vec<_> = result
+        .tokens
+        .iter()
+        .filter_map(|token| match token.kind {
+            TokenKind::Operator(value) => Some(value),
+            _ => None,
+        })
+        .collect();
+
+    for operator in ["+=", "**=", "<<=", ">>=", "//=", "->", "..."] {
+        assert!(
+            operators.contains(&operator),
+            "missing compound operator {operator:?}: {operators:?}"
+        );
+    }
+}
+
+#[test]
+fn backslash_continuation_is_trivia_and_round_trips() {
+    let source = "value = 1 + \\\r\n    2\r\n";
+    let result = lex(source);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    assert_eq!(result.reconstruct(), source);
+    assert!(
+        result
+            .tokens
+            .iter()
+            .flat_map(|token| {
+                token
+                    .leading_trivia
+                    .iter()
+                    .chain(token.trailing_trivia.iter())
+            })
+            .any(|trivia| matches!(trivia.kind, TriviaKind::Nl) && trivia.text == "\\\r\n")
+    );
+}
+
+#[test]
+fn unterminated_strings_report_errors_without_losing_source() {
+    for source in [
+        "'unterminated",
+        "r\"unterminated",
+        "f'hello {name}",
+        "t\"hello {name}",
+    ] {
+        let result = lex(source);
+        assert!(
+            !result.diagnostics.is_empty(),
+            "unterminated source should diagnose: {source:?}"
+        );
+        assert_eq!(result.reconstruct(), source);
+    }
+}
+
+#[test]
+fn nested_formatted_string_replacements_round_trip() {
+    for source in [
+        "f\"hello {name:{width}.{precision}f}\"",
+        "f\"{({'key': value})}\"",
+        "t\"prefix {items[0]!r:>10}\"",
+    ] {
+        let result = lex(source);
+        assert_eq!(result.reconstruct(), source, "{:?}", result.diagnostics);
+    }
+}
+
+#[test]
+fn prefixed_triple_strings_round_trip() {
+    for source in [
+        "br'''foo\nbaz''' + BR'''foo'''",
+        "Br\"\"\"foo\nbar \\\\ baz\n\"\"\" + bR'''spam\n'''",
+        "rB\"\"\"foo\nbar \\\\ baz\n\"\"\" + Rb'''spam\n'''",
+        "rB\"\"\"foo\r\nbar \\\\ baz\r\n\"\"\" + Rb'''spam\r\n'''\r\n",
+        "x = br'\\'' + ''\ny = rb'\\\\' + '\\\\'\n",
+    ] {
+        let result = lex(source);
+        assert!(
+            result.diagnostics.is_empty(),
+            "{source:?}: {:?}",
+            result.diagnostics
+        );
+        assert_eq!(result.reconstruct(), source);
+    }
+}
+
+#[test]
+fn token_and_trivia_spans_reference_exact_source_slices() {
+    let source = "café = (\r\n    1 + 2  # comment\r\n)\r\n";
+    let result = lex(source);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+
+    for token in &result.tokens {
+        for trivia in token
+            .leading_trivia
+            .iter()
+            .chain(token.trailing_trivia.iter())
+        {
+            let start = trivia.span.start.offset;
+            let end = trivia.span.end.offset;
+            assert!(start <= end);
+            assert_eq!(&source[start..end], trivia.text);
+        }
+
+        let start = token.span.start.offset;
+        let end = token.span.end.offset;
+        assert!(start <= end);
+        match token.kind {
+            TokenKind::Indent | TokenKind::Dedent | TokenKind::Eof => {
+                assert_eq!(start, end);
+            }
+            _ => assert_eq!(&source[start..end], token.text),
+        }
+    }
 }
