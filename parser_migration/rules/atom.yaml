@@ -68,7 +68,7 @@ migration:
       - "SET_EXPR"
     trivia_contract_reviewed: true
     first_tokens:
-      - "IDENTIFIER"
+      - "NAME"
       - "NUMBER"
       - "STRING"
       - "ELLIPSIS"
@@ -79,12 +79,25 @@ migration:
       - "FALSE"
       - "NONE"
     follow_tokens:
-      - "POSTFIX"
-      - "BINARY_OPERATOR"
+      - "DOT"
+      - "LBRACKET"
+      - "LPAREN"
+      - "PLUS"
+      - "MINUS"
+      - "STAR"
+      - "SLASH"
+      - "SLASHSLASH"
+      - "PERCENT"
+      - "MATMUL"
+      - "LSHIFT"
+      - "RSHIFT"
+      - "AMP"
+      - "PIPE"
+      - "CARET"
       - "COMMA"
-      - "R_PAREN"
-      - "R_BRACKET"
-      - "R_BRACE"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
   recovery:
     sync_tokens: []
     diagnostic: null
@@ -100,7 +113,7 @@ migration:
       - "tests/core/parser/invalid/python/expressions/malformed/missing_comma_after_first_expression.py"
     round_trip: true
     precedence: true
-    version_gate: false
+    version_gate: true
   review:
     owner: null
     notes: []

@@ -66,6 +66,31 @@ is complete.  The strict checker verifies referenced fixtures exist and
 parser entries resolve to Rust functions, but it does not by itself establish
 per-rule semantic coverage; that remains part of review.
 
+While migration is in progress, validate and tighten one rule at a time:
+
+.. code-block:: console
+
+   python parser_migration/scripts/validate_rule.py RULE
+   python parser_migration/scripts/check_rule_specs.py --strict --rule RULE
+
+Global ``--strict`` is intentionally limited to reviewed rules until all 285
+specifications are complete.  ``--strict --rule`` requires that the named rule
+leave ``needs-review``/``needs-rereview`` and be backed by traced rule-specific
+fixtures.
+
+Fixture evidence is split into two roles:
+
+* a concrete valid or invalid source fixture is rule-selection evidence: it
+  must be traced through the legacy PEG rule and recorded in the YAML;
+* ``tests/core/parser/test_valid_files.py`` is the shared execution harness,
+  not a substitute for the concrete source fixture.
+
+A migration spec may therefore reference both a small concrete source fixture
+and ``test_valid_files.py``.  The single-rule validator uses the concrete
+fixture for isolated PEG/Rowan diagnostics and invokes the shared harness
+logic for AST/lowering coverage.  Broad ``test_valid_files.py`` parametrization
+must never be the only valid-fixture evidence for a rule.
+
 Editing a rule specification
 ----------------------------
 

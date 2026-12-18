@@ -42,7 +42,7 @@ migration:
       - "ASSERT_STMT"
     trivia_contract_reviewed: true
     first_tokens:
-      - "ASSERT"
+      - "KEYWORD"
     follow_tokens:
       - "NEWLINE"
       - "SEMICOLON"

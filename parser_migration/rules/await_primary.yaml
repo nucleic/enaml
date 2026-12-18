@@ -42,9 +42,13 @@ migration:
       - "AWAIT_EXPR"
     trivia_contract_reviewed: true
     first_tokens:
-      - "AWAIT"
+      - "KEYWORD"
     follow_tokens:
-      - "PRIMARY"
+      - "EOF"
+      - "COMMA"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
   recovery:
     sync_tokens: []
     diagnostic: null

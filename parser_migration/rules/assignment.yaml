@@ -60,14 +60,12 @@ migration:
       - "ASSIGN_STMT"
       - "AUG_ASSIGN_STMT"
       - "TARGET"
-      - "TARGET_LIST"
     trivia_contract_reviewed: true
     first_tokens:
       - "NAME"
-      - "TARGET"
     follow_tokens:
       - "NEWLINE"
-      - "SEMicolon"
+      - "SEMICOLON"
   recovery:
     sync_tokens: []
     diagnostic: null
@@ -77,6 +75,7 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/python/assignment/assignment_targets.py"
+      - "tests/core/parser/valid/python/assignment/annotated_assignment.py"
       - "tests/core/parser/valid/python/assignment/unpacking_assignment.py"
       - "tests/core/parser/valid/python/assignment/augmented_assignment_targets.py"
       - "tests/core/parser/test_valid_files.py"

@@ -386,7 +386,8 @@ impl<'a> Parser<'a> {
             }
 
             let (kind, minimum_version) = match token.kind {
-                TokenKind::Identifier("lazy") => (FeatureKind::LazyImports, (3, 15)),
+                TokenKind::Identifier("lazy") | TokenKind::Keyword("lazy") =>
+                    (FeatureKind::LazyImports, (3, 15)),
                 TokenKind::Identifier("match" | "case") => (FeatureKind::PatternMatching, (3, 10)),
                 TokenKind::Identifier("type") => (FeatureKind::TypeAliases, (3, 12)),
                 TokenKind::TStringStart(_) => (FeatureKind::TString, (3, 14)),
@@ -885,11 +886,7 @@ impl<'a> Parser<'a> {
                     self.start_node_at(checkpoint, SyntaxKind::AwaitExpr);
                     if !self.parse_expression(FACTOR_BINDING_POWER) {
                         let span = current_span(self.current());
-                        self.error(
-                            "expected expression after await",
-                            span,
-                            current_text(self.current()),
-                        );
+                        self.error("invalid syntax", span, current_text(self.current()));
                     }
                     self.finish_node();
                     true
@@ -1096,6 +1093,13 @@ impl<'a> Parser<'a> {
 
         let mut saw_keyword = false;
         loop {
+            let unpack_kind = if matches!(self.current_kind(), Some(SyntaxKind::StarStar)) {
+                Some(SyntaxKind::StarStar)
+            } else if matches!(self.current_kind(), Some(SyntaxKind::Star)) {
+                Some(SyntaxKind::Star)
+            } else {
+                None
+            };
             if matches!(
                 self.current_kind(),
                 Some(SyntaxKind::Star | SyntaxKind::StarStar)
@@ -1106,6 +1110,28 @@ impl<'a> Parser<'a> {
                 {
                     let span = current_span(self.current());
                     self.error("Invalid star expression", span, "*".to_string());
+                }
+                if matches!(
+                    self.current_kind(),
+                    Some(SyntaxKind::Star | SyntaxKind::StarStar)
+                ) {
+                    let unpack_kind = if matches!(self.current_kind(), Some(SyntaxKind::StarStar)) {
+                        "keyword"
+                    } else {
+                        "iterable"
+                    };
+                    let has_assignment = self.lex.tokens[self.index..].iter().take_while(|token| {
+                        !matches!(token.kind, TokenKind::Punctuation(")") | TokenKind::Punctuation(","))
+                    }).any(|token| matches!(token.kind, TokenKind::Punctuation("=")));
+                    if has_assignment {
+                        let span = current_span(self.current());
+                        let message = if unpack_kind == "keyword" {
+                            "cannot assign to keyword argument unpacking"
+                        } else {
+                            "cannot assign to iterable argument unpacking"
+                        };
+                        self.error(message, span, "=".to_string());
+                    }
                 }
                 self.bump();
             }
@@ -1130,6 +1156,21 @@ impl<'a> Parser<'a> {
 
             if matches!(self.current_kind(), Some(SyntaxKind::Equal)) {
                 saw_keyword = true;
+                if unpack_kind == Some(SyntaxKind::Star) {
+                    let span = current_span(self.current());
+                    self.error(
+                        "cannot assign to iterable argument unpacking",
+                        span,
+                        "=".to_string(),
+                    );
+                } else if unpack_kind == Some(SyntaxKind::StarStar) {
+                    let span = current_span(self.current());
+                    self.error(
+                        "cannot assign to keyword argument unpacking",
+                        span,
+                        "=".to_string(),
+                    );
+                }
                 self.bump();
                 if !self.parse_expression(0) {
                     let span = current_span(self.current());
@@ -1391,6 +1432,23 @@ impl<'a> Parser<'a> {
             if dict && matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
                 self.bump();
                 let _ = self.parse_expression(0);
+            } else if dict
+                && !matches!(
+                    self.current_kind(),
+                    Some(
+                        SyntaxKind::Comma
+                            | SyntaxKind::RBrace
+                            | SyntaxKind::Newline
+                            | SyntaxKind::Eof
+                    )
+                )
+            {
+                let span = current_span(self.current());
+                self.error(
+                    "invalid syntax. Perhaps you forgot a comma?",
+                    span,
+                    current_text(self.current()),
+                );
             }
             if matches!(self.current_kind(), Some(SyntaxKind::Comma)) {
                 self.bump();

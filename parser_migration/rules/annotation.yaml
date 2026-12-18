@@ -36,7 +36,7 @@ migration:
     expression_context: null
   syntax:
     nodes:
-      - "ANN_ASSIGN_STMT"
+      - "ANNOTATION"
     trivia_contract_reviewed: true
     first_tokens:
       - "COLON"
@@ -51,10 +51,10 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/assignment/annotated_assignment.py"
+      - "tests/core/parser/valid/python/function_def/basic_and_annotations.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/assignments/targets/list_annotated_target.py"
+      - "tests/core/parser/invalid/python/parameters/function/missing_default_value_for_annotated_parameter.py"
     round_trip: true
     precedence: true
     version_gate: true

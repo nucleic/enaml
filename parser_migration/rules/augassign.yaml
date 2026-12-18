@@ -78,7 +78,19 @@ migration:
       - "TARGET"
     trivia_contract_reviewed: true
     first_tokens:
-      - "AUGASSIGN"
+      - "PLUSEQUAL"
+      - "MINUSEQUAL"
+      - "STAREQUAL"
+      - "MATMULEQUAL"
+      - "SLASHEQUAL"
+      - "PERCENTEQUAL"
+      - "AMPEQUAL"
+      - "PIPEEQUAL"
+      - "CARETEQUAL"
+      - "LSHIFTEQUAL"
+      - "RSHIFTEQUAL"
+      - "STARSTAREQUAL"
+      - "SLASHSLASHEQUAL"
     follow_tokens:
       - "NEWLINE"
       - "SEMICOLON"

@@ -40,10 +40,11 @@ migration:
       - "COMP_IF"
     trivia_contract_reviewed: true
     first_tokens:
-      - "FOR"
-      - "ASYNC"
+      - "KEYWORD"
     follow_tokens:
-      - "CLOSING_DELIMITER"
+      - "RBRACKET"
+      - "RBRACE"
+      - "RPAREN"
   recovery:
     sync_tokens: []
     diagnostic: null
@@ -52,9 +53,9 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/comprehensions"
+      - "tests/core/parser/valid/python/comprehensions/set_and_dict_comprehensions.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/comprehensions"
+      - "tests/core/parser/invalid/python/comprehensions/grammar/missing_target_parentheses.py"
     round_trip: true
     precedence: false
     version_gate: false

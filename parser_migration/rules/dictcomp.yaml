@@ -50,7 +50,7 @@ migration:
     first_tokens:
       - "LBRACE"
     follow_tokens:
-      - "R_BRACE"
+      - "RBRACE"
   recovery:
     sync_tokens: []
     diagnostic: null
@@ -60,12 +60,13 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/python/comprehensions/set_and_dict_comprehensions.py"
+      - "tests/core/parser/valid/python/comprehensions_unpacking/dict.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/comprehensions"
+      - "tests/core/parser/invalid/python/comprehensions/pre_315/dict_double_star_unpacking.py"
     round_trip: true
     precedence: true
-    version_gate: false
+    version_gate: true
   review:
     owner: null
     notes: []

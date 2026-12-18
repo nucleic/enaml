@@ -43,10 +43,20 @@ migration:
       - "BOOL_EXPR"
     trivia_contract_reviewed: true
     first_tokens:
-      - "AND"
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+      - "MINUS"
+      - "PLUS"
+      - "TILDE"
     follow_tokens:
-      - "OR"
-      - "IF"
+      - "KEYWORD"
+      - "EOF"
+      - "COMMA"
+      - "RPAREN"
   recovery:
     sync_tokens: []
     diagnostic: null

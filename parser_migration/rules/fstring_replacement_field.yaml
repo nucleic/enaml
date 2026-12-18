@@ -43,7 +43,6 @@ migration:
     nodes:
       - "FSTRING_FIELD"
       - "FORMAT_CONVERSION"
-      - "FORMAT_SPEC"
     trivia_contract_reviewed: true
     first_tokens:
       - "LBRACE"
@@ -58,6 +57,7 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/python/fstrings/simple_replacement.py"
+      - "tests/core/parser/valid/python/fstrings/format_specifiers.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/fstrings/diagnostics/invalid_conversion_character.py"

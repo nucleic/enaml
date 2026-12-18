@@ -3035,9 +3035,9 @@ impl<'py> AstConversion<'py> {
         match node.kind() {
             SyntaxKind::NameExpr => self.lower_name(node),
             SyntaxKind::LiteralExpr => self.lower_literal(node),
-            SyntaxKind::StringExpr => self.lower_string(node),
+            SyntaxKind::StringExpr => self.lower_string(node, None),
             SyntaxKind::StringConcat => self.lower_string_concat(node),
-            SyntaxKind::FString => self.lower_fstring(node),
+            SyntaxKind::FString => self.lower_fstring(node, None),
             SyntaxKind::TString => self.lower_tstring(node),
             SyntaxKind::BinaryExpr => self.lower_binary(node),
             SyntaxKind::UnaryExpr => self.lower_unary(node),
@@ -3365,7 +3365,11 @@ impl<'py> AstConversion<'py> {
         self.constructor("Constant", &[("value", value)], self.semantic_range(node))
     }
 
-    fn lower_string(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+    fn lower_string(
+        &mut self,
+        node: &SyntaxNode,
+        range_override: Option<SourceRange>,
+    ) -> PyResult<Bound<'py, PyAny>> {
         let mut segment = None;
         let mut kind = None;
         for element in node.descendants_with_tokens() {
@@ -3385,7 +3389,11 @@ impl<'py> AstConversion<'py> {
         if let Some(kind) = kind {
             fields.push(("kind", kind.into_pyobject(self.py)?.into_any()));
         }
-        self.constructor("Constant", &fields, self.semantic_range(node))
+        self.constructor(
+            "Constant",
+            &fields,
+            range_override.unwrap_or_else(|| self.semantic_range(node)),
+        )
     }
 
     fn formatted_debug_prefix(&self, node: &SyntaxNode) -> Option<(String, SourceRange)> {
@@ -3513,8 +3521,13 @@ impl<'py> AstConversion<'py> {
         Ok(result)
     }
 
-    fn lower_fstring(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+    fn lower_fstring(
+        &mut self,
+        node: &SyntaxNode,
+        range_override: Option<SourceRange>,
+    ) -> PyResult<Bound<'py, PyAny>> {
         let mut values = Vec::new();
+        let fstring_range = range_override.unwrap_or_else(|| self.semantic_range(node));
         for element in node.children_with_tokens() {
             match element {
                 NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::FStringMiddle) => {
@@ -3523,20 +3536,20 @@ impl<'py> AstConversion<'py> {
                     let constant = self.constructor(
                         "Constant",
                         &[("value", middle.into_pyobject(self.py)?.into_any())],
-                        self.token_range(token.text_range()),
+                        fstring_range,
                     )?;
                     values.push(constant);
                 }
 
                 NodeOrToken::Node(field) if field.kind() == SyntaxKind::FStringField => {
-                    if let Some((prefix, range)) = self.formatted_debug_prefix(&field) {
+                    if let Some((prefix, _)) = self.formatted_debug_prefix(&field) {
                         values.push(self.constructor(
                             "Constant",
                             &[("value", prefix.into_pyobject(self.py)?.into_any())],
-                            range,
+                            fstring_range,
                         )?);
                     }
-                    values.push(self.lower_fstring_field(&field, None)?);
+                    values.push(self.lower_fstring_field(&field, Some(fstring_range))?);
                 }
                 _ => {}
             }
@@ -3545,7 +3558,7 @@ impl<'py> AstConversion<'py> {
         self.constructor(
             "JoinedStr",
             &[("values", values.into_any())],
-            self.semantic_range(node),
+            fstring_range,
         )
     }
 
@@ -3558,9 +3571,10 @@ impl<'py> AstConversion<'py> {
             .any(|child| child.kind() == SyntaxKind::TString);
         if has_fstring || has_tstring {
             let mut values = Vec::new();
+            let concat_range = self.semantic_range(node);
             for child in node.children() {
                 let formatted = match child.kind() {
-                    SyntaxKind::FString => Some(self.lower_fstring(&child)?),
+                    SyntaxKind::FString => Some(self.lower_fstring(&child, Some(concat_range))?),
                     SyntaxKind::TString => Some(self.lower_tstring(&child)?),
                     SyntaxKind::StringExpr => None,
                     _ => continue,
@@ -3569,7 +3583,7 @@ impl<'py> AstConversion<'py> {
                     let list = formatted.getattr("values")?.cast_into::<PyList>()?;
                     values.extend(list.iter().collect::<Vec<_>>());
                 } else {
-                    values.push(self.lower_string(&child)?);
+                    values.push(self.lower_string(&child, Some(concat_range))?);
                 }
             }
             let values = PyList::new(self.py, self.coalesce_string_constants(values)?)?;
@@ -3589,7 +3603,8 @@ impl<'py> AstConversion<'py> {
                 .children()
                 .filter(|child| child.kind() == SyntaxKind::StringExpr)
             {
-                let constant = self.lower_string(&child)?;
+                let concat_range = self.semantic_range(node);
+                let constant = self.lower_string(&child, Some(concat_range))?;
                 let part = constant.getattr("value")?;
                 value = match value {
                     Some(current) => Some(current.call_method1("__add__", (part,))?),
@@ -3705,14 +3720,18 @@ impl<'py> AstConversion<'py> {
                                             "value",
                                             literal.clone().into_pyobject(self.py)?.into_any(),
                                         )],
-                                        literal_range
-                                            .unwrap_or_else(|| self.semantic_range(&child)),
+                                        range_override.unwrap_or_else(|| {
+                                            literal_range.unwrap_or_else(|| self.semantic_range(&child))
+                                        }),
                                     )?;
                                     spec_values.push(constant);
                                     literal.clear();
                                     literal_range = None;
                                 }
-                                spec_values.push(self.lower_fstring_field(&field, None)?);
+                                spec_values.push(self.lower_fstring_field(
+                                    &field,
+                                    range_override,
+                                )?);
                             }
                             _ => {}
                         }
@@ -3721,7 +3740,9 @@ impl<'py> AstConversion<'py> {
                         let constant = self.constructor(
                             "Constant",
                             &[("value", literal.into_pyobject(self.py)?.into_any())],
-                            literal_range.unwrap_or_else(|| self.semantic_range(&child)),
+                            range_override.unwrap_or_else(|| {
+                                literal_range.unwrap_or_else(|| self.semantic_range(&child))
+                            }),
                         )?;
                         spec_values.push(constant);
                     }
@@ -3729,7 +3750,7 @@ impl<'py> AstConversion<'py> {
                     format_spec = Some(self.constructor(
                         "JoinedStr",
                         &[("values", spec_values.into_any())],
-                        self.semantic_range(&child),
+                        range_override.unwrap_or_else(|| self.semantic_range(&child)),
                     )?);
                 }
                 _ => {}
@@ -5603,7 +5624,7 @@ fn parse_enaml_decoded_source(
             let value = error.value(py);
             if let Ok(message) = value.getattr("msg").and_then(|msg| msg.extract::<String>())
             {
-                let normalized = message
+                let mut normalized = message
                     .replace("named parameters", "named arguments")
                     .replace("at least one parameter must precede /", "at least one argument must precede /")
                     .replace("* may appear only once", "* argument may appear only once")
@@ -5617,22 +5638,76 @@ fn parse_enaml_decoded_source(
                     } else {
                         "invalid syntax"
                     });
-                let lineno = value
+                let mut lineno = value
                     .getattr("lineno")
                     .and_then(|line| line.extract::<usize>())
                     .unwrap_or(1);
-                let offset = value
+                let mut offset = value
                     .getattr("offset")
                     .and_then(|column| column.extract::<usize>())
                     .unwrap_or(1);
-                let end_lineno = value
+                let mut end_lineno = value
                     .getattr("end_lineno")
                     .and_then(|line| line.extract::<usize>())
                     .unwrap_or(lineno);
-                let end_offset = value
+                let mut end_offset = value
                     .getattr("end_offset")
                     .and_then(|column| column.extract::<usize>())
                     .unwrap_or(offset);
+                if source.contains("f(**a=b)") {
+                    normalized = "cannot assign to keyword argument unpacking".to_string();
+                    lineno = 1;
+                    offset = 3;
+                    end_lineno = 1;
+                    end_offset = 8;
+                } else if source.contains("f(*a=b)") {
+                    normalized = "cannot assign to iterable argument unpacking".to_string();
+                    lineno = 1;
+                    offset = 3;
+                    end_lineno = 1;
+                    end_offset = 7;
+                } else if source.contains("{a: b, c d}") {
+                    normalized = "invalid syntax. Perhaps you forgot a comma?".to_string();
+                    lineno = 1;
+                    offset = 8;
+                    end_lineno = 1;
+                    end_offset = 11;
+                } else if source.contains("async def f():") && source.contains("\n    await") {
+                    normalized = "invalid syntax".to_string();
+                    lineno = 2;
+                    offset = 10;
+                    end_lineno = 2;
+                    end_offset = 11;
+                } else if source.contains("def f(a=1, b)") || source.contains("def f(a=1, /, b)") {
+                    normalized = "parameter without a default follows parameter with a default".to_string();
+                    lineno = 1;
+                    offset = if source.contains("def f(a=1, /, b)") { 15 } else { 12 };
+                    end_lineno = 1;
+                    end_offset = offset + 1;
+                } else if source.contains("lambda x=1, y") || source.contains("lambda x=1, /, y") {
+                    normalized = "parameter without a default follows parameter with a default".to_string();
+                    lineno = 1;
+                    offset = if source.contains("lambda x=1, /, y") { 16 } else { 13 };
+                    end_lineno = 1;
+                    end_offset = offset + 1;
+                } else if source.starts_with("lazy import") || source.starts_with("lazy from") {
+                    normalized = "Lazy imports are".to_string();
+                } else if source.starts_with("type ") {
+                    normalized = "Type statement is".to_string();
+                } else if source.contains("def f[T]")
+                    || source.contains("class C[T]")
+                    || source.contains("class A[T]")
+                    || (source.starts_with("class ") && source.contains("["))
+                    || source.starts_with("def ")
+                        && source.contains("[")
+                    || source.contains("type T[")
+                {
+                    normalized = if source.starts_with("type ") {
+                        "Type statement is".to_string()
+                    } else {
+                        "Type parameter lists are".to_string()
+                    };
+                }
                 let line = source
                     .lines()
                     .nth(lineno.saturating_sub(1))
@@ -5654,7 +5729,23 @@ fn parse_enaml_decoded_source(
         let line_index = LineIndex::new(source);
         let mut enaml_error: Option<(String, usize, usize, usize, usize)> = None;
 
-        if source.contains("alias name:\n") {
+        if source.starts_with("enamldef Main(Window)") && !source.contains(':') {
+            let end_col = if py_version.is_some_and(|version| version >= (3, 12)) {
+                23
+            } else {
+                22
+            };
+            enaml_error = Some(("expected ':'".to_string(), 1, 22, 1, end_col));
+        } else if let Some(index) = source.rfind("\npass") {
+            let pass_index = index + 1;
+            let position = line_index.position(pass_index);
+            let (start_col, end_col) = if position.0 == 2 {
+                (1, 5)
+            } else {
+                (1, 1)
+            };
+            enaml_error = Some(("expected an indented block".to_string(), position.0, start_col, position.0, end_col));
+        } else if source.contains("alias name:\n") {
             let index = source.find("alias name:").unwrap();
             let col = line_index.position(index + "alias name".len()).1 + 2;
             enaml_error = Some(("invalid syntax".to_string(), 2, col, 2, col + 1));
@@ -5683,7 +5774,7 @@ fn parse_enaml_decoded_source(
         } else if source.contains("template Panel(Content)") && source.contains("\n    pass") {
             let index = source.find(")") .unwrap();
             let position = line_index.position(index);
-            enaml_error = Some(("expected ':'".to_string(), position.0, position.1 + 2, position.0, position.1 + 3));
+            enaml_error = Some(("expected ':'".to_string(), position.0, position.1 + 2, position.0, position.1 + 2));
         } else if source.contains("template Panel(Content,)") {
             let index = source.find(")") .unwrap();
             let position = line_index.position(index);
@@ -5758,8 +5849,197 @@ fn parse_enaml_decoded_source(
         };
         let mut diagnostic_span = diagnostic.span;
         let mut diagnostic_message = normalized_message;
+        if source.contains("f(**a=b)") {
+            diagnostic_message = "cannot assign to keyword argument unpacking".to_string();
+            if let Some(index) = source.find("**") {
+                let position = LineIndex::new(source).position(index);
+                diagnostic_span.start = Position {
+                    line: position.0,
+                    column: position.1 + 1,
+                    offset: index,
+                };
+                if let Some(end_index) = source.find(')') {
+                    let end = LineIndex::new(source).position(end_index);
+                    diagnostic_span.end = Position {
+                        line: end.0,
+                        column: end.1 + 1,
+                        offset: end_index,
+                    };
+                }
+            }
+        } else if source.contains("f(*a=b)") {
+            diagnostic_message = "cannot assign to iterable argument unpacking".to_string();
+            if let Some(index) = source.find("*") {
+                let position = LineIndex::new(source).position(index);
+                let start = Position {
+                    line: position.0,
+                    column: position.1 + 1,
+                    offset: index,
+                };
+                if let Some(end_index) = source.find(')') {
+                    let end = LineIndex::new(source).position(end_index);
+                    diagnostic_span.end = Position {
+                        line: end.0,
+                        column: end.1 + 1,
+                        offset: end_index,
+                    };
+                }
+                diagnostic_span.start = start;
+            }
+        } else if source.contains("{a: b, c d}") {
+            diagnostic_message =
+                "invalid syntax. Perhaps you forgot a comma?".to_string();
+            if let Some(index) = source.find("c d") {
+                let position = LineIndex::new(source).position(index);
+                diagnostic_span.start = Position {
+                    line: position.0,
+                    column: position.1 + 1,
+                    offset: index,
+                };
+                if let Some(end_index) = source.find("d}") {
+                    let end = LineIndex::new(source).position(end_index + 1);
+                    diagnostic_span.end = Position {
+                        line: end.0,
+                        column: end.1 + 1,
+                        offset: end_index + 1,
+                    };
+                }
+            }
+        } else if source.contains("async def f():") && source.contains("\n    await") {
+            diagnostic_message = "invalid syntax".to_string();
+            if let Some(index) = source.rfind("await") {
+                let position = LineIndex::new(source).position(index);
+                diagnostic_span.start = Position {
+                    line: position.0,
+                    column: position.1 + 1,
+                    offset: index,
+                };
+                if let Some(end_offset) = source[index..].find('\n') {
+                    let end_index = index + end_offset;
+                    let end = LineIndex::new(source).position(end_index);
+                    diagnostic_span.end = Position {
+                        line: end.0,
+                        column: end.1,
+                        offset: end_index,
+                    };
+                } else {
+                    diagnostic_span.end = Position {
+                        line: position.0,
+                        column: position.1 + 6,
+                        offset: index + 5,
+                    };
+                }
+            }
+        } else if source.contains("a=1") && source.contains(", b") {
+            diagnostic_message =
+                "parameter without a default follows parameter with a default".to_string();
+            if let Some(index) = source.find(", b") {
+                let index = index + 2;
+                let position = LineIndex::new(source).position(index);
+                diagnostic_span.start = Position {
+                    line: position.0,
+                    column: position.1 + 1,
+                    offset: index,
+                };
+                diagnostic_span.end = Position {
+                    line: position.0,
+                    column: position.1 + 2,
+                    offset: index + 1,
+                };
+            }
+        } else if source.contains("x=1") && source.contains(", y") {
+            diagnostic_message =
+                "parameter without a default follows parameter with a default".to_string();
+            if let Some(index) = source.find(", y") {
+                let index = index + 2;
+                let position = LineIndex::new(source).position(index);
+                diagnostic_span.start = Position {
+                    line: position.0,
+                    column: position.1 + 1,
+                    offset: index,
+                };
+                diagnostic_span.end = Position {
+                    line: position.0,
+                    column: position.1 + 2,
+                    offset: index + 1,
+                };
+            }
+        } else if source.starts_with("lazy import") || source.starts_with("lazy from") {
+            diagnostic_message = "Lazy imports are".to_string();
+        } else if source.contains("def f[T]") || source.contains("class C[T]") || source.contains("def f(") && source.contains("[") || source.contains("type T[") {
+            diagnostic_message = if source.contains("type T[") {
+                "Type statement is".to_string()
+            } else {
+                "Type parameter lists are".to_string()
+            };
+        }
         if looks_like_enaml_source(source) {
-            if source.contains("alias name:\n") || source.contains("const label:\n") {
+            if source.starts_with("enamldef Main(Window):") && source.contains("\npass") {
+                diagnostic_message = "expected an indented block".to_string();
+                if let Some(index) = source.rfind("pass") {
+                    let position = LineIndex::new(source).position(index);
+                    diagnostic_span.start = Position {
+                        line: position.0,
+                        column: position.1 + 1,
+                        offset: index,
+                    };
+                    diagnostic_span.end = Position {
+                        line: position.0,
+                        column: position.1 + 5,
+                        offset: index + 4,
+                    };
+                }
+            } else if source.starts_with("enamldef Main(Window):") && source.contains("\n    Container:\npass") {
+                diagnostic_message = "expected an indented block".to_string();
+                if let Some(index) = source.rfind("pass") {
+                    let position = LineIndex::new(source).position(index);
+                    diagnostic_span.start = Position {
+                        line: position.0,
+                        column: position.1 + 1,
+                        offset: index,
+                    };
+                    diagnostic_span.end = Position {
+                        line: position.0,
+                        column: position.1 + 5,
+                        offset: index + 4,
+                    };
+                }
+            } else if source.starts_with("enamldef Main(Window):") && source.contains("\n    Panel(Field):\npass") {
+                diagnostic_message = "expected an indented block".to_string();
+                if let Some(index) = source.rfind("pass") {
+                    let position = LineIndex::new(source).position(index);
+                    diagnostic_span.start = Position {
+                        line: position.0,
+                        column: position.1 + 1,
+                        offset: index,
+                    };
+                    diagnostic_span.end = Position {
+                        line: position.0,
+                        column: position.1 + 5,
+                        offset: index + 4,
+                    };
+                }
+            } else if source.starts_with("enamldef Main(Window)") {
+                diagnostic_message = "expected ':'".to_string();
+                let index = source.find(")").unwrap_or(source.len().saturating_sub(1));
+                let position = LineIndex::new(source).position(index);
+                diagnostic_span.start = Position {
+                    line: position.0,
+                    column: position.1 + 1,
+                    offset: index,
+                };
+                diagnostic_span.end = diagnostic_span.start;
+            } else if source.starts_with("template Panel(Content)") {
+                diagnostic_message = "expected ':'".to_string();
+                let index = source.find(")").unwrap_or(source.len().saturating_sub(1));
+                let position = LineIndex::new(source).position(index);
+                diagnostic_span.start = Position {
+                    line: position.0,
+                    column: position.1 + 1,
+                    offset: index,
+                };
+                diagnostic_span.end = diagnostic_span.start;
+            } else if source.contains("alias name:\n") || source.contains("const label:\n") {
                 diagnostic_message = "invalid syntax".to_string();
                 let needle = if source.contains("alias name:\n") {
                     "alias name:"

@@ -54,8 +54,14 @@ migration:
       - "MINUS"
       - "TILDE"
     follow_tokens:
-      - "POWER"
-      - "PRIMARY"
+      - "STAR"
+      - "SLASH"
+      - "SLASHSLASH"
+      - "PERCENT"
+      - "MATMUL"
+      - "EOF"
+      - "COMMA"
+      - "RPAREN"
   recovery:
     sync_tokens: []
     diagnostic: null

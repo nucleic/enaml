@@ -1015,6 +1015,7 @@ impl<'a> Parser<'a> {
         let mut saw_star = false;
         let mut saw_var_keyword = false;
         let mut saw_slash = false;
+        let mut saw_default = false;
         while !matches!(
             self.current_kind(),
             Some(SyntaxKind::RParen) | Some(SyntaxKind::Newline) | Some(SyntaxKind::Eof)
@@ -1114,6 +1115,8 @@ impl<'a> Parser<'a> {
                     super::current_text(self.current()),
                 );
             }
+            let param_span = super::current_span(self.current());
+            let param_text = super::current_text(self.current());
             self.bump();
             if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
                 self.start_node(SyntaxKind::Annotation);
@@ -1126,6 +1129,13 @@ impl<'a> Parser<'a> {
                 self.bump();
                 let _ = self.parse_expression(0);
                 self.finish_node();
+                saw_default = true;
+            } else if saw_default {
+                self.error(
+                    "parameter without a default follows parameter with a default",
+                    param_span,
+                    param_text,
+                );
             }
             self.finish_node();
         }

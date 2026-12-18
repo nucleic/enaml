@@ -18,6 +18,12 @@ from ..enaml_ast import Module
 from .enaml_parser import EnamlParser
 
 
+def _use_rust_parser() -> bool:
+    """Return whether parsing should use the Rust Rowan implementation."""
+    legacy = os.environ.get("ENAML_LEGACY_PARSER", "").lower()
+    return legacy not in {"1", "true", "yes"}
+
+
 def _parse(
     stream: TextIO,
     path: str = "Enaml",
@@ -93,11 +99,7 @@ def parse(
         DeprecationWarning,
         stacklevel=2,
     )
-    use_rust = (
-        os.environ.get("ENAML_LEGACY_PARSER", "").lower() not in {"1", "true", "yes"}
-        and os.environ.get("ENAML_RUST_PARSER", "").lower() in {"1", "true", "yes"}
-    )
-    if use_rust:
+    if _use_rust_parser():
         from enaml._rust import parse_enaml_source
         return parse_enaml_source(source.encode("utf-8"), filename, py_version)
 
@@ -117,11 +119,7 @@ def parse_bytes(
     verbose: bool = False,
 ) -> Module:
     """Parse Enaml source from a byte string."""
-    use_rust = (
-        os.environ.get("ENAML_LEGACY_PARSER", "").lower() not in {"1", "true", "yes"}
-        and os.environ.get("ENAML_RUST_PARSER", "").lower() in {"1", "true", "yes"}
-    )
-    if use_rust:
+    if _use_rust_parser():
         from enaml._rust import parse_enaml_source
         return parse_enaml_source(source, filename, py_version)
     encoding, _ = tokenize.detect_encoding(io.BytesIO(source).readline)
@@ -143,11 +141,7 @@ def parse_file(
 ) -> Module:
     """Parse an Enaml source file through the lexer encoding boundary."""
     path = Path(path)
-    use_rust = (
-        os.environ.get("ENAML_LEGACY_PARSER", "").lower() not in {"1", "true", "yes"}
-        and os.environ.get("ENAML_RUST_PARSER", "").lower() in {"1", "true", "yes"}
-    )
-    if use_rust:
+    if _use_rust_parser():
         from enaml._rust import parse_enaml_file
         return parse_enaml_file(str(path))
     return parse_bytes(path.read_bytes(), filename=str(path), py_version=py_version, verbose=verbose)
