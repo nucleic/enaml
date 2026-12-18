@@ -237,6 +237,15 @@ impl Drop for AnalysisWaitGuard {
     }
 }
 
+#[derive(Debug, Clone)]
+struct SemanticSignatureState {
+    generation: u64,
+    signature: String,
+    version: i64,
+    target_version: (u8, u8),
+    pending_generation: Option<u64>,
+}
+
 #[derive(Debug)]
 pub struct ProtocolServer {
     client: Client,
@@ -248,6 +257,7 @@ pub struct ProtocolServer {
     semantic_refresh_pending: Arc<AtomicBool>,
     semantic_signatures: Arc<RwLock<HashMap<String, String>>>,
     semantic_signature_generations: Arc<RwLock<HashMap<String, u64>>>,
+    semantic_signature_states: Arc<RwLock<HashMap<String, SemanticSignatureState>>>,
     #[cfg(test)]
     analysis_barrier: Option<Arc<AnalysisBarrier>>,
 }
@@ -279,6 +289,7 @@ impl ProtocolServer {
             semantic_refresh_pending: Arc::new(AtomicBool::new(false)),
             semantic_signatures: Arc::new(RwLock::new(HashMap::new())),
             semantic_signature_generations: Arc::new(RwLock::new(HashMap::new())),
+            semantic_signature_states: Arc::new(RwLock::new(HashMap::new())),
             #[cfg(test)]
             analysis_barrier: None,
         }
@@ -430,23 +441,35 @@ impl ProtocolServer {
             return;
         }
 
-        let mut signature_generations = self.semantic_signature_generations.write().await;
-        if signature_generations
+        let mut states = self.semantic_signature_states.write().await;
+        let changed = states.get(uri).is_some_and(|state| {
+            state.signature != signature
+                || state.version != snapshot.version()
+                || state.target_version != snapshot.target_version()
+        });
+        let is_new = !states.contains_key(uri);
+        if states
             .get(uri)
-            .is_some_and(|committed| *committed > generation)
+            .is_some_and(|state| state.generation > generation)
         {
+            drop(states);
             return;
         }
-        signature_generations.insert(uri.to_string(), generation);
-        drop(signature_generations);
-
-        let mut signatures = self.semantic_signatures.write().await;
-        let changed = signatures
-            .get(uri)
-            .is_some_and(|previous| previous != &signature);
-        let is_new = !signatures.contains_key(uri);
-        signatures.insert(uri.to_string(), signature);
-        drop(signatures);
+        states.insert(
+            uri.to_string(),
+            SemanticSignatureState {
+                generation,
+                signature,
+                version: snapshot.version(),
+                target_version: snapshot.target_version(),
+                pending_generation: if changed || is_new {
+                    Some(generation)
+                } else {
+                    None
+                },
+            },
+        );
+        drop(states);
         if changed || is_new {
             self.semantic_refresh_pending.store(true, Ordering::SeqCst);
             self.send_semantic_refresh_if_supported().await;
@@ -472,6 +495,17 @@ impl ProtocolServer {
         if !supports_refresh {
             return;
         }
+        let mut states = self.semantic_signature_states.write().await;
+        let has_pending = states
+            .values()
+            .any(|state| state.pending_generation.is_some());
+        if !has_pending {
+            return;
+        }
+        for state in states.values_mut() {
+            state.pending_generation = None;
+        }
+        drop(states);
         self.semantic_refresh_pending.store(false, Ordering::SeqCst);
         match self.client.semantic_tokens_refresh().await {
             Ok(()) => {}
@@ -686,6 +720,7 @@ impl LanguageServer for ProtocolServer {
         let _lifecycle = self.lifecycle.lock().await;
         self.shutdown_received.store(true, Ordering::SeqCst);
         self.semantic_refresh_pending.store(false, Ordering::SeqCst);
+        self.semantic_signature_states.write().await.clear();
         self.client
             .send_notification::<ProcessExitNotification>(ProcessExitParams {
                 code: 0,
@@ -779,6 +814,10 @@ impl LanguageServer for ProtocolServer {
         self.documents.write().await.close(uri.as_str());
         self.semantic_signatures.write().await.remove(uri.as_str());
         self.semantic_signature_generations
+            .write()
+            .await
+            .remove(uri.as_str());
+        self.semantic_signature_states
             .write()
             .await
             .remove(uri.as_str());
