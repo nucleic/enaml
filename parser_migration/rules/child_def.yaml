@@ -27,12 +27,12 @@ evidence:
     - "Pass"
   version_gates: []
 migration:
-  status: "needs-review"
+  status: "confirmed"
   classification:
     suggested: "recursive-descent"
-    confirmed: null
+    confirmed: "recursive-descent"
   parser:
-    entry: null
+    entry: "parse_child_def"
     strategy: "recursive-descent"
     binding_power: null
     associativity: null
@@ -40,19 +40,24 @@ migration:
   syntax:
     nodes:
       - "CHILD_DEF"
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+      - "CHILD_DEF_BODY"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "IDENTIFIER"
+    follow_tokens:
+      - "NEWLINE"
+      - "EOF"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
     route: "direct-python-ast"
-    reviewed: false
+    reviewed: true
   tests:
-    valid_fixtures: []
+    valid_fixtures:
+      - "tests/core/parser/valid/enaml/children/inline_child.enaml"
     invalid_fixtures: []
-    round_trip: false
+    round_trip: true
     precedence: false
     version_gate: false
   review:

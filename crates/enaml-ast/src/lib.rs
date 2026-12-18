@@ -1299,6 +1299,67 @@ impl<'py> AstConversion<'py> {
         )
     }
 
+    fn lower_enaml_body_list(&mut self, node: &SyntaxNode) -> PyResult<Vec<Bound<'py, PyAny>>> {
+        let mut body = Vec::new();
+        for child in node.children() {
+            match child.kind() {
+                SyntaxKind::StorageExpr => body.push(self.lower_storage_expr(&child)?),
+                SyntaxKind::ConstExpr => body.push(self.lower_const_expr(&child)?),
+                SyntaxKind::AliasExpr => body.push(self.lower_alias_expr(&child)?),
+                SyntaxKind::Binding => body.push(self.lower_binding(&child)?),
+                SyntaxKind::ExBinding => body.push(self.lower_ex_binding(&child)?),
+                SyntaxKind::ChildDef => body.push(self.lower_child_def(&child)?),
+                _ => {}
+            }
+        }
+        Ok(body)
+    }
+
+    fn lower_child_def(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let direct_tokens: Vec<_> = node
+            .children_with_tokens()
+            .filter_map(|element| match element {
+                NodeOrToken::Token(token) => Some((token.kind(), token.text().to_string())),
+                _ => None,
+            })
+            .collect();
+        let mut names: Vec<_> = direct_tokens
+            .iter()
+            .filter_map(|(kind, text)| {
+                if matches!(kind, SyntaxKind::Ident | SyntaxKind::Keyword) {
+                    Some(text.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let typename = names.first().cloned().unwrap_or_default();
+        let identifier = if names.len() > 1 {
+            names.remove(1)
+        } else {
+            String::new()
+        };
+
+        let mut body = Vec::new();
+        if let Some(body_node) = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::ChildDefBody)
+        {
+            body = self.lower_enaml_body_list(&body_node)?;
+        }
+
+        self.constructor_from(
+            &self.enaml_ast,
+            "ChildDef",
+            &[
+                ("typename", typename.into_pyobject(self.py)?.into_any()),
+                ("identifier", identifier.into_pyobject(self.py)?.into_any()),
+                ("body", PyList::new(self.py, body)?.into_any()),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
     fn lower_enamldef(
         &mut self,
         node: &SyntaxNode,
@@ -1341,16 +1402,7 @@ impl<'py> AstConversion<'py> {
             .children()
             .find(|child| child.kind() == SyntaxKind::EnamlDefBody)
         {
-            for child in body_node.children() {
-                match child.kind() {
-                    SyntaxKind::StorageExpr => body.push(self.lower_storage_expr(&child)?),
-                    SyntaxKind::ConstExpr => body.push(self.lower_const_expr(&child)?),
-                    SyntaxKind::AliasExpr => body.push(self.lower_alias_expr(&child)?),
-                    SyntaxKind::Binding => body.push(self.lower_binding(&child)?),
-                    SyntaxKind::ExBinding => body.push(self.lower_ex_binding(&child)?),
-                    _ => {}
-                }
-            }
+            body = self.lower_enaml_body_list(&body_node)?;
         }
 
         self.constructor_from(
