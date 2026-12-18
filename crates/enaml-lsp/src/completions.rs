@@ -79,6 +79,124 @@ fn project_export_allowed(
     )
 }
 
+fn dot_base(snapshot: &DocumentSnapshot, position: LspPosition) -> Option<(String, String)> {
+    let line = snapshot
+        .text()
+        .split_inclusive('\n')
+        .nth(position.line as usize)
+        .map(|line| line.trim_end_matches(['\r', '\n']))
+        .unwrap_or("");
+    let character = position.character as usize;
+    let byte_index = line
+        .char_indices()
+        .nth(character)
+        .map(|(index, _)| index)
+        .unwrap_or(line.len())
+        .min(line.len());
+    let before = &line[..byte_index];
+    let dot = before.rfind('.')?;
+    let lhs = before[..dot]
+        .trim_end()
+        .rsplit(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+        .next()
+        .unwrap_or("")
+        .to_string();
+    let suffix = before[dot + 1..]
+        .chars()
+        .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+        .collect::<String>();
+    Some((lhs, suffix))
+}
+
+fn member_completion_items(
+    snapshot: &DocumentSnapshot,
+    position: LspPosition,
+) -> Vec<CompletionItem> {
+    let Some((base, suffix)) = dot_base(snapshot, position) else {
+        return Vec::new();
+    };
+    let table = build_symbol_table(snapshot);
+    let index = crate::LineIndex::new(snapshot.text());
+    let offset = index
+        .position_to_offset(crate::Position {
+            line: position.line,
+            character: position.character,
+        })
+        .ok();
+    let mut names = std::collections::HashMap::new();
+    let base_is_child_alias = table.symbols.iter().any(|symbol| {
+        symbol.name == base
+            && matches!(
+                symbol.kind,
+                PythonSymbolKind::EnamlChild
+                    | PythonSymbolKind::EnamlAlias
+            )
+    });
+
+    for symbol in &table.symbols {
+        if !matches!(
+            symbol.kind,
+            PythonSymbolKind::EnamlAttr
+                | PythonSymbolKind::EnamlEvent
+                | PythonSymbolKind::EnamlConst
+                | PythonSymbolKind::EnamlAlias
+                | PythonSymbolKind::EnamlChild
+                | PythonSymbolKind::Argument
+                | PythonSymbolKind::Assignment
+        ) {
+            continue;
+        }
+        if let Some(offset) = offset
+            && u32::from(symbol.declaration.start()) > u32::try_from(offset).unwrap_or(u32::MAX)
+        {
+            continue;
+        }
+        if base == "self"
+            || base == "this"
+            || base_is_child_alias
+            || matches!(
+                symbol.kind,
+                PythonSymbolKind::EnamlChild
+                    | PythonSymbolKind::EnamlAlias
+            )
+        {
+            names.entry(symbol.name.clone())
+                .or_insert((symbol.kind, None::<String>));
+        }
+    }
+
+    for contract in infer_parent_scope_contracts(snapshot) {
+        let owner_start = u32::from(contract.owner.start()) as usize;
+        let owner_end = u32::from(contract.owner.end()) as usize;
+        if let Some(offset) = offset
+            && owner_start <= offset
+            && offset <= owner_end
+        {
+            for requirement in contract.requirements {
+                names.entry(requirement.name)
+                    .or_insert((
+                        PythonSymbolKind::EnamlAttr,
+                        Some("ancestor-provided".to_string()),
+                    ));
+            }
+        }
+    }
+
+    let mut items = names
+        .into_iter()
+        .filter(|(name, _)| name.starts_with(&suffix))
+        .map(|(name, (kind, detail))| CompletionItem {
+            label: name.clone(),
+            kind: Some(kind_for_symbol(kind)),
+            detail,
+            insert_text: Some(name.clone()),
+            ..CompletionItem::default()
+        })
+        .collect::<Vec<_>>();
+    items.sort_by(|left, right| left.label.cmp(&right.label));
+    items
+}
+
 pub fn completion_items_for_project(
     snapshot: &DocumentSnapshot,
     position: LspPosition,
@@ -155,6 +273,8 @@ pub fn completion_items_for_project(
             }
         }
     }
+
+    items.extend(member_completion_items(snapshot, position));
 
     items.sort_by(|left, right| {
         (&left.label, &left.detail)
@@ -458,6 +578,7 @@ pub fn completion_items_for_position(
             ..CompletionItem::default()
         })
         .collect::<Vec<_>>();
+    items.extend(member_completion_items(snapshot, position));
     items.extend(syntactic_completion_items(snapshot, position));
     items.sort_by(|left, right| left.label.cmp(&right.label));
     items.dedup_by(|left, right| left.label == right.label);
@@ -693,5 +814,37 @@ template Panel(item):\n    pass\n",
         assert!(!body_items.iter().any(|item| item.label == "Person"));
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn dot_completion_includes_self_child_alias_and_parent_names() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            9,
+            r#"enamldef MainWindow(Window):
+    attr title: str
+    event changed
+    alias root: Label
+    Label: label_id:
+        pass
+    self.
+    label_id.
+"#,
+        );
+
+        let self_items = completion_items(
+            &snapshot,
+            Position::new(6, 9),
+        );
+        assert!(self_items.iter().any(|item| item.label == "title"));
+        assert!(self_items.iter().any(|item| item.label == "changed"));
+        assert!(self_items.iter().any(|item| item.label == "root"));
+
+        let child_items = completion_items(
+            &snapshot,
+            Position::new(7, 14),
+        );
+        assert!(child_items.iter().any(|item| item.label == "title")
+            || child_items.iter().any(|item| item.label == "changed"));
     }
 }
