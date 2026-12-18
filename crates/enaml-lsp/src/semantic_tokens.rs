@@ -30,6 +30,7 @@ pub const ANCESTOR_PROVIDED: SemanticTokenType = SemanticTokenType::new("ancesto
 pub const ANCESTOR_REQUIREMENT: SemanticTokenType = SemanticTokenType::new("ancestorRequirement");
 pub const UNKNOWN_DYNAMIC: SemanticTokenType = SemanticTokenType::new("unknownDynamic");
 pub const UNRESOLVED_NAME: SemanticTokenType = SemanticTokenType::new("unresolvedName");
+pub const AMBIGUOUS_REQUIREMENT: SemanticTokenType = SemanticTokenType::new("ambiguousRequirement");
 
 pub fn semantic_tokens_legend() -> SemanticTokensLegend {
     SemanticTokensLegend {
@@ -60,6 +61,7 @@ pub fn semantic_tokens_legend() -> SemanticTokensLegend {
             ANCESTOR_REQUIREMENT,
             UNKNOWN_DYNAMIC,
             UNRESOLVED_NAME,
+            AMBIGUOUS_REQUIREMENT,
         ],
         token_modifiers: vec![
             SemanticTokenModifier::DECLARATION,
@@ -192,6 +194,7 @@ struct SemanticSubtypeContext<'a> {
     implicit_member_ranges: HashMap<TextRange, SemanticTokenType>,
     explicit_self_member_ranges: HashMap<TextRange, SemanticTokenType>,
     ancestor_requirement_ranges: HashSet<TextRange>,
+    ambiguous_requirement_ranges: HashSet<TextRange>,
     ancestor_provided_ranges: HashSet<TextRange>,
     unknown_dynamic_ranges: HashSet<TextRange>,
     unresolved_ranges: HashSet<TextRange>,
@@ -206,6 +209,7 @@ fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext<'_> {
     }
 
     let mut ancestor_provided_ranges = HashSet::new();
+    let mut ambiguous_requirement_ranges = HashSet::new();
     for matched in match_parent_requirements(snapshot) {
         if matches!(
             matched.status,
@@ -213,7 +217,10 @@ fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext<'_> {
                 | ParentMatchStatus::SatisfiedIntermediate
                 | ParentMatchStatus::Shadowed
         ) {
-            ancestor_provided_ranges.extend(matched.use_ranges);
+            ancestor_provided_ranges.extend(matched.use_ranges.iter().copied());
+        }
+        if matched.status == ParentMatchStatus::Ambiguous {
+            ambiguous_requirement_ranges.extend(matched.use_ranges.iter().copied());
         }
     }
 
@@ -294,6 +301,7 @@ fn subtype_context(snapshot: &DocumentSnapshot) -> SemanticSubtypeContext<'_> {
         implicit_member_ranges,
         explicit_self_member_ranges,
         ancestor_requirement_ranges,
+        ambiguous_requirement_ranges,
         ancestor_provided_ranges,
         unknown_dynamic_ranges,
         unresolved_ranges,
@@ -321,6 +329,9 @@ fn classification(
         SyntaxKind::Keyword | SyntaxKind::Ident => {
             if context.ancestor_provided_ranges.contains(&range) {
                 return Some((ANCESTOR_PROVIDED, 0));
+            }
+            if context.ambiguous_requirement_ranges.contains(&range) {
+                return Some((AMBIGUOUS_REQUIREMENT, 0));
             }
             if context.ancestor_requirement_ranges.contains(&range) {
                 return Some((ANCESTOR_REQUIREMENT, 0));
@@ -1088,6 +1099,35 @@ def python_shift(left, right):
                 .any(|(line, _start, length, kind, modifiers)| {
                     *line == 4 && *length == 5 && *kind == attribute_use && *modifiers == 0
                 })
+        );
+    }
+
+    #[test]
+    fn ambiguous_requirement_has_distinct_semantic_type() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Ambiguous.enaml",
+            21,
+            r#"enamldef ChildView(Label):
+    text << model.title
+
+enamldef ParentA(Window):
+    attr model: Person
+    attr model: OtherPerson
+    ChildView:
+        pass
+"#,
+        );
+        let legend = semantic_tokens_legend();
+        let decoded = decode(&snapshot);
+        let ambiguous = legend
+            .token_types
+            .iter()
+            .position(|kind| kind.as_str() == "ambiguousRequirement")
+            .unwrap() as u32;
+        assert!(
+            decoded
+                .iter()
+                .any(|(_line, _start, _length, kind, _modifiers)| *kind == ambiguous)
         );
     }
 
