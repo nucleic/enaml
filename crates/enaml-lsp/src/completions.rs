@@ -40,7 +40,7 @@ pub fn completion_items_for_position(
     snapshot: &DocumentSnapshot,
     position: LspPosition,
 ) -> Vec<CompletionItem> {
-    let index = crate::LineIndex::new(snapshot.text());
+    let index = snapshot.line_index();
     let Ok(offset) = index.position_to_offset(crate::Position {
         line: position.line,
         character: position.character,

@@ -1,5 +1,5 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use enaml_parser::Parse;
 use rowan::TextRange;
@@ -50,11 +50,22 @@ impl AnalysisControl {
 
 pub type AnalysisToken = IndexedToken;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CachedSemanticToken {
+    pub delta_line: u32,
+    pub delta_start: u32,
+    pub length: u32,
+    pub token_type: u32,
+    pub token_modifiers_bitset: u32,
+}
+
 #[derive(Debug)]
 pub struct SnapshotAnalysis {
     resolver: SymbolResolver,
     symbol_table: Arc<SymbolTable>,
     parent_scope_contracts: Vec<ParentScopeContract>,
+    classification_signature: OnceLock<String>,
+    semantic_tokens: OnceLock<Vec<CachedSemanticToken>>,
 }
 
 impl SnapshotAnalysis {
@@ -67,6 +78,8 @@ impl SnapshotAnalysis {
             resolver,
             symbol_table,
             parent_scope_contracts,
+            classification_signature: OnceLock::new(),
+            semantic_tokens: OnceLock::new(),
         }
     }
 
@@ -121,5 +134,27 @@ impl SnapshotAnalysis {
 
     pub fn parent_scope_contracts(&self) -> &[ParentScopeContract] {
         &self.parent_scope_contracts
+    }
+
+    pub fn classification_signature(&self) -> Option<&String> {
+        self.classification_signature.get()
+    }
+
+    pub fn set_classification_signature(&self, signature: String) -> &String {
+        self.classification_signature
+            .get_or_init(|| signature.clone());
+        self.classification_signature
+            .get()
+            .expect("classification signature initialized")
+    }
+
+    pub fn semantic_tokens(&self) -> Option<&[CachedSemanticToken]> {
+        self.semantic_tokens.get().map(Vec::as_slice)
+    }
+
+    pub fn set_semantic_tokens(&self, tokens: Vec<CachedSemanticToken>) -> &[CachedSemanticToken] {
+        self.semantic_tokens
+            .get_or_init(|| tokens.clone())
+            .as_slice()
     }
 }

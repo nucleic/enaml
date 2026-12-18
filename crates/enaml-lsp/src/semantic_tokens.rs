@@ -6,8 +6,8 @@ use tower_lsp::lsp_types::{
     SemanticTokensLegend,
 };
 
-use crate::LineIndex;
 use crate::analysis::AnalysisControl;
+use crate::analysis::CachedSemanticToken;
 use crate::analysis::SnapshotAnalysis;
 use crate::parent_matching::{ParentMatchStatus, aggregate_parent_requirements};
 use crate::parent_scope::infer_parent_scope_contracts;
@@ -473,7 +473,23 @@ pub fn full_semantic_tokens_cancellable(
     snapshot: &DocumentSnapshot,
     control: &AnalysisControl,
 ) -> Option<SemanticTokens> {
-    let index = LineIndex::new(snapshot.text());
+    if let Some(cached) = snapshot.analysis().semantic_tokens() {
+        return Some(SemanticTokens {
+            result_id: Some(snapshot.version().to_string()),
+            data: cached
+                .iter()
+                .map(|token| SemanticToken {
+                    delta_line: token.delta_line,
+                    delta_start: token.delta_start,
+                    length: token.length,
+                    token_type: token.token_type,
+                    token_modifiers_bitset: token.token_modifiers_bitset,
+                })
+                .collect(),
+        });
+    }
+
+    let index = snapshot.line_index();
     let context = subtype_context(snapshot);
     let mut raw = Vec::new();
 
@@ -567,9 +583,29 @@ pub fn full_semantic_tokens_cancellable(
     if control.is_cancelled() {
         return None;
     }
+    let cached = snapshot.analysis().set_semantic_tokens(
+        data.iter()
+            .map(|token| CachedSemanticToken {
+                delta_line: token.delta_line,
+                delta_start: token.delta_start,
+                length: token.length,
+                token_type: token.token_type,
+                token_modifiers_bitset: token.token_modifiers_bitset,
+            })
+            .collect(),
+    );
     Some(SemanticTokens {
         result_id: Some(snapshot.version().to_string()),
-        data,
+        data: cached
+            .iter()
+            .map(|token| SemanticToken {
+                delta_line: token.delta_line,
+                delta_start: token.delta_start,
+                length: token.length,
+                token_type: token.token_type,
+                token_modifiers_bitset: token.token_modifiers_bitset,
+            })
+            .collect(),
     })
 }
 

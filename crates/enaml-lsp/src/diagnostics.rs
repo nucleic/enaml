@@ -5,14 +5,14 @@ use tower_lsp::lsp_types::{
 };
 
 use crate::parent_matching::{ParentMatchStatus, aggregate_parent_requirements};
-use crate::{LineIndex, snapshot::DocumentSnapshot};
+use crate::snapshot::DocumentSnapshot;
 use crate::{NameResolutionKind, parent_scope::is_ancestor_requirement};
 use enaml_syntax::SyntaxKind;
 use rowan::NodeOrToken;
 use std::str::FromStr;
 
 pub fn diagnostics_for_snapshot(snapshot: &DocumentSnapshot) -> Vec<Diagnostic> {
-    let index = LineIndex::new(snapshot.text());
+    let index = snapshot.line_index();
 
     snapshot
         .diagnostics()
@@ -51,7 +51,7 @@ pub fn diagnostics_for_snapshot(snapshot: &DocumentSnapshot) -> Vec<Diagnostic> 
 }
 
 pub fn instantiation_diagnostics_for_snapshot(snapshot: &DocumentSnapshot) -> Vec<Diagnostic> {
-    let index = LineIndex::new(snapshot.text());
+    let index = snapshot.line_index();
     let uri = match tower_lsp::lsp_types::Url::from_str(snapshot.uri()) {
         Ok(uri) => uri,
         Err(_) => return Vec::new(),
@@ -141,7 +141,7 @@ pub fn dynamic_diagnostics_for_snapshot(
     }
 
     let table = snapshot.analysis().symbol_table();
-    let index = LineIndex::new(snapshot.text());
+    let index = snapshot.line_index();
     let root = snapshot.parse().syntax();
     let contracts = snapshot.analysis().parent_scope_contracts();
     let mut diagnostics = Vec::new();

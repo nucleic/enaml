@@ -16,3 +16,4 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "syn
 tower = "0.4.13"
 url = "2"
 futures = "0.3"
+salsa = "0.29.0"

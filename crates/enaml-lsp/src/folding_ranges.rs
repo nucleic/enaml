@@ -1,8 +1,10 @@
 use enaml_syntax::SyntaxKind;
 use rowan::TextRange;
 use std::collections::HashSet;
+use std::sync::Arc;
 use tower_lsp::lsp_types::FoldingRange;
 
+use crate::database::{line_index, parse_document};
 use crate::{LineIndex, snapshot::DocumentSnapshot};
 
 fn is_foldable(kind: SyntaxKind) -> bool {
@@ -89,12 +91,18 @@ fn last_meaningful_content_line(
 }
 
 pub fn folding_ranges(snapshot: &DocumentSnapshot) -> Vec<FoldingRange> {
-    folding_ranges_for_snapshot(snapshot)
+    snapshot
+        .with_database(|db, text, target_version| cached_folding_ranges(db, text, target_version))
+        .as_ref()
+        .clone()
 }
 
 pub fn folding_ranges_for_snapshot(snapshot: &DocumentSnapshot) -> Vec<FoldingRange> {
-    let index = LineIndex::new(snapshot.text());
-    let root = snapshot.parse().syntax();
+    folding_ranges(snapshot)
+}
+
+fn build_folding_ranges(parse: &enaml_parser::Parse, index: &LineIndex) -> Vec<FoldingRange> {
+    let root = parse.syntax();
     let mut ranges = Vec::new();
     let mut seen = HashSet::new();
 
@@ -102,6 +110,7 @@ pub fn folding_ranges_for_snapshot(snapshot: &DocumentSnapshot) -> Vec<FoldingRa
         if !is_foldable(node.kind()) {
             continue;
         }
+
         if matches!(
             node.kind(),
             SyntaxKind::EnamlDef | SyntaxKind::Template | SyntaxKind::ChildDef
@@ -177,9 +186,21 @@ pub fn folding_ranges_for_snapshot(snapshot: &DocumentSnapshot) -> Vec<FoldingRa
     ranges
 }
 
+#[salsa::tracked(returns(clone), no_eq)]
+fn cached_folding_ranges(
+    db: &dyn salsa::Database,
+    text: Arc<String>,
+    target_version: (u8, u8),
+) -> Arc<Vec<FoldingRange>> {
+    let parse = parse_document(db, Arc::clone(&text), target_version);
+    let index = line_index(db, text, ());
+    Arc::new(build_folding_ranges(&parse, &index))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::folding_ranges;
+    use super::{cached_folding_ranges, folding_ranges};
+    use crate::document::DocumentStore;
     use crate::snapshot::DocumentSnapshot;
 
     #[test]
@@ -279,5 +300,19 @@ enamldef MainWindow(Window):
                 .iter()
                 .any(|range| range.start_line == 4 && range.end_line == 5)
         );
+    }
+
+    #[test]
+    fn folding_query_reuses_equal_source() {
+        let store = DocumentStore::new();
+        let first = store.snapshot("file:///First.enaml", 1, "class Main:\n    pass\n");
+        let second = store.snapshot("file:///Second.enaml", 1, "class Main:\n    pass\n");
+
+        let first_result =
+            first.with_database(|db, text, target| cached_folding_ranges(db, text, target));
+        let second_result =
+            second.with_database(|db, text, target| cached_folding_ranges(db, text, target));
+
+        assert!(std::sync::Arc::ptr_eq(&first_result, &second_result));
     }
 }

@@ -64,7 +64,7 @@ pub fn selection_ranges(
     snapshot: &DocumentSnapshot,
     positions: &[LspPosition],
 ) -> Vec<SelectionRange> {
-    let index = LineIndex::new(snapshot.text());
+    let index = snapshot.line_index();
     if positions.iter().any(|position| {
         index
             .position_to_offset(crate::Position {

@@ -33,7 +33,7 @@ pub fn definition_for_position(
     position: LspPosition,
 ) -> Option<Location> {
     let uri = Url::from_str(snapshot.uri()).ok()?;
-    let index = LineIndex::new(snapshot.text());
+    let index = snapshot.line_index();
     let offset = index
         .position_to_offset(crate::Position {
             line: position.line,
@@ -72,7 +72,7 @@ pub fn definition_for_position(
             table.resolve(&name, offset as usize)
         };
     if let Some(symbol) = resolved_symbol {
-        let range = lsp_range(&index, symbol.declaration)?;
+        let range = lsp_range(index, symbol.declaration)?;
         return Some(Location { uri, range });
     }
 
@@ -118,7 +118,7 @@ pub fn definition_for_position(
     }
 
     if providers.len() == 1 {
-        let range = lsp_range(&index, providers[0])?;
+        let range = lsp_range(index, providers[0])?;
         Some(Location { uri, range })
     } else {
         None

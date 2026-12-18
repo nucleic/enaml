@@ -1,9 +1,11 @@
 use enaml_syntax::SyntaxKind;
 use rowan::TextRange;
+use std::sync::Arc;
 use tower_lsp::lsp_types::{
     DocumentSymbol, Position as LspPosition, Range as LspRange, SymbolKind,
 };
 
+use crate::database::{line_index, syntax_index};
 use crate::{LineIndex, snapshot::DocumentSnapshot, syntax::DocumentSyntaxRecord};
 
 fn lsp_range(index: &LineIndex, range: TextRange) -> Option<LspRange> {
@@ -97,9 +99,10 @@ fn document_symbol_from_record(
     )
 }
 
-pub fn document_symbols(snapshot: &DocumentSnapshot) -> Vec<DocumentSymbol> {
-    let index = LineIndex::new(snapshot.text());
-    let records = &snapshot.analysis().symbol_table().document_symbols;
+fn build_document_symbols(
+    index: &LineIndex,
+    records: &[DocumentSyntaxRecord],
+) -> Vec<DocumentSymbol> {
     let mut children_by_parent =
         std::collections::HashMap::<TextRange, Vec<&DocumentSyntaxRecord>>::new();
     for record in records {
@@ -123,14 +126,36 @@ pub fn document_symbols(snapshot: &DocumentSnapshot) -> Vec<DocumentSymbol> {
         .filter_map(|record| {
             let include_children =
                 matches!(record.kind, SyntaxKind::EnamlDef | SyntaxKind::Template);
-            document_symbol_from_record(&index, record, &children_by_parent, include_children)
+            document_symbol_from_record(index, record, &children_by_parent, include_children)
         })
         .collect()
 }
 
+#[salsa::tracked(returns(clone), no_eq)]
+fn cached_document_symbols(
+    db: &dyn salsa::Database,
+    text: Arc<String>,
+    target_version: (u8, u8),
+) -> Arc<Vec<DocumentSymbol>> {
+    let index = line_index(db, Arc::clone(&text), ());
+    let analysis = syntax_index(db, text, target_version);
+    Arc::new(build_document_symbols(
+        &index,
+        &analysis.symbol_table().document_symbols,
+    ))
+}
+
+pub fn document_symbols(snapshot: &DocumentSnapshot) -> Vec<DocumentSymbol> {
+    snapshot
+        .with_database(|db, text, target_version| cached_document_symbols(db, text, target_version))
+        .as_ref()
+        .clone()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::document_symbols;
+    use super::{cached_document_symbols, document_symbols};
+    use crate::document::DocumentStore;
     use crate::snapshot::DocumentSnapshot;
     use tower_lsp::lsp_types::SymbolKind;
 
@@ -274,5 +299,19 @@ template Panel(item):
                 .as_ref()
                 .is_some_and(|nested| nested.iter().any(|symbol| symbol.name == "nested"))
         );
+    }
+
+    #[test]
+    fn document_symbol_query_reuses_equal_source() {
+        let store = DocumentStore::new();
+        let first = store.snapshot("file:///First.enaml", 1, "class Main: pass\n");
+        let second = store.snapshot("file:///Second.enaml", 1, "class Main: pass\n");
+
+        let first_result =
+            first.with_database(|db, text, target| cached_document_symbols(db, text, target));
+        let second_result =
+            second.with_database(|db, text, target| cached_document_symbols(db, text, target));
+
+        assert!(std::sync::Arc::ptr_eq(&first_result, &second_result));
     }
 }

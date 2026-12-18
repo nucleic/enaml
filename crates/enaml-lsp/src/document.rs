@@ -1,7 +1,9 @@
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use tower_lsp::lsp_types::TextDocumentContentChangeEvent;
 
+use crate::database::AnalysisDatabase;
 use crate::snapshot::DocumentSnapshot;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +29,7 @@ impl std::error::Error for DocumentStoreError {}
 pub struct DocumentStore {
     documents: HashMap<String, DocumentSnapshot>,
     target_version: (u8, u8),
+    database: Arc<Mutex<AnalysisDatabase>>,
 }
 
 impl Default for DocumentStore {
@@ -34,6 +37,7 @@ impl Default for DocumentStore {
         Self {
             documents: HashMap::new(),
             target_version: (3, 15),
+            database: Arc::new(Mutex::new(AnalysisDatabase::default())),
         }
     }
 }
@@ -69,8 +73,13 @@ impl DocumentStore {
             }
             let version = snapshot.version();
             let text = snapshot.text().to_string();
-            let retargeted_snapshot =
-                DocumentSnapshot::new_with_target_version(&uri, version, text, target_version);
+            let retargeted_snapshot = DocumentSnapshot::new_in_database(
+                self.database.clone(),
+                &uri,
+                version,
+                text,
+                target_version,
+            );
             self.documents
                 .insert(uri.clone(), retargeted_snapshot.clone());
             retargeted.push((uri, retargeted_snapshot));
@@ -80,6 +89,21 @@ impl DocumentStore {
 
     pub fn target_version(&self) -> (u8, u8) {
         self.target_version
+    }
+
+    pub fn snapshot(
+        &self,
+        uri: impl Into<String>,
+        version: i64,
+        text: impl Into<String>,
+    ) -> DocumentSnapshot {
+        DocumentSnapshot::new_in_database(
+            Arc::clone(&self.database),
+            uri,
+            version,
+            text,
+            self.target_version,
+        )
     }
 
     pub fn open_snapshot(&mut self, snapshot: DocumentSnapshot) -> bool {
@@ -115,12 +139,7 @@ impl DocumentStore {
             return false;
         }
 
-        let snapshot = DocumentSnapshot::new_with_target_version(
-            uri,
-            i64::from(version),
-            text,
-            self.target_version,
-        );
+        let snapshot = self.snapshot(uri, i64::from(version), text);
         self.documents.insert(uri.to_string(), snapshot);
         true
     }
@@ -153,12 +172,7 @@ impl DocumentStore {
         }
 
         let text = text.ok_or(DocumentStoreError::IncrementalChangeUnsupported)?;
-        let snapshot = DocumentSnapshot::new_with_target_version(
-            uri,
-            i64::from(version),
-            text,
-            self.target_version,
-        );
+        let snapshot = self.snapshot(uri, i64::from(version), text);
         self.documents.insert(uri.to_string(), snapshot);
         Ok(true)
     }
@@ -264,6 +278,89 @@ mod tests {
         assert_eq!(retargeted.len(), 1);
         assert_eq!(retargeted[0].1.target_version(), (3, 12));
         assert_eq!(store.target_version(), (3, 12));
+    }
+
+    #[test]
+    fn snapshots_share_cached_queries_for_equal_source() {
+        let store = DocumentStore::new();
+        let first = store.snapshot(
+            "file:///First.enaml",
+            1,
+            "enamldef Main(Window):\n    pass\n",
+        );
+        let second = store.snapshot(
+            "file:///Second.enaml",
+            2,
+            "enamldef Main(Window):\n    pass\n",
+        );
+
+        assert!(std::ptr::eq(first.parse(), second.parse()));
+        assert!(std::ptr::eq(first.line_index(), second.line_index()));
+        assert!(std::ptr::eq(first.analysis(), second.analysis()));
+    }
+
+    #[test]
+    fn equal_source_shares_classification_signature() {
+        let store = DocumentStore::new();
+        let first = store.snapshot("file:///First.enaml", 1, "value = 1\n");
+        let second = store.snapshot("file:///Second.enaml", 1, "value = 1\n");
+
+        let first_signature = crate::semantic_tokens::semantic_classification_signature(&first);
+        let second_signature = crate::semantic_tokens::semantic_classification_signature(&second);
+        assert_eq!(first_signature, second_signature);
+        assert!(std::ptr::eq(
+            first.classification_signature().unwrap(),
+            second.classification_signature().unwrap()
+        ));
+    }
+
+    #[test]
+    fn equal_source_shares_semantic_token_records() {
+        let store = DocumentStore::new();
+        let first = store.snapshot("file:///First.enaml", 1, "value = 1\n");
+        let second = store.snapshot("file:///Second.enaml", 9, "value = 1\n");
+
+        let first_tokens = crate::semantic_tokens::full_semantic_tokens(&first);
+        let first_records = first.analysis().semantic_tokens().unwrap();
+        let second_tokens = crate::semantic_tokens::full_semantic_tokens(&second);
+        let second_records = second.analysis().semantic_tokens().unwrap();
+
+        assert_eq!(first_tokens.data, second_tokens.data);
+        assert_eq!(first_tokens.result_id.as_deref(), Some("1"));
+        assert_eq!(second_tokens.result_id.as_deref(), Some("9"));
+        assert!(std::ptr::eq(
+            first_records.as_ptr(),
+            second_records.as_ptr()
+        ));
+    }
+
+    #[test]
+    fn changed_source_invalidates_parse_and_analysis_but_not_other_files() {
+        let store = DocumentStore::new();
+        let original = store.snapshot("file:///Main.enaml", 1, "value = 1\n");
+        let unrelated = store.snapshot("file:///Other.enaml", 1, "other = 2\n");
+        let changed = store.snapshot("file:///Main.enaml", 2, "value = 3\n");
+
+        assert!(std::ptr::eq(
+            store
+                .snapshot("file:///Other.enaml", 2, "other = 2\n")
+                .analysis(),
+            unrelated.analysis()
+        ));
+        assert!(!std::ptr::eq(original.parse(), changed.parse()));
+        assert!(!std::ptr::eq(original.analysis(), changed.analysis()));
+    }
+
+    #[test]
+    fn target_change_reuses_only_target_independent_queries() {
+        let mut store = DocumentStore::new();
+        let original = store.snapshot("file:///Main.enaml", 1, "value = 1\n");
+        store.set_target_version((3, 12));
+        let retargeted = store.snapshot("file:///Main.enaml", 2, "value = 1\n");
+
+        assert!(std::ptr::eq(original.line_index(), retargeted.line_index()));
+        assert!(!std::ptr::eq(original.parse(), retargeted.parse()));
+        assert!(!std::ptr::eq(original.analysis(), retargeted.analysis()));
     }
 
     #[test]

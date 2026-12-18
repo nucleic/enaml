@@ -5,6 +5,7 @@ pub mod snapshot;
 pub mod syntax;
 // Transport is owned by Tower-LSP.
 pub mod completions;
+pub(crate) mod database;
 pub mod definitions;
 pub mod diagnostics;
 pub mod document;
@@ -207,7 +208,9 @@ mod tests {
             let parse_started = Instant::now();
             let snapshot =
                 DocumentSnapshot::new("file:///tmp/Milestone1Large.enaml", 1, gate_source);
+            let _ = snapshot.parse();
             let parse_elapsed = parse_started.elapsed();
+            let _ = snapshot.analysis();
 
             let symbols_started = Instant::now();
             let symbols = document_symbols(&snapshot);

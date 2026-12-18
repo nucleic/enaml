@@ -913,13 +913,11 @@ impl LanguageServer for ProtocolServer {
         if self.shutdown_received.load(Ordering::SeqCst) {
             return;
         }
-        let target_version = self.documents.read().await.target_version();
-        let snapshot = DocumentSnapshot::new_with_target_version(
-            uri.as_str(),
-            i64::from(version),
-            text,
-            target_version,
-        );
+        let snapshot = self
+            .documents
+            .read()
+            .await
+            .snapshot(uri.as_str(), i64::from(version), text);
         let changed = self.documents.write().await.open_snapshot(snapshot);
         if changed {
             self.increment_document_generation(uri.as_str()).await;
@@ -950,22 +948,20 @@ impl LanguageServer for ProtocolServer {
         if self.shutdown_received.load(Ordering::SeqCst) {
             return;
         }
-        let (target_version, accepts_change) = {
+        let accepts_change = {
             let documents = self.documents.read().await;
-            let accepts = documents
+            documents
                 .get(uri.as_str())
-                .is_some_and(|current| current.version() < i64::from(version));
-            (documents.target_version(), accepts)
+                .is_some_and(|current| current.version() < i64::from(version))
         };
         if !accepts_change {
             return;
         }
-        let snapshot = DocumentSnapshot::new_with_target_version(
-            uri.as_str(),
-            i64::from(version),
-            text,
-            target_version,
-        );
+        let snapshot = self
+            .documents
+            .read()
+            .await
+            .snapshot(uri.as_str(), i64::from(version), text);
         let changed = self.documents.write().await.change_snapshot(snapshot);
         if changed {
             self.increment_document_generation(uri.as_str()).await;

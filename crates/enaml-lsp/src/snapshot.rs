@@ -1,18 +1,26 @@
 use enaml_lexer::decode_source_bytes;
-use enaml_parser::{Parse, ParserDiagnostic, ParserOptions, parse, parse_with_options};
-use std::sync::{Arc, OnceLock};
+use enaml_parser::{Parse, ParserDiagnostic};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::analysis::SnapshotAnalysis;
+use crate::{
+    LineIndex,
+    analysis::SnapshotAnalysis,
+    database::{
+        AnalysisDatabase, SourceProgram, line_index, parse_document, source_program, syntax_index,
+    },
+};
 
 #[derive(Debug, Clone)]
 pub struct DocumentSnapshot {
     uri: String,
     version: i64,
     text: String,
-    parse: Parse,
     target_version: (u8, u8),
-    analysis: Arc<SnapshotAnalysis>,
-    classification_signature: OnceLock<String>,
+    database: Arc<Mutex<AnalysisDatabase>>,
+    source: SourceProgram,
+    parse_result: Arc<OnceLock<Arc<Parse>>>,
+    analysis_result: Arc<OnceLock<Arc<SnapshotAnalysis>>>,
+    line_index_result: Arc<OnceLock<Arc<LineIndex>>>,
 }
 
 impl DocumentSnapshot {
@@ -26,22 +34,35 @@ impl DocumentSnapshot {
         text: impl Into<String>,
         target_version: (u8, u8),
     ) -> Self {
+        Self::new_in_database(
+            Arc::new(Mutex::new(AnalysisDatabase::default())),
+            uri,
+            version,
+            text,
+            target_version,
+        )
+    }
+
+    pub(crate) fn new_in_database(
+        database: Arc<Mutex<AnalysisDatabase>>,
+        uri: impl Into<String>,
+        version: i64,
+        text: impl Into<String>,
+        target_version: (u8, u8),
+    ) -> Self {
         let text = text.into();
         let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
-        let parse = if target_version == (3, 15) {
-            parse(&text)
-        } else {
-            parse_with_options(&text, ParserOptions { target_version })
-        };
-        let analysis = Arc::new(SnapshotAnalysis::build(&parse));
+        let source = source_program(text.clone(), target_version);
         Self {
             uri: uri.into(),
             version,
             text,
-            parse,
             target_version,
-            analysis,
-            classification_signature: OnceLock::new(),
+            database,
+            source,
+            parse_result: Arc::new(OnceLock::new()),
+            analysis_result: Arc::new(OnceLock::new()),
+            line_index_result: Arc::new(OnceLock::new()),
         }
     }
 
@@ -67,27 +88,74 @@ impl DocumentSnapshot {
     }
 
     pub fn parse(&self) -> &Parse {
-        &self.parse
+        self.parse_result
+            .get_or_init(|| {
+                let database = self
+                    .database
+                    .lock()
+                    .expect("analysis database poisoned during parse");
+                parse_document(
+                    &*database,
+                    Arc::clone(&self.source.text),
+                    self.source.target_version,
+                )
+            })
+            .as_ref()
     }
 
     pub fn analysis(&self) -> &SnapshotAnalysis {
-        &self.analysis
+        self.analysis_result
+            .get_or_init(|| {
+                let database = self
+                    .database
+                    .lock()
+                    .expect("analysis database poisoned during analysis");
+                syntax_index(
+                    &*database,
+                    Arc::clone(&self.source.text),
+                    self.source.target_version,
+                )
+            })
+            .as_ref()
+    }
+
+    pub fn line_index(&self) -> &LineIndex {
+        self.line_index_result
+            .get_or_init(|| {
+                let database = self
+                    .database
+                    .lock()
+                    .expect("analysis database poisoned during line indexing");
+                line_index(&*database, Arc::clone(&self.source.text), ())
+            })
+            .as_ref()
     }
 
     pub fn classification_signature(&self) -> Option<&String> {
-        self.classification_signature.get()
+        self.analysis().classification_signature()
     }
 
     pub fn set_classification_signature(&self, signature: String) -> &String {
-        self.classification_signature
-            .get_or_init(|| signature.clone());
-        self.classification_signature
-            .get()
-            .expect("classification signature initialized")
+        self.analysis().set_classification_signature(signature)
+    }
+
+    pub(crate) fn with_database<T>(
+        &self,
+        query: impl FnOnce(&dyn salsa::Database, Arc<String>, (u8, u8)) -> T,
+    ) -> T {
+        let database = self
+            .database
+            .lock()
+            .expect("analysis database poisoned during query");
+        query(
+            &*database,
+            Arc::clone(&self.source.text),
+            self.source.target_version,
+        )
     }
 
     pub fn diagnostics(&self) -> &[ParserDiagnostic] {
-        self.parse.diagnostics()
+        self.parse().diagnostics()
     }
 
     pub fn is_current(&self, version: i64) -> bool {
@@ -100,7 +168,13 @@ impl DocumentSnapshot {
         version: i64,
         text: impl Into<String>,
     ) -> DocumentSnapshot {
-        DocumentSnapshot::new_with_target_version(uri, version, text, self.target_version)
+        DocumentSnapshot::new_in_database(
+            self.database.clone(),
+            uri,
+            version,
+            text,
+            self.target_version,
+        )
     }
 }
 
@@ -148,6 +222,8 @@ mod tests {
         let cloned = snapshot.clone();
 
         assert!(std::ptr::eq(snapshot.analysis(), cloned.analysis()));
+        assert!(std::ptr::eq(snapshot.parse(), cloned.parse()));
+        assert!(std::ptr::eq(snapshot.line_index(), cloned.line_index()));
         assert_eq!(snapshot.analysis().declaration_count(), 1000);
         assert_eq!(
             snapshot.analysis().token_iteration_count(),

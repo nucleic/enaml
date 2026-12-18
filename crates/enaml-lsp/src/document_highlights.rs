@@ -28,7 +28,7 @@ pub fn document_highlights_for_position(
     snapshot: &DocumentSnapshot,
     position: LspPosition,
 ) -> Vec<DocumentHighlight> {
-    let index = LineIndex::new(snapshot.text());
+    let index = snapshot.line_index();
     let offset = match index.position_to_offset(crate::Position {
         line: position.line,
         character: position.character,

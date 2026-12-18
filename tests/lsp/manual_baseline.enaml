@@ -1,0 +1,11 @@
+enamldef Main(Window): main:
+    attr title: str
+    Label: direct:
+        clicked ::
+            if change:
+                self.title = "clicked"
+            else:
+                self.title = "ignored"
+    HGroup:
+        PushButton: nested:
+            text = direct.text

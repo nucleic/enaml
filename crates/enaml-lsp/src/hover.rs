@@ -94,7 +94,7 @@ pub fn hover_for_snapshot(snapshot: &DocumentSnapshot, position: LspPosition) ->
 }
 
 pub fn hover_for_position(snapshot: &DocumentSnapshot, position: LspPosition) -> Option<Hover> {
-    let index = LineIndex::new(snapshot.text());
+    let index = snapshot.line_index();
     let offset = index
         .position_to_offset(crate::Position {
             line: position.line,
