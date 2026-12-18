@@ -12,6 +12,7 @@ pub mod queries;
 pub mod selection_ranges;
 pub mod semantic_tokens;
 pub mod symbols;
+pub mod symbol_table;
 pub mod uri;
 
 pub use diagnostics::diagnostics_for_snapshot;
@@ -30,6 +31,9 @@ pub use semantic_tokens::{
     semantic_tokens_legend,
 };
 pub use snapshot::DocumentSnapshot;
+pub use symbol_table::{
+    PythonSymbolKind, ScopeKind, ScopeSymbol, SymbolTable, SymbolTableSymbol,
+};
 pub use uri::{path_to_uri, uri_to_path};
 
 pub fn version() -> &'static str {
