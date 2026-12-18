@@ -1,14 +1,17 @@
 use std::collections::HashMap;
 
-use enaml_syntax::SyntaxKind;
-use rowan::{NodeOrToken, TextRange};
+use rowan::TextRange;
 
-use crate::{NameResolutionKind, snapshot::DocumentSnapshot};
+use crate::{
+    NameResolutionKind, snapshot::DocumentSnapshot, symbol_table::SymbolTable,
+    syntax::OwnedSyntaxKind,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParentRequirement {
     pub name: String,
     pub use_ranges: Vec<TextRange>,
+    pub use_nodes: Vec<TextRange>,
     pub member_type_known: bool,
 }
 
@@ -19,100 +22,33 @@ pub struct ParentScopeContract {
     pub requirements: Vec<ParentRequirement>,
 }
 
-fn direct_name(node: &enaml_syntax::SyntaxNode) -> Option<(String, TextRange)> {
-    let mut saw_keyword = false;
-    for element in node.children_with_tokens() {
-        let token = match element {
-            NodeOrToken::Token(token) => token,
-            NodeOrToken::Node(_) => continue,
-        };
-        if matches!(token.text(), "enamldef" | "template") {
-            saw_keyword = true;
-            continue;
-        }
-        if saw_keyword && matches!(token.kind(), enaml_syntax::SyntaxKind::Ident) {
-            return Some((token.text().to_string(), token.text_range()));
-        }
-    }
-    None
-}
-
-fn is_plain_name_outside_attribute(node: &enaml_syntax::SyntaxNode) -> bool {
-    let mut ancestor = node.parent();
-    while let Some(parent) = ancestor {
-        if matches!(
-            parent.kind(),
-            SyntaxKind::StorageExpr
-                | SyntaxKind::ConstExpr
-                | SyntaxKind::AliasExpr
-                | SyntaxKind::TemplateParam
-                | SyntaxKind::TemplateParamList
-                | SyntaxKind::Param
-                | SyntaxKind::ParamList
-                | SyntaxKind::Annotation
-                | SyntaxKind::AnnAssignStmt
-                | SyntaxKind::ClassDef
-                | SyntaxKind::FunctionDef
-                | SyntaxKind::AsyncFunctionDef
-        ) {
-            return false;
-        }
-        ancestor = parent.parent();
-    }
-
-    match node.parent() {
-        Some(parent) if parent.kind() == SyntaxKind::AttrExpr => {
-            let mut first_name = None;
-            for element in parent.descendants_with_tokens() {
-                match element {
-                    NodeOrToken::Token(token)
-                        if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
-                    {
-                        first_name = Some(token.text_range());
-                        break;
-                    }
-                    _ => {}
-                }
-            }
-            first_name == Some(node.text_range())
-        }
-        _ => true,
-    }
-}
-
 pub fn infer_parent_scope_contracts(snapshot: &DocumentSnapshot) -> Vec<ParentScopeContract> {
-    let table = snapshot.analysis().symbol_table();
-    let root = snapshot.parse().syntax();
+    snapshot.analysis().parent_scope_contracts().to_vec()
+}
+
+pub(crate) fn build_parent_scope_contracts(table: &SymbolTable) -> Vec<ParentScopeContract> {
     let mut contracts = Vec::new();
 
-    for owner in root
-        .descendants()
-        .filter(|node| matches!(node.kind(), SyntaxKind::EnamlDef | SyntaxKind::Template))
-    {
-        let owner_range = owner.text_range();
-        let owner_name = direct_name(&owner).map(|(name, _)| name);
-        let mut requirements: HashMap<String, Vec<TextRange>> = HashMap::new();
+    for owner in table.syntax_records.iter().filter(|record| {
+        matches!(
+            record.kind,
+            OwnedSyntaxKind::EnamlDef | OwnedSyntaxKind::Template
+        )
+    }) {
+        let owner_range = owner.range;
+        let owner_name = owner.name.clone();
+        let mut requirements: HashMap<String, Vec<(TextRange, TextRange)>> = HashMap::new();
 
-        for name_node in owner
-            .descendants()
-            .filter(|node| node.kind() == SyntaxKind::NameExpr)
+        for name_node in table
+            .name_occurrences
+            .iter()
+            .filter(|occurrence| occurrence.owner_range == owner_range)
         {
-            if !is_plain_name_outside_attribute(&name_node) {
+            if !name_node.is_plain {
                 continue;
             }
-            let name = name_node
-                .children_with_tokens()
-                .find_map(|element| match element {
-                    NodeOrToken::Token(token)
-                        if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
-                    {
-                        Some((token.text().to_string(), token.text_range()))
-                    }
-                    _ => None,
-                });
-            let Some((name, range)) = name else {
-                continue;
-            };
+            let name = name_node.name.clone();
+            let range = name_node.range;
             if matches!(name.as_str(), "True" | "False" | "None" | "self") {
                 continue;
             }
@@ -122,15 +58,19 @@ pub fn infer_parent_scope_contracts(snapshot: &DocumentSnapshot) -> Vec<ParentSc
                 resolution.kind,
                 NameResolutionKind::UnknownDynamic | NameResolutionKind::Unresolved
             ) {
-                requirements.entry(name).or_default().push(range);
+                requirements
+                    .entry(name)
+                    .or_default()
+                    .push((range, name_node.node_range));
             }
         }
 
         let mut requirements = requirements
             .into_iter()
-            .map(|(name, use_ranges)| ParentRequirement {
+            .map(|(name, uses)| ParentRequirement {
                 name,
-                use_ranges,
+                use_ranges: uses.iter().map(|(range, _)| *range).collect(),
+                use_nodes: uses.into_iter().map(|(_, node)| node).collect(),
                 member_type_known: false,
             })
             .collect::<Vec<_>>();
@@ -146,11 +86,10 @@ pub fn infer_parent_scope_contracts(snapshot: &DocumentSnapshot) -> Vec<ParentSc
 }
 
 pub fn is_ancestor_requirement(snapshot: &DocumentSnapshot, name: &str, offset: usize) -> bool {
-    let contracts = infer_parent_scope_contracts(snapshot);
     let Some(offset) = u32::try_from(offset).ok() else {
         return false;
     };
-    for contract in &contracts {
+    for contract in snapshot.analysis().parent_scope_contracts() {
         for requirement in &contract.requirements {
             if requirement.name != name {
                 continue;

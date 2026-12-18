@@ -6,10 +6,7 @@ use tower_lsp::lsp_types::{
 
 use crate::parent_matching::{ParentMatchStatus, aggregate_parent_requirements};
 use crate::{LineIndex, snapshot::DocumentSnapshot};
-use crate::{
-    NameResolutionKind,
-    parent_scope::{infer_parent_scope_contracts, is_ancestor_requirement},
-};
+use crate::{NameResolutionKind, parent_scope::is_ancestor_requirement};
 use enaml_syntax::SyntaxKind;
 use rowan::NodeOrToken;
 use std::str::FromStr;
@@ -146,6 +143,7 @@ pub fn dynamic_diagnostics_for_snapshot(
     let table = snapshot.analysis().symbol_table();
     let index = LineIndex::new(snapshot.text());
     let root = snapshot.parse().syntax();
+    let contracts = snapshot.analysis().parent_scope_contracts();
     let mut diagnostics = Vec::new();
 
     for node in root.descendants() {
@@ -164,12 +162,10 @@ pub fn dynamic_diagnostics_for_snapshot(
             let resolution = table.resolve_name(token.text(), offset);
             let offset_size = u32::try_from(offset).ok();
             let in_enaml_scope = offset_size.is_some_and(|offset| {
-                infer_parent_scope_contracts(snapshot)
-                    .iter()
-                    .any(|contract| {
-                        u32::from(contract.owner.start()) <= offset
-                            && offset <= u32::from(contract.owner.end())
-                    })
+                contracts.iter().any(|contract| {
+                    u32::from(contract.owner.start()) <= offset
+                        && offset <= u32::from(contract.owner.end())
+                })
             });
             if !in_enaml_scope
                 || !matches!(

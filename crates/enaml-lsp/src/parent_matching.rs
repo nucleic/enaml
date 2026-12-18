@@ -62,11 +62,19 @@ pub struct AggregatedRequirementMatch {
     pub outcomes: Vec<ConcreteRequirementOutcome>,
 }
 
+#[derive(Debug, Clone)]
+struct ConcreteWalkPath {
+    owner_path: Vec<TextRange>,
+    instantiation_path: Vec<TextRange>,
+    child_use: Option<TextRange>,
+    child_node: Option<TextRange>,
+}
+
 fn attr_providers(
     snapshot: &DocumentSnapshot,
     owner_range: TextRange,
     name: &str,
-) -> Vec<TextRange> {
+) -> Vec<(TextRange, TextRange)> {
     let table = snapshot.analysis().symbol_table();
     table
         .symbols
@@ -77,7 +85,9 @@ fn attr_providers(
                 && u32::from(symbol.declaration.start()) >= u32::from(owner_range.start())
                 && u32::from(symbol.declaration.end()) <= u32::from(owner_range.end())
             {
-                Some(symbol.declaration)
+                table
+                    .syntax_record_for_name_range(symbol.declaration)
+                    .map(|record| (symbol.declaration, record.range))
             } else {
                 None
             }
@@ -119,19 +129,28 @@ pub fn match_parent_requirements(snapshot: &DocumentSnapshot) -> Vec<ParentRequi
             (!instantiated_types.contains(&name)).then(|| (*owner).clone())
         })
         .collect::<Vec<_>>();
+    let owners_by_name = owners
+        .iter()
+        .filter_map(|owner| enaml_name(owner).map(|(name, _)| (name, (*owner).clone())))
+        .collect::<std::collections::HashMap<_, _>>();
 
     fn walk(
         snapshot: &DocumentSnapshot,
         contract_map: &std::collections::HashMap<String, &crate::ParentScopeContract>,
+        owners_by_name: &std::collections::HashMap<String, enaml_syntax::SyntaxNode>,
         owner: &enaml_syntax::SyntaxNode,
         root: TextRange,
-        path: &[TextRange],
+        path: &ConcreteWalkPath,
         matches: &mut Vec<ParentRequirementMatch>,
     ) {
         let owner_range = owner.text_range();
-        let mut path = path.to_vec();
-        if path.last().copied() != Some(owner_range) {
-            path.push(owner_range);
+        let mut owner_path = path.owner_path.clone();
+        if owner_path.last().copied() != Some(owner_range) {
+            owner_path.push(owner_range);
+        }
+        let mut instantiation_path = path.instantiation_path.clone();
+        if instantiation_path.last().copied() != Some(owner_range) {
+            instantiation_path.push(owner_range);
         }
         let child_defs = owner
             .descendants()
@@ -150,30 +169,33 @@ pub fn match_parent_requirements(snapshot: &DocumentSnapshot) -> Vec<ParentRequi
             let Some(contract) = contract_map.get(&child_type).copied() else {
                 continue;
             };
+            let outcome_child_use = path.child_use.unwrap_or(child_range);
+            let outcome_child_node = path.child_node.unwrap_or_else(|| child.text_range());
             for requirement in &contract.requirements {
                 let table = snapshot.analysis().symbol_table();
                 let mut candidate_providers = Vec::new();
                 let mut nearest_provider = None;
-                for owner_range in path.iter().rev() {
+                for owner_range in owner_path.iter().rev() {
                     let providers = attr_providers(snapshot, *owner_range, &requirement.name);
                     if providers.len() > 1 {
-                        candidate_providers.extend(providers);
+                        candidate_providers
+                            .extend(providers.iter().map(|(declaration, _)| *declaration));
                         nearest_provider = None;
                         break;
                     }
-                    if let Some(provider) = providers.first().copied() {
-                        candidate_providers.push(provider);
-                        nearest_provider = Some((*owner_range, provider));
+                    if let Some((declaration, node_range)) = providers.first().copied() {
+                        candidate_providers.push(declaration);
+                        nearest_provider = Some((*owner_range, declaration, node_range));
                         break;
                     }
                 }
                 if nearest_provider.is_none() && candidate_providers.is_empty() {
-                    for owner_range in &path {
-                        candidate_providers.extend(attr_providers(
-                            snapshot,
-                            *owner_range,
-                            &requirement.name,
-                        ));
+                    for owner_range in &owner_path {
+                        candidate_providers.extend(
+                            attr_providers(snapshot, *owner_range, &requirement.name)
+                                .into_iter()
+                                .map(|(declaration, _)| declaration),
+                        );
                     }
                 }
                 let dynamic = requirement.use_ranges.iter().any(|range| {
@@ -184,12 +206,12 @@ pub fn match_parent_requirements(snapshot: &DocumentSnapshot) -> Vec<ParentRequi
                     )
                 });
                 let (status, provider_range, provider_owner) =
-                    if let Some((provider_owner, provider)) = nearest_provider {
-                        let provider_index = path
+                    if let Some((provider_owner, provider, _)) = nearest_provider {
+                        let provider_index = owner_path
                             .iter()
                             .position(|owner_range| *owner_range == provider_owner)
                             .unwrap_or(0);
-                        let shadowed = path[..provider_index].iter().any(|outer| {
+                        let shadowed = owner_path[..provider_index].iter().any(|outer| {
                             !attr_providers(snapshot, *outer, &requirement.name).is_empty()
                         });
                         if shadowed {
@@ -198,7 +220,7 @@ pub fn match_parent_requirements(snapshot: &DocumentSnapshot) -> Vec<ParentRequi
                                 Some(provider),
                                 Some(provider_owner),
                             )
-                        } else if provider_owner == root && path.len() == 1 {
+                        } else if provider_owner == root && owner_path.len() == 1 {
                             (
                                 ParentMatchStatus::SatisfiedParent,
                                 Some(provider),
@@ -213,7 +235,7 @@ pub fn match_parent_requirements(snapshot: &DocumentSnapshot) -> Vec<ParentRequi
                         }
                     } else if candidate_providers.len() > 1 {
                         (ParentMatchStatus::Ambiguous, None, None)
-                    } else if path.len() > 1 {
+                    } else if owner_path.len() > 1 {
                         (ParentMatchStatus::UnsatisfiedIntermediate, None, None)
                     } else {
                         (ParentMatchStatus::UnsatisfiedRoot, None, None)
@@ -224,9 +246,9 @@ pub fn match_parent_requirements(snapshot: &DocumentSnapshot) -> Vec<ParentRequi
                     status,
                     provider_range,
                     provider_owner,
-                    child_use: child_range,
+                    child_use: outcome_child_use,
                     root_instantiation: root,
-                    instantiation_path: path.clone(),
+                    instantiation_path: instantiation_path.clone(),
                     requirement_occurrence: requirement
                         .use_ranges
                         .first()
@@ -235,28 +257,43 @@ pub fn match_parent_requirements(snapshot: &DocumentSnapshot) -> Vec<ParentRequi
                     candidate_providers,
                     dynamic,
                     root_pointer: make_pointer(snapshot, OwnedSyntaxKind::EnamlDef, root),
-                    child_use_pointer: make_pointer(snapshot, OwnedSyntaxKind::Child, child_range),
-                    provider_pointer: provider_range
-                        .map(|range| make_pointer(snapshot, OwnedSyntaxKind::Storage, range)),
+                    child_use_pointer: make_pointer(
+                        snapshot,
+                        OwnedSyntaxKind::Child,
+                        outcome_child_node,
+                    ),
+                    provider_pointer: nearest_provider.map(|(_, _, node_range)| {
+                        make_pointer(snapshot, OwnedSyntaxKind::Storage, node_range)
+                    }),
                     requirement_pointer: make_pointer(
                         snapshot,
-                        OwnedSyntaxKind::Unknown,
+                        OwnedSyntaxKind::Name,
                         requirement
-                            .use_ranges
+                            .use_nodes
                             .first()
                             .copied()
-                            .unwrap_or(child_range),
+                            .unwrap_or(child.text_range()),
                     ),
                 });
             }
-            if let Some(child_owner) = snapshot
-                .parse()
-                .syntax()
-                .descendants()
-                .filter(|node| node.kind() == SyntaxKind::EnamlDef)
-                .find(|node| enaml_name(node).is_some_and(|(name, _)| name == child_type))
-            {
-                walk(snapshot, contract_map, &child_owner, root, &path, matches);
+            if let Some(child_owner) = owners_by_name.get(&child_type) {
+                let mut child_instantiation_path = instantiation_path.clone();
+                child_instantiation_path.push(child.text_range());
+                let child_path = ConcreteWalkPath {
+                    owner_path: owner_path.clone(),
+                    instantiation_path: child_instantiation_path,
+                    child_use: Some(outcome_child_use),
+                    child_node: Some(outcome_child_node),
+                };
+                walk(
+                    snapshot,
+                    contract_map,
+                    owners_by_name,
+                    child_owner,
+                    root,
+                    &child_path,
+                    matches,
+                );
             }
         }
     }
@@ -264,9 +301,15 @@ pub fn match_parent_requirements(snapshot: &DocumentSnapshot) -> Vec<ParentRequi
         walk(
             snapshot,
             &contract_map,
+            &owners_by_name,
             &root_owner,
             root_owner.text_range(),
-            &[],
+            &ConcreteWalkPath {
+                owner_path: Vec::new(),
+                instantiation_path: Vec::new(),
+                child_use: None,
+                child_node: None,
+            },
             &mut matches,
         );
     }
@@ -335,7 +378,7 @@ pub fn aggregate_parent_requirements(
 #[cfg(test)]
 mod tests {
     use super::{ParentMatchStatus, match_parent_requirements};
-    use crate::snapshot::DocumentSnapshot;
+    use crate::{snapshot::DocumentSnapshot, syntax::resolve_pointer};
 
     #[test]
     fn concrete_roots_do_not_share_parent_providers() {
@@ -580,6 +623,117 @@ enamldef MainA(Window):
                 .iter()
                 .all(|outcome| outcome.status == ParentMatchStatus::SatisfiedParent)
         );
+    }
+
+    #[test]
+    fn repeated_intermediate_instances_keep_concrete_paths_distinct() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/RepeatedIntermediate.enaml",
+            12,
+            r#"enamldef ChildView(Label):
+    text << model.title
+
+enamldef MiddleView(Window):
+    ChildView:
+        pass
+
+enamldef MainA(Window):
+    MiddleView:
+        pass
+    MiddleView:
+        pass
+"#,
+        );
+        let aggregate = super::aggregate_parent_requirements(&snapshot);
+        let model = aggregate
+            .iter()
+            .find(|item| item.name == "model")
+            .expect("model aggregate");
+        assert_eq!(model.outcomes.len(), 2);
+        assert_eq!(
+            model.outcomes[0].root_instantiation,
+            model.outcomes[1].root_instantiation
+        );
+        assert_ne!(
+            model.outcomes[0].instantiation_path,
+            model.outcomes[1].instantiation_path
+        );
+        assert_ne!(model.outcomes[0].child_use, model.outcomes[1].child_use);
+    }
+
+    #[test]
+    fn mixed_intermediate_outcomes_remain_separate_under_one_root() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/MixedIntermediate.enaml",
+            14,
+            r#"enamldef ChildView(Label):
+    text << model.title
+
+enamldef ProvidingMiddle(Window):
+    attr model: Person
+    ChildView:
+        pass
+
+enamldef MissingMiddle(Window):
+    ChildView:
+        pass
+
+enamldef MainA(Window):
+    ProvidingMiddle:
+        pass
+    MissingMiddle:
+        pass
+"#,
+        );
+        let aggregate = super::aggregate_parent_requirements(&snapshot);
+        let model = aggregate
+            .iter()
+            .find(|item| item.name == "model")
+            .expect("model aggregate");
+        assert_eq!(model.outcomes.len(), 2);
+        assert!(model.outcomes.iter().any(|outcome| {
+            matches!(
+                outcome.status,
+                ParentMatchStatus::SatisfiedIntermediate | ParentMatchStatus::Shadowed
+            )
+        }));
+        assert!(model.outcomes.iter().any(|outcome| {
+            matches!(outcome.status, ParentMatchStatus::UnsatisfiedIntermediate)
+        }));
+    }
+
+    #[test]
+    fn every_parent_match_pointer_resolves_to_an_owned_node() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/ResolvablePointers.enaml",
+            13,
+            r#"enamldef ChildView(Label):
+    text << model.title
+
+enamldef MainView(Window):
+    attr model: Person
+    ChildView:
+        pass
+"#,
+        );
+        for matched in match_parent_requirements(&snapshot) {
+            assert!(resolve_pointer(&snapshot, &matched.root_pointer).is_some());
+            assert!(
+                resolve_pointer(&snapshot, &matched.child_use_pointer).is_some(),
+                "child pointer must refer to the ChildDef node"
+            );
+            assert!(
+                resolve_pointer(&snapshot, &matched.requirement_pointer).is_some(),
+                "requirement pointer must refer to the NameExpr node"
+            );
+            assert!(
+                matched
+                    .provider_pointer
+                    .as_ref()
+                    .is_some_and(|pointer| resolve_pointer(&snapshot, pointer).is_some()),
+                "provider pointer must refer to its StorageExpr node"
+            );
+        }
     }
 
     #[test]

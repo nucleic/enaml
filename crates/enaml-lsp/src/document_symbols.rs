@@ -1,18 +1,10 @@
 use enaml_syntax::SyntaxKind;
-use enaml_syntax::SyntaxNode;
 use rowan::TextRange;
 use tower_lsp::lsp_types::{
     DocumentSymbol, Position as LspPosition, Range as LspRange, SymbolKind,
 };
 
-use crate::{
-    LineIndex,
-    snapshot::DocumentSnapshot,
-    syntax::{
-        binding_lhs, child_name as syntax_child_name, direct_name as syntax_direct_name,
-        explicit_child_id, storage_kind,
-    },
-};
+use crate::{LineIndex, snapshot::DocumentSnapshot, syntax::DocumentSyntaxRecord};
 
 fn lsp_range(index: &LineIndex, range: TextRange) -> Option<LspRange> {
     let start = u32::from(range.start()) as usize;
@@ -54,201 +46,86 @@ pub fn top_level_document_symbols(snapshot: &DocumentSnapshot) -> Vec<DocumentSy
     document_symbols(snapshot)
 }
 
-fn nested_children(index: &LineIndex, node: &SyntaxNode) -> Option<Vec<DocumentSymbol>> {
-    let body = node.children().find(|child| {
-        matches!(
-            child.kind(),
-            SyntaxKind::EnamlDefBody
-                | SyntaxKind::TemplateBody
-                | SyntaxKind::ChildDefBody
-                | SyntaxKind::TemplateInstBody
-                | SyntaxKind::Suite
-        )
-    })?;
-
-    let mut result = Vec::new();
-    for child in body.children() {
-        let (name, kind, name_range, fallback) = match child.kind() {
-            SyntaxKind::StorageExpr => {
-                let kind = if storage_kind(&child) == Some("event") {
-                    SymbolKind::EVENT
-                } else {
-                    SymbolKind::PROPERTY
-                };
-                let fallback = if kind == SymbolKind::EVENT {
-                    "<event>"
-                } else {
-                    "<attr>"
-                };
-                let name = syntax_direct_name(&child);
-                (
-                    name.as_ref().map(|(name, _)| name.clone()),
-                    kind,
-                    name.as_ref().map(|(_, range)| *range),
-                    fallback,
-                )
-            }
-            SyntaxKind::ConstExpr => {
-                let name = syntax_direct_name(&child);
-                (
-                    name.as_ref().map(|(name, _)| name.clone()),
-                    SymbolKind::CONSTANT,
-                    name.as_ref().map(|(_, range)| *range),
-                    "<const>",
-                )
-            }
-            SyntaxKind::AliasExpr => {
-                let name = syntax_direct_name(&child);
-                (
-                    name.as_ref().map(|(name, _)| name.clone()),
-                    SymbolKind::VARIABLE,
-                    name.as_ref().map(|(_, range)| *range),
-                    "<alias>",
-                )
-            }
-            SyntaxKind::Binding | SyntaxKind::ExBinding => {
-                let name = binding_lhs(&child);
-                (
-                    name.as_ref().map(|(name, _)| name.clone()),
-                    SymbolKind::PROPERTY,
-                    name.as_ref().map(|(_, range)| *range),
-                    "<binding>",
-                )
-            }
-            SyntaxKind::ChildDef => {
-                let name = explicit_child_id(&child).or_else(|| syntax_child_name(&child));
-                (
-                    name.as_ref().map(|(name, _)| name.clone()),
-                    SymbolKind::CLASS,
-                    name.as_ref().map(|(_, range)| *range),
-                    "<child>",
-                )
-            }
-            SyntaxKind::DeclFunc => {
-                let name = syntax_direct_name(&child);
-                (
-                    name.as_ref().map(|(name, _)| name.clone()),
-                    SymbolKind::FUNCTION,
-                    name.as_ref().map(|(_, range)| *range),
-                    "<func>",
-                )
-            }
-            SyntaxKind::Template => {
-                let name = syntax_direct_name(&child);
-                (
-                    name.as_ref().map(|(name, _)| name.clone()),
-                    SymbolKind::FUNCTION,
-                    name.as_ref().map(|(_, range)| *range),
-                    "<template>",
-                )
-            }
-            SyntaxKind::EnamlDef => {
-                let name = syntax_direct_name(&child);
-                (
-                    name.as_ref().map(|(name, _)| name.clone()),
-                    SymbolKind::CLASS,
-                    name.as_ref().map(|(_, range)| *range),
-                    "<enamldef>",
-                )
-            }
-            _ => continue,
-        };
-        let name = name.unwrap_or_else(|| fallback.to_string());
-        let children = nested_children(index, &child);
-        if let Some(symbol) = symbol(index, name, kind, child.text_range(), name_range, children) {
-            result.push(symbol);
+fn document_symbol_kind(record: &DocumentSyntaxRecord) -> Option<SymbolKind> {
+    match record.kind {
+        SyntaxKind::EnamlDef | SyntaxKind::ClassDef | SyntaxKind::ChildDef => {
+            Some(SymbolKind::CLASS)
         }
+        SyntaxKind::Template
+        | SyntaxKind::FunctionDef
+        | SyntaxKind::AsyncFunctionDef
+        | SyntaxKind::DeclFunc => Some(SymbolKind::FUNCTION),
+        SyntaxKind::StorageExpr if record.is_event => Some(SymbolKind::EVENT),
+        SyntaxKind::StorageExpr | SyntaxKind::Binding | SyntaxKind::ExBinding => {
+            Some(SymbolKind::PROPERTY)
+        }
+        SyntaxKind::ConstExpr => Some(SymbolKind::CONSTANT),
+        SyntaxKind::AliasExpr => Some(SymbolKind::VARIABLE),
+        _ => None,
     }
+}
 
-    if result.is_empty() {
-        None
+fn document_symbol_from_record(
+    index: &LineIndex,
+    record: &DocumentSyntaxRecord,
+    children_by_parent: &std::collections::HashMap<TextRange, Vec<&DocumentSyntaxRecord>>,
+    include_children: bool,
+) -> Option<DocumentSymbol> {
+    let kind = document_symbol_kind(record)?;
+    let children = if include_children {
+        children_by_parent
+            .get(&record.range)
+            .map(|children| {
+                children
+                    .iter()
+                    .filter_map(|child| {
+                        document_symbol_from_record(index, child, children_by_parent, true)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .filter(|children| !children.is_empty())
     } else {
-        Some(result)
-    }
+        None
+    };
+    symbol(
+        index,
+        record.name.clone(),
+        kind,
+        record.range,
+        record.name_range,
+        children,
+    )
 }
 
 pub fn document_symbols(snapshot: &DocumentSnapshot) -> Vec<DocumentSymbol> {
     let index = LineIndex::new(snapshot.text());
-    let root = snapshot.parse().syntax();
-    let module_item_list = root
-        .children()
-        .find(|node| node.kind() == SyntaxKind::ModuleItemList)
-        .or_else(|| root.children().find(|node| node.kind() == SyntaxKind::Root));
-
-    let mut result = Vec::new();
-    let items = module_item_list
-        .as_ref()
-        .map(|node| node.children().collect::<Vec<_>>())
-        .unwrap_or_else(|| root.children().collect());
-
-    for node in items {
-        let (kind, name_range) = match node.kind() {
-            SyntaxKind::EnamlDef => (SymbolKind::CLASS, syntax_direct_name(&node)),
-            SyntaxKind::Template => (SymbolKind::FUNCTION, syntax_direct_name(&node)),
-            SyntaxKind::ClassDef => (SymbolKind::CLASS, syntax_direct_name(&node)),
-            SyntaxKind::FunctionDef | SyntaxKind::AsyncFunctionDef => {
-                (SymbolKind::FUNCTION, syntax_direct_name(&node))
-            }
-            _ => continue,
-        };
-        let fallback_name = format!(
-            "<{}>",
-            match node.kind() {
-                SyntaxKind::EnamlDef => "enamldef",
-                SyntaxKind::Template => "template",
-                SyntaxKind::ClassDef => "class",
-                _ => "function",
-            }
-        );
-        let name = name_range
-            .as_ref()
-            .map(|(name, _)| name.clone())
-            .unwrap_or(fallback_name);
-        if let Some(symbol) = symbol(
-            &index,
-            name,
-            kind,
-            node.text_range(),
-            name_range.as_ref().map(|(_, range)| *range),
-            match node.kind() {
-                SyntaxKind::EnamlDef | SyntaxKind::Template
-                    if node.children().any(|child| {
-                        matches!(
-                            child.kind(),
-                            SyntaxKind::EnamlDefBody
-                                | SyntaxKind::TemplateBody
-                                | SyntaxKind::ChildDefBody
-                                | SyntaxKind::TemplateInstBody
-                                | SyntaxKind::Suite
-                        ) && child.children().any(|nested| {
-                            matches!(
-                                nested.kind(),
-                                SyntaxKind::StorageExpr
-                                    | SyntaxKind::ConstExpr
-                                    | SyntaxKind::AliasExpr
-                                    | SyntaxKind::ChildDef
-                                    | SyntaxKind::DeclFunc
-                                    | SyntaxKind::FunctionDef
-                                    | SyntaxKind::AsyncFunctionDef
-                                    | SyntaxKind::Template
-                                    | SyntaxKind::TemplateInst
-                                    | SyntaxKind::Binding
-                                    | SyntaxKind::ExBinding
-                            )
-                        })
-                    }) =>
-                {
-                    nested_children(&index, &node)
-                }
-                SyntaxKind::EnamlDef | SyntaxKind::Template => None,
-                _ => None,
-            },
-        ) {
-            result.push(symbol);
+    let records = &snapshot.analysis().symbol_table().document_symbols;
+    let mut children_by_parent =
+        std::collections::HashMap::<TextRange, Vec<&DocumentSyntaxRecord>>::new();
+    for record in records {
+        if let Some(parent) = record.parent_range {
+            children_by_parent.entry(parent).or_default().push(record);
         }
     }
-
-    result
+    records
+        .iter()
+        .filter(|record| {
+            record.parent_range.is_none()
+                && matches!(
+                    record.kind,
+                    SyntaxKind::EnamlDef
+                        | SyntaxKind::Template
+                        | SyntaxKind::ClassDef
+                        | SyntaxKind::FunctionDef
+                        | SyntaxKind::AsyncFunctionDef
+                )
+        })
+        .filter_map(|record| {
+            let include_children =
+                matches!(record.kind, SyntaxKind::EnamlDef | SyntaxKind::Template);
+            document_symbol_from_record(&index, record, &children_by_parent, include_children)
+        })
+        .collect()
 }
 
 #[cfg(test)]

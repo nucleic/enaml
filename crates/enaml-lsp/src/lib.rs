@@ -57,8 +57,8 @@ pub use symbol_table::{
 pub use syntax::{
     OwnedSyntaxKind, OwnedSyntaxPointer, OwnedSyntaxRecord, binding_lhs, bound_target_names,
     child_name as syntax_child_name, direct_name as syntax_direct_name, direct_parameter_names,
-    enaml_name as syntax_enaml_name, explicit_child_id, explicit_self_member_ranges, make_pointer,
-    records as syntax_records, resolve_pointer, storage_kind,
+    enaml_name as syntax_enaml_name, explicit_child_id, make_pointer, records as syntax_records,
+    resolve_pointer, storage_kind,
 };
 pub use uri::{path_to_uri, uri_to_path};
 
@@ -161,12 +161,9 @@ mod tests {
                     <= index.scopes.len().saturating_add(line_count)
             );
             assert!(index.construction_counters.tokens_indexed <= line_count.saturating_mul(30));
-            assert!(
-                index.construction_counters.secondary_declaration_lookup <= index.symbols.len()
-            );
 
             eprintln!(
-                "M2.0 release gate: lines={} parse={:?} index={:?} snapshot={:?} scopes={} declarations={} scopes_visited={} red_roots={} node_passes={} token_passes={} target_extractions={} secondary_scope_lookup={} secondary_declaration_lookup={} repeated_scope={} repeated_declaration={}",
+                "M2.0 release gate: lines={} parse={:?} index={:?} snapshot={:?} scopes={} declarations={} scopes_visited={} red_roots={} node_passes={} token_passes={} target_extractions={} repeated_scope={} repeated_declaration={}",
                 line_count,
                 parse_elapsed,
                 index_elapsed,
@@ -178,8 +175,6 @@ mod tests {
                 index.construction_counters.node_passes,
                 index.construction_counters.token_passes,
                 index.construction_counters.target_extractions,
-                index.construction_counters.secondary_scope_lookup,
-                index.construction_counters.secondary_declaration_lookup,
                 index.construction_counters.repeated_scope_work,
                 index.construction_counters.repeated_declaration_work,
             );

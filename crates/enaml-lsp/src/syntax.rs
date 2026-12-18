@@ -16,6 +16,7 @@ pub enum OwnedSyntaxKind {
     Class,
     Child,
     Parameter,
+    Name,
     Target,
     Binding,
     Import,
@@ -38,6 +39,16 @@ pub struct OwnedSyntaxRecord {
     pub range: TextRange,
     pub name_range: Option<TextRange>,
     pub parent_range: Option<TextRange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentSyntaxRecord {
+    pub kind: SyntaxKind,
+    pub name: String,
+    pub range: TextRange,
+    pub name_range: Option<TextRange>,
+    pub parent_range: Option<TextRange>,
+    pub is_event: bool,
 }
 
 pub fn direct_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
@@ -100,14 +111,20 @@ pub fn direct_parameter_names(node: &SyntaxNode) -> Vec<(String, TextRange)> {
     let mut candidates = Vec::new();
     if matches!(
         node.kind(),
-        SyntaxKind::Param | SyntaxKind::VarargParam | SyntaxKind::KwargParam
+        SyntaxKind::Param
+            | SyntaxKind::VarargParam
+            | SyntaxKind::KwargParam
+            | SyntaxKind::TemplateParam
     ) {
         candidates.push(node.clone());
     }
     candidates.extend(node.descendants().filter(|descendant| {
         matches!(
             descendant.kind(),
-            SyntaxKind::Param | SyntaxKind::VarargParam | SyntaxKind::KwargParam
+            SyntaxKind::Param
+                | SyntaxKind::VarargParam
+                | SyntaxKind::KwargParam
+                | SyntaxKind::TemplateParam
         )
     }));
     for descendant in candidates {
@@ -187,6 +204,10 @@ pub fn child_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
     identifiers.first().cloned()
 }
 
+pub fn child_type_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
+    child_name(node)
+}
+
 pub fn explicit_child_id(node: &SyntaxNode) -> Option<(String, TextRange)> {
     let identifiers = node
         .children_with_tokens()
@@ -218,6 +239,39 @@ pub fn enaml_name(node: &SyntaxNode) -> Option<(String, TextRange)> {
     None
 }
 
+pub fn enaml_base_name_ranges(node: &SyntaxNode) -> Vec<(String, TextRange)> {
+    if node.kind() != SyntaxKind::EnamlDef {
+        return Vec::new();
+    }
+    let Some((_, name_range)) = enaml_name(node) else {
+        return Vec::new();
+    };
+    let Some(colon) = node.children_with_tokens().find_map(|element| {
+        if let NodeOrToken::Token(token) = element
+            && token.kind() == SyntaxKind::Colon
+        {
+            Some(token.text_range())
+        } else {
+            None
+        }
+    }) else {
+        return Vec::new();
+    };
+    node.children_with_tokens()
+        .filter_map(|element| {
+            if let NodeOrToken::Token(token) = element
+                && token.text_range().start() > name_range.end()
+                && token.text_range().end() < colon.start()
+                && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+            {
+                Some((token.text().to_string(), token.text_range()))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 pub fn binding_lhs(node: &SyntaxNode) -> Option<(String, TextRange)> {
     let mut name = String::new();
     let mut start = None;
@@ -246,6 +300,72 @@ pub fn binding_lhs(node: &SyntaxNode) -> Option<(String, TextRange)> {
     (!name.is_empty()).then_some((name, range))
 }
 
+pub fn is_document_symbol_node(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::EnamlDef
+            | SyntaxKind::Template
+            | SyntaxKind::ClassDef
+            | SyntaxKind::FunctionDef
+            | SyntaxKind::AsyncFunctionDef
+            | SyntaxKind::StorageExpr
+            | SyntaxKind::ConstExpr
+            | SyntaxKind::AliasExpr
+            | SyntaxKind::ChildDef
+            | SyntaxKind::DeclFunc
+            | SyntaxKind::Binding
+            | SyntaxKind::ExBinding
+    )
+}
+
+pub fn document_record_for_node(node: &SyntaxNode) -> Option<DocumentSyntaxRecord> {
+    if !is_document_symbol_node(node.kind()) {
+        return None;
+    }
+    let fallback = match node.kind() {
+        SyntaxKind::EnamlDef => "<enamldef>",
+        SyntaxKind::Template => "<template>",
+        SyntaxKind::ClassDef => "<class>",
+        SyntaxKind::FunctionDef | SyntaxKind::AsyncFunctionDef => "<function>",
+        SyntaxKind::StorageExpr => {
+            if storage_kind(node) == Some("event") {
+                "<event>"
+            } else {
+                "<attr>"
+            }
+        }
+        SyntaxKind::ConstExpr => "<const>",
+        SyntaxKind::AliasExpr => "<alias>",
+        SyntaxKind::ChildDef => "<child>",
+        SyntaxKind::DeclFunc => "<func>",
+        SyntaxKind::Binding | SyntaxKind::ExBinding => "<binding>",
+        _ => return None,
+    };
+    let name = match node.kind() {
+        SyntaxKind::ChildDef => explicit_child_id(node).or_else(|| child_name(node)),
+        SyntaxKind::Binding | SyntaxKind::ExBinding => binding_lhs(node),
+        _ => direct_name(node),
+    };
+    let parent_range = node
+        .ancestors()
+        .skip(1)
+        .find(|ancestor| {
+            is_document_symbol_node(ancestor.kind()) || ancestor.kind() == SyntaxKind::TemplateInst
+        })
+        .map(|ancestor| ancestor.text_range());
+    Some(DocumentSyntaxRecord {
+        kind: node.kind(),
+        name: name
+            .as_ref()
+            .map(|(name, _)| name.clone())
+            .unwrap_or_else(|| fallback.to_string()),
+        range: node.text_range(),
+        name_range: name.map(|(_, range)| range),
+        parent_range,
+        is_event: node.kind() == SyntaxKind::StorageExpr && storage_kind(node) == Some("event"),
+    })
+}
+
 pub fn storage_kind(node: &SyntaxNode) -> Option<&'static str> {
     node.children_with_tokens().find_map(|element| {
         if let NodeOrToken::Token(token) = element {
@@ -262,32 +382,70 @@ pub fn storage_kind(node: &SyntaxNode) -> Option<&'static str> {
     })
 }
 
-pub fn explicit_self_member_ranges(root: &SyntaxNode) -> HashSet<TextRange> {
-    let mut ranges = HashSet::new();
-    for node in root
-        .descendants()
-        .filter(|node| node.kind() == SyntaxKind::AttrExpr)
-    {
-        let mut saw_self = false;
-        for element in node.descendants_with_tokens() {
-            if let NodeOrToken::Token(token) = element {
-                if token.text() == "self" {
-                    saw_self = true;
-                } else if saw_self
-                    && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
-                {
-                    ranges.insert(token.text_range());
-                }
+pub fn collect_explicit_self_member_ranges(node: &SyntaxNode, ranges: &mut HashSet<TextRange>) {
+    if node.kind() != SyntaxKind::AttrExpr {
+        return;
+    }
+    let mut saw_self = false;
+    for element in node.descendants_with_tokens() {
+        if let NodeOrToken::Token(token) = element {
+            if token.text() == "self" {
+                saw_self = true;
+            } else if saw_self && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
+                ranges.insert(token.text_range());
             }
         }
     }
-    ranges
 }
 
-pub fn source_fingerprint(uri: &str, text: &str, generation: i64) -> u64 {
+pub fn is_plain_name_outside_attribute(node: &SyntaxNode) -> bool {
+    if node.kind() != SyntaxKind::NameExpr {
+        return false;
+    }
+    let mut ancestor = node.parent();
+    while let Some(parent) = ancestor {
+        if matches!(
+            parent.kind(),
+            SyntaxKind::StorageExpr
+                | SyntaxKind::ConstExpr
+                | SyntaxKind::AliasExpr
+                | SyntaxKind::TemplateParam
+                | SyntaxKind::TemplateParamList
+                | SyntaxKind::Param
+                | SyntaxKind::ParamList
+                | SyntaxKind::Annotation
+                | SyntaxKind::AnnAssignStmt
+                | SyntaxKind::ClassDef
+                | SyntaxKind::FunctionDef
+                | SyntaxKind::AsyncFunctionDef
+        ) {
+            return false;
+        }
+        ancestor = parent.parent();
+    }
+
+    match node.parent() {
+        Some(parent) if parent.kind() == SyntaxKind::AttrExpr => {
+            let first_name = parent.descendants_with_tokens().find_map(|element| {
+                if let NodeOrToken::Token(token) = element
+                    && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+                {
+                    Some(token.text_range())
+                } else {
+                    None
+                }
+            });
+            first_name == Some(node.text_range())
+        }
+        _ => true,
+    }
+}
+
+pub fn source_fingerprint(uri: &str, text: &str, generation: i64, target_version: (u8, u8)) -> u64 {
     let mut hasher = DefaultHasher::new();
     uri.hash(&mut hasher);
     generation.hash(&mut hasher);
+    target_version.hash(&mut hasher);
     text.hash(&mut hasher);
     hasher.finish()
 }
@@ -300,7 +458,12 @@ pub fn make_pointer(
     OwnedSyntaxPointer {
         uri: snapshot.uri().to_string(),
         generation: snapshot.version(),
-        source_fingerprint: source_fingerprint(snapshot.uri(), snapshot.text(), snapshot.version()),
+        source_fingerprint: source_fingerprint(
+            snapshot.uri(),
+            snapshot.text(),
+            snapshot.version(),
+            snapshot.target_version(),
+        ),
         kind,
         range,
     }
@@ -322,6 +485,7 @@ fn owned_kind(kind: SyntaxKind) -> OwnedSyntaxKind {
         | SyntaxKind::VarargParam
         | SyntaxKind::KwargParam
         | SyntaxKind::TemplateParam => OwnedSyntaxKind::Parameter,
+        SyntaxKind::NameExpr => OwnedSyntaxKind::Name,
         SyntaxKind::Target
         | SyntaxKind::ForStmt
         | SyntaxKind::AsyncForStmt
@@ -340,56 +504,64 @@ fn owned_kind(kind: SyntaxKind) -> OwnedSyntaxKind {
     }
 }
 
-pub fn records(parse: &Parse) -> Vec<OwnedSyntaxRecord> {
-    let root = parse.syntax();
+pub fn record_for_node(node: &SyntaxNode) -> Option<OwnedSyntaxRecord> {
+    let kind = owned_kind(node.kind());
+    if kind == OwnedSyntaxKind::Unknown {
+        return None;
+    }
+    let mut name = None;
+    let mut name_range = None;
+    for element in node.children_with_tokens() {
+        if let NodeOrToken::Token(token) = element
+            && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
+        {
+            if matches!(
+                token.text(),
+                "enamldef"
+                    | "template"
+                    | "attr"
+                    | "event"
+                    | "const"
+                    | "alias"
+                    | "func"
+                    | "def"
+                    | "class"
+                    | "async"
+                    | "for"
+                    | "with"
+                    | "as"
+                    | "except"
+                    | "import"
+                    | "from"
+            ) {
+                continue;
+            }
+            name = Some(token.text().to_string());
+            name_range = Some(token.text_range());
+            break;
+        }
+    }
+    Some(OwnedSyntaxRecord {
+        kind,
+        name,
+        range: node.text_range(),
+        name_range,
+        parent_range: node.parent().map(|parent| parent.text_range()),
+    })
+}
+
+pub fn records_from_root(root: &SyntaxNode) -> Vec<OwnedSyntaxRecord> {
     let mut records = Vec::new();
     for node in root.descendants() {
-        let kind = owned_kind(node.kind());
-        if kind == OwnedSyntaxKind::Unknown {
-            continue;
+        if let Some(record) = record_for_node(&node) {
+            records.push(record);
         }
-        let mut name = None;
-        let mut name_range = None;
-        for element in node.children_with_tokens() {
-            if let NodeOrToken::Token(token) = element
-                && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
-            {
-                if matches!(
-                    token.text(),
-                    "enamldef"
-                        | "template"
-                        | "attr"
-                        | "event"
-                        | "const"
-                        | "alias"
-                        | "func"
-                        | "def"
-                        | "class"
-                        | "async"
-                        | "for"
-                        | "with"
-                        | "as"
-                        | "except"
-                        | "import"
-                        | "from"
-                ) {
-                    continue;
-                }
-                name = Some(token.text().to_string());
-                name_range = Some(token.text_range());
-                break;
-            }
-        }
-        let parent_range = node.parent().map(|parent| parent.text_range());
-        records.push(OwnedSyntaxRecord {
-            kind,
-            name,
-            range: node.text_range(),
-            name_range,
-            parent_range,
-        });
     }
     records
+}
+
+pub fn records(parse: &Parse) -> Vec<OwnedSyntaxRecord> {
+    records_from_root(&parse.syntax())
 }
 
 pub fn resolve_pointer(
@@ -399,13 +571,21 @@ pub fn resolve_pointer(
     if pointer.uri != snapshot.uri()
         || pointer.generation != snapshot.version()
         || pointer.source_fingerprint
-            != source_fingerprint(snapshot.uri(), snapshot.text(), snapshot.version())
+            != source_fingerprint(
+                snapshot.uri(),
+                snapshot.text(),
+                snapshot.version(),
+                snapshot.target_version(),
+            )
     {
         return None;
     }
-    records(snapshot.parse())
-        .into_iter()
+    snapshot
+        .analysis()
+        .syntax_records()
+        .iter()
         .find(|record| record.range == pointer.range && record.kind == pointer.kind)
+        .cloned()
 }
 
 #[cfg(test)]
@@ -491,6 +671,27 @@ mod tests {
     }
 
     #[test]
+    fn parser_retargeting_invalidates_otherwise_identical_pointer() {
+        let original = DocumentSnapshot::new_with_target_version(
+            "file:///tmp/RetargetPointer.enaml",
+            4,
+            "enamldef Main(Window):\n    pass\n",
+            (3, 14),
+        );
+        let record = records(original.parse()).into_iter().next().unwrap();
+        let pointer = make_pointer(&original, OwnedSyntaxKind::EnamlDef, record.range);
+
+        let retargeted = DocumentSnapshot::new_with_target_version(
+            "file:///tmp/RetargetPointer.enaml",
+            4,
+            "enamldef Main(Window):\n    pass\n",
+            (3, 15),
+        );
+        assert_eq!(record.range, records(retargeted.parse())[0].range);
+        assert!(resolve_pointer(&retargeted, &pointer).is_none());
+    }
+
+    #[test]
     fn malformed_and_duplicate_names_are_conservative() {
         let parsed = parse("enamldef Broken(\n");
         let records = records(&parsed);
@@ -506,5 +707,27 @@ mod tests {
             .filter(|record| record.name.as_deref() == Some("title"))
             .collect::<Vec<_>>();
         assert_eq!(title_records.len(), 2);
+    }
+
+    #[test]
+    fn production_uses_one_typed_extractor_and_pointer_definition() {
+        let parent_scope = include_str!("parent_scope.rs");
+        let queries = include_str!("queries.rs");
+        let symbols = include_str!("symbols.rs");
+        let parent_matching = include_str!("parent_matching.rs");
+        for source in [parent_scope, queries, symbols, parent_matching] {
+            assert!(!source.contains("fn direct_name("));
+            assert!(!source.contains("pub struct OwnedSyntaxPointer"));
+        }
+        let production_syntax = include_str!("syntax.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap_or_default();
+        assert_eq!(
+            production_syntax
+                .matches("pub struct OwnedSyntaxPointer")
+                .count(),
+            1
+        );
     }
 }

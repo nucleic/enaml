@@ -292,6 +292,19 @@ mod tests {
     }
 
     #[test]
+    fn chained_assignment_targets_have_independent_hover_ranges() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/ChainedHover.enaml",
+            2,
+            "a = b = value\nprint(a)\nprint(b)\n",
+        );
+        let a = hover_for_position(&snapshot, Position::new(1, 6)).unwrap();
+        let b = hover_for_position(&snapshot, Position::new(2, 6)).unwrap();
+        assert_eq!(a.range.unwrap().start.line, 1);
+        assert_eq!(b.range.unwrap().start.line, 2);
+    }
+
+    #[test]
     fn hover_explicit_self_member_is_not_shadowed_by_local() {
         let snapshot = DocumentSnapshot::new(
             "file:///tmp/Self.enaml",

@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(test)]
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
@@ -253,7 +255,7 @@ struct SemanticSignatureState {
     pending_generation: Option<u64>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ProtocolServer {
     client: Client,
     documents: Arc<RwLock<DocumentStore>>,
@@ -310,6 +312,37 @@ impl ProtocolServer {
 
     pub fn take_semantic_refresh(&self) -> bool {
         self.semantic_refresh_pending.swap(false, Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    pub async fn wait_for_semantic_refresh(&self) {
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while !self.semantic_refresh_pending.load(Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("semantic classification did not finish");
+    }
+
+    #[cfg(test)]
+    pub async fn wait_for_semantic_generation(&self, uri: &str, generation: u64) {
+        tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                let complete = self
+                    .semantic_signature_states
+                    .read()
+                    .await
+                    .get(uri)
+                    .is_some_and(|state| state.generation >= generation);
+                if complete {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("semantic generation did not finish");
     }
 
     pub fn initialization_state(&self) -> Arc<RwLock<InitializationState>> {
@@ -437,13 +470,17 @@ impl ProtocolServer {
         if let Some(barrier) = &self.semantic_signature_barrier
             && barrier.enabled.load(Ordering::SeqCst)
         {
-            barrier.entered.add_permits(1);
-            let (lock, condvar) = &*barrier.blocking_release;
-            let mut released = lock.lock().unwrap();
-            while !*released {
-                released = condvar.wait(released).unwrap();
-            }
-            *released = false;
+            let barrier = Arc::clone(barrier);
+            let _ = tokio::task::spawn_blocking(move || {
+                barrier.entered.add_permits(1);
+                let (lock, condvar) = &*barrier.blocking_release;
+                let mut released = lock.lock().unwrap();
+                while !*released {
+                    released = condvar.wait(released).unwrap();
+                }
+                *released = false;
+            })
+            .await;
         }
         let generation = self.document_generation(uri).await;
         let signature = self
@@ -496,6 +533,13 @@ impl ProtocolServer {
             self.semantic_refresh_pending.store(true, Ordering::SeqCst);
             self.send_semantic_refresh_if_supported().await;
         }
+    }
+
+    fn schedule_semantic_change(&self, uri: String, snapshot: DocumentSnapshot) {
+        let server = self.clone();
+        tokio::spawn(async move {
+            server.record_semantic_change(&uri, &snapshot).await;
+        });
     }
 
     async fn send_semantic_refresh_if_supported(&self) {
@@ -861,7 +905,7 @@ impl LanguageServer for ProtocolServer {
         }
         if let Some(snapshot) = self.documents.read().await.get(uri.as_str()).cloned() {
             self.publish_current_diagnostics(uri.clone(), version).await;
-            self.record_semantic_change(uri.as_str(), &snapshot).await;
+            self.schedule_semantic_change(uri.to_string(), snapshot);
         } else {
             self.publish_current_diagnostics(uri, version).await;
         }
@@ -905,7 +949,7 @@ impl LanguageServer for ProtocolServer {
         if changed {
             if let Some(snapshot) = self.documents.read().await.get(uri.as_str()).cloned() {
                 self.publish_current_diagnostics(uri.clone(), version).await;
-                self.record_semantic_change(uri.as_str(), &snapshot).await;
+                self.schedule_semantic_change(uri.to_string(), snapshot);
             } else {
                 self.publish_current_diagnostics(uri, version).await;
             }
@@ -1680,6 +1724,7 @@ mod tower_lsp_tests {
             }))
             .finish();
         let _ = service.ready().await.unwrap().call(open).await;
+        service.inner().wait_for_semantic_refresh().await;
         assert!(service.inner().take_semantic_refresh());
 
         let configuration = Request::build("workspace/didChangeConfiguration")
@@ -1849,6 +1894,7 @@ mod tower_lsp_tests {
             .await
             .expect("initial signature diagnostic")
             .expect("client socket");
+        service.inner().wait_for_semantic_refresh().await;
         assert!(service.inner().take_semantic_refresh());
 
         let server = service.inner();
@@ -1905,6 +1951,7 @@ mod tower_lsp_tests {
             }))
             .finish();
         let _ = service.ready().await.unwrap().call(open).await;
+        service.inner().wait_for_semantic_refresh().await;
         assert!(service.inner().take_semantic_refresh());
         assert!(!service.inner().take_semantic_refresh());
 
@@ -1915,6 +1962,14 @@ mod tower_lsp_tests {
             }))
             .finish();
         let _ = service.ready().await.unwrap().call(whitespace).await;
+        let generation = service
+            .inner()
+            .document_generation("file:///tmp/Refresh.enaml")
+            .await;
+        service
+            .inner()
+            .wait_for_semantic_generation("file:///tmp/Refresh.enaml", generation)
+            .await;
         assert!(!service.inner().take_semantic_refresh());
 
         let declaration = Request::build("textDocument/didChange")
@@ -1924,6 +1979,14 @@ mod tower_lsp_tests {
             }))
             .finish();
         let _ = service.ready().await.unwrap().call(declaration).await;
+        let generation = service
+            .inner()
+            .document_generation("file:///tmp/Refresh.enaml")
+            .await;
+        service
+            .inner()
+            .wait_for_semantic_generation("file:///tmp/Refresh.enaml", generation)
+            .await;
         assert!(service.inner().take_semantic_refresh());
         assert!(!service.inner().take_semantic_refresh());
     }
@@ -2157,6 +2220,49 @@ mod tower_lsp_tests {
             after_completion_response,
             Ok(Some(response)) if response.error().is_none()
         ));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_header_and_comprehension_outer_scope_transcript() {
+        let (mut service, _) = LspService::new(ProtocolServer::new);
+        let _ = service
+            .ready()
+            .await
+            .unwrap()
+            .call(initialize_request(1))
+            .await;
+        let open = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/Evaluation.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": "value = 1\nitem = 2\ndef f(value=value):\n    pass\nvalues = [item for item in item]\n"
+                }
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(open).await;
+
+        for (request_id, position, target_line) in [
+            (2, json!({"line":2,"character":12}), 0),
+            (3, json!({"line":4,"character":27}), 1),
+        ] {
+            let definition = Request::build("textDocument/definition")
+                .params(json!({
+                    "textDocument": {"uri": "file:///tmp/Evaluation.enaml"},
+                    "position": position
+                }))
+                .id(request_id)
+                .finish();
+            let response = service.ready().await.unwrap().call(definition).await;
+            let result = match response {
+                Ok(Some(response)) if response.error().is_none() => {
+                    response.result().cloned().expect("definition result")
+                }
+                _ => panic!("definition request failed"),
+            };
+            assert_eq!(result["range"]["start"]["line"].as_u64(), Some(target_line));
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -2615,6 +2721,55 @@ enamldef MainA(Window):
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_repeated_intermediate_instances_keep_concrete_diagnostic_ranges() {
+        let (mut service, mut socket) = LspService::new(ProtocolServer::new);
+        let _ = service
+            .ready()
+            .await
+            .unwrap()
+            .call(initialize_request(1))
+            .await;
+        let source = r#"enamldef ChildView(Label):
+    text << model.title
+
+enamldef MiddleView(Window):
+    ChildView:
+        pass
+
+enamldef MainA(Window):
+    MiddleView:
+        pass
+    MiddleView:
+        pass
+"#;
+        let open = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/RepeatedIntermediate.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": source
+                }
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(open).await;
+        let notification = tokio::time::timeout(Duration::from_secs(1), socket.next())
+            .await
+            .expect("intermediate diagnostic notification")
+            .expect("intermediate client notification");
+        let diagnostics = notification.params().unwrap()["diagnostics"]
+            .as_array()
+            .expect("diagnostics array");
+        let missing = diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic["code"] == "MissingParentRequirement")
+            .collect::<Vec<_>>();
+        assert_eq!(missing.len(), 2);
+        assert_eq!(missing[0]["range"]["start"]["line"].as_u64(), Some(8));
+        assert_eq!(missing[1]["range"]["start"]["line"].as_u64(), Some(10));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn tower_lsp_did_open_publishes_diagnostics() {
         let (mut service, _) = LspService::new(ProtocolServer::new);
         let initialize = initialize_request(1);
@@ -2634,6 +2789,47 @@ enamldef MainA(Window):
             }))
             .finish();
         let _ = service.ready().await.unwrap().call(open).await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_diagnostics_precede_blocked_semantic_signature_work() {
+        let barrier = Arc::new(AnalysisBarrier::new());
+        barrier.enable();
+        let barrier_for_server = Arc::clone(&barrier);
+        let (mut service, mut socket) = LspService::new(move |client| {
+            let mut server = ProtocolServer::new(client);
+            server.set_semantic_signature_barrier(Arc::clone(&barrier_for_server));
+            server
+        });
+        let _ = service
+            .ready()
+            .await
+            .unwrap()
+            .call(initialize_request(1))
+            .await;
+
+        let open = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/DiagnosticFirst.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": "enamldef Broken(\n"
+                }
+            }))
+            .finish();
+        let open_future = service.ready().await.unwrap().call(open);
+        let open_task = tokio::spawn(open_future);
+        barrier.wait_entered().await;
+
+        let diagnostic = tokio::time::timeout(Duration::from_secs(1), socket.next())
+            .await
+            .expect("diagnostic was blocked by semantic signature work")
+            .expect("diagnostic notification");
+        assert_eq!(diagnostic.method(), "textDocument/publishDiagnostics");
+
+        barrier.release();
+        let _ = open_task.await.unwrap();
     }
 
     #[tokio::test(flavor = "current_thread")]

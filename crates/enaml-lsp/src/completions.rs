@@ -67,14 +67,16 @@ pub fn completion_items_for_position(
         scope = parent;
     }
 
-    for contract in infer_parent_scope_contracts(snapshot) {
+    let contracts = infer_parent_scope_contracts(snapshot);
+    let parent_aggregates = aggregate_parent_requirements(snapshot);
+    for contract in contracts {
         let owner_start = u32::from(contract.owner.start()) as usize;
         let owner_end = u32::from(contract.owner.end()) as usize;
         if owner_start <= offset && offset <= owner_end {
             for requirement in contract.requirements {
                 let offset_u32 = u32::try_from(offset).unwrap_or(u32::MAX);
-                let detail = match aggregate_parent_requirements(snapshot)
-                    .into_iter()
+                let detail = match parent_aggregates
+                    .iter()
                     .find(|aggregate| {
                         aggregate.name == requirement.name
                             && aggregate.use_ranges.iter().any(|range| {
@@ -82,7 +84,7 @@ pub fn completion_items_for_position(
                                     && offset_u32 <= u32::from(range.end())
                             })
                     })
-                    .map(|aggregate| aggregate.outcomes)
+                    .map(|aggregate| &aggregate.outcomes)
                 {
                     Some(outcomes) => {
                         let has_satisfied = outcomes.iter().any(|outcome| {
@@ -222,5 +224,17 @@ print(resource)
         );
         let items = completion_items(&snapshot, Position::new(1, 11));
         assert!(!items.iter().any(|item| item.label == "later"));
+    }
+
+    #[test]
+    fn completion_contains_every_chained_assignment_target() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/ChainedCompletion.enaml",
+            2,
+            "a = b = value\nprint(\n",
+        );
+        let items = completion_items(&snapshot, Position::new(1, 6));
+        assert!(items.iter().any(|item| item.label == "a"));
+        assert!(items.iter().any(|item| item.label == "b"));
     }
 }

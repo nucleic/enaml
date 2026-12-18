@@ -65,6 +65,13 @@ def read_frame(stream):
     return json.loads(body)
 
 
+def read_until_id(stream, request_id):
+    while True:
+        frame = read_frame(stream)
+        if frame is None or frame.get("id") == request_id:
+            return frame
+
+
 def send_frame(stream, message):
     body = json.dumps(message, separators=(",", ":")).encode("utf-8")
     stream.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii"))
@@ -215,7 +222,8 @@ def test_milestone0_subprocess_smoke():
         process.stdin,
         {"jsonrpc": "2.0", "id": 4, "method": "shutdown"},
     )
-    shutdown = read_frame(process.stdout)
+    shutdown = read_until_id(process.stdout, 4)
+    assert shutdown is not None
     assert shutdown["id"] == 4
     send_frame(
         process.stdin,
@@ -255,22 +263,22 @@ def test_milestone0_subprocess_smoke():
     assert len(semantic_responses) == 2
     assert semantic_responses[0]["result"]["data"] == [
         0, 0, 8, 3, 0,
-        0, 9, 10, 7, 1,
+        0, 9, 10, 13, 1,
         0, 11, 6, 7, 0,
         1, 4, 4, 3, 0,
-        0, 5, 5, 9, 1,
+        0, 5, 5, 15, 1,
         1, 4, 5, 7, 0,
-        1, 13, 2, 5, 0,
+        1, 13, 2, 21, 0,
         1, 4, 6, 7, 0,
     ]
     assert semantic_responses[1]["result"]["data"] == [
         0, 0, 8, 3, 0,
-        0, 9, 10, 7, 1,
+        0, 9, 10, 13, 1,
         0, 11, 6, 7, 0,
         1, 4, 4, 3, 0,
-        0, 5, 5, 9, 1,
+        0, 5, 5, 15, 1,
         1, 4, 5, 7, 0,
-        1, 13, 2, 5, 0,
+        1, 13, 2, 21, 0,
         0, 3, 7, 1, 0,
         1, 4, 6, 7, 0,
         1, 8, 4, 4, 0,
@@ -280,12 +288,12 @@ def test_milestone0_subprocess_smoke():
     )
     assert before_tokens == [
         (0, 0, 8, 3, 0),
-        (0, 9, 10, 7, 1),
+        (0, 9, 10, 13, 1),
         (0, 20, 6, 7, 0),
         (1, 4, 4, 3, 0),
-        (1, 9, 5, 9, 1),
+        (1, 9, 5, 15, 1),
         (2, 4, 5, 7, 0),
-        (3, 13, 2, 5, 0),
+        (3, 13, 2, 21, 0),
         (4, 4, 6, 7, 0),
     ]
     repaired_tokens = decode_semantic_tokens(
@@ -293,17 +301,17 @@ def test_milestone0_subprocess_smoke():
     )
     assert repaired_tokens == [
         (0, 0, 8, 3, 0),
-        (0, 9, 10, 7, 1),
+        (0, 9, 10, 13, 1),
         (0, 20, 6, 7, 0),
         (1, 4, 4, 3, 0),
-        (1, 9, 5, 9, 1),
+        (1, 9, 5, 15, 1),
         (2, 4, 5, 7, 0),
-        (3, 13, 2, 5, 0),
+        (3, 13, 2, 21, 0),
         (3, 16, 7, 1, 0),
         (4, 4, 6, 7, 0),
         (5, 8, 4, 4, 0),
     ]
-    assert (0, 9, 10, 7, 1) in before_tokens
+    assert (0, 9, 10, 13, 1) in before_tokens
     assert (0, 20, 6, 7, 0) in before_tokens
     assert (2, 4, 5, 7, 0) in before_tokens
 
@@ -611,10 +619,10 @@ def test_milestone0_executable_normalized_bom_pep263_unicode_exact():
             "    attr title: str\r\n",
             [
                 (0, 0, 8, 3, 0),
-                (0, 9, 10, 7, 1),
+                (0, 9, 10, 13, 1),
                 (0, 20, 6, 7, 0),
                 (1, 4, 4, 3, 0),
-                (1, 9, 5, 9, 1),
+                (1, 9, 5, 15, 1),
             ],
         ),
         (
@@ -625,10 +633,10 @@ def test_milestone0_executable_normalized_bom_pep263_unicode_exact():
             [
                 (0, 0, 23, 0, 0),
                 (1, 0, 8, 3, 0),
-                (1, 9, 10, 7, 1),
+                (1, 9, 10, 13, 1),
                 (1, 20, 6, 7, 0),
                 (2, 4, 4, 3, 0),
-                (2, 9, 4, 9, 1),
+                (2, 9, 4, 15, 1),
                 (2, 19, 1, 5, 0),
                 (2, 21, 7, 1, 0),
             ],

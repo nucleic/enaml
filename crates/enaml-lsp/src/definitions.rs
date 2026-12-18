@@ -177,6 +177,21 @@ mod tests {
     }
 
     #[test]
+    fn every_chained_assignment_target_links_to_its_own_declaration() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/ChainedDefinition.enaml",
+            2,
+            "a = b = value\nprint(a)\nprint(b)\n",
+        );
+        let a = definition_for_position(&snapshot, Position::new(1, 6)).unwrap();
+        let b = definition_for_position(&snapshot, Position::new(2, 6)).unwrap();
+        assert_eq!(a.range.start.line, 0);
+        assert_eq!(a.range.start.character, 0);
+        assert_eq!(b.range.start.line, 0);
+        assert_eq!(b.range.start.character, 4);
+    }
+
+    #[test]
     fn uninstantiated_requirement_has_no_definition() {
         let snapshot = DocumentSnapshot::new(
             "file:///tmp/Main.enaml",

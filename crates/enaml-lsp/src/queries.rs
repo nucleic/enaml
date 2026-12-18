@@ -1,3 +1,6 @@
+use crate::syntax::{
+    binding_lhs, direct_name as syntax_direct_name, direct_parameter_names, storage_kind,
+};
 use enaml_parser::Parse;
 use enaml_syntax::SyntaxKind;
 use rowan::{NodeOrToken, TextRange};
@@ -50,70 +53,8 @@ pub struct RowanQueries {
     pub template_parameters: Vec<TemplateParamQuery>,
 }
 
-fn direct_name(
-    node: &rowan::SyntaxNode<enaml_syntax::EnamlLanguage>,
-) -> Option<(String, TextRange)> {
-    let mut saw_header_keyword = false;
-    for element in node.children_with_tokens() {
-        let token = match element {
-            NodeOrToken::Token(token) => token,
-            NodeOrToken::Node(_) => continue,
-        };
-        if matches!(
-            token.text(),
-            "enamldef"
-                | "template"
-                | "attr"
-                | "event"
-                | "const"
-                | "alias"
-                | "func"
-                | "def"
-                | "class"
-                | "async"
-        ) {
-            saw_header_keyword = true;
-            continue;
-        }
-        if saw_header_keyword && matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) {
-            return Some((token.text().to_string(), token.text_range()));
-        }
-    }
-    None
-}
-
-fn direct_parameter_name(
-    node: &rowan::SyntaxNode<enaml_syntax::EnamlLanguage>,
-) -> Option<(String, TextRange)> {
-    for element in node.children_with_tokens() {
-        match element {
-            NodeOrToken::Token(token)
-                if matches!(token.kind(), SyntaxKind::Colon | SyntaxKind::Equal) =>
-            {
-                break;
-            }
-            NodeOrToken::Node(_) => continue,
-            NodeOrToken::Token(token)
-                if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword)
-                    && !matches!(token.text(), "def" | "func" | "async") =>
-            {
-                return Some((token.text().to_string(), token.text_range()));
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
 fn direct_keyword(node: &rowan::SyntaxNode<enaml_syntax::EnamlLanguage>) -> Option<String> {
-    node.children_with_tokens()
-        .find_map(|element| match element {
-            NodeOrToken::Token(token) => match token.text() {
-                "attr" | "event" | "const" | "alias" => Some(token.text().to_string()),
-                _ => None,
-            },
-            _ => None,
-        })
+    storage_kind(node).map(str::to_string)
 }
 
 fn import_names(node: &rowan::SyntaxNode<enaml_syntax::EnamlLanguage>) -> Vec<(String, TextRange)> {
@@ -170,31 +111,7 @@ fn import_names(node: &rowan::SyntaxNode<enaml_syntax::EnamlLanguage>) -> Vec<(S
 }
 
 fn binding_parts(node: &rowan::SyntaxNode<enaml_syntax::EnamlLanguage>) -> BindingQuery {
-    let mut lhs = String::new();
-    let mut lhs_start = None;
-    let mut lhs_end = None;
-
-    for element in node.children_with_tokens() {
-        match element {
-            NodeOrToken::Token(token)
-                if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Dot) =>
-            {
-                if lhs_start.is_none() {
-                    lhs_start = Some(token.text_range().start());
-                }
-                lhs_end = Some(token.text_range().end());
-                lhs.push_str(token.text());
-            }
-            NodeOrToken::Node(child) if child.kind() == SyntaxKind::OperatorExpr => {
-                break;
-            }
-            _ => {}
-        }
-    }
-
-    let lhs_range = lhs_start
-        .zip(lhs_end)
-        .map(|(start, end)| TextRange::new(start, end));
+    let (lhs, lhs_range) = binding_lhs(node).unzip();
 
     let mut operator = None;
     let mut operator_range = None;
@@ -233,7 +150,7 @@ fn binding_parts(node: &rowan::SyntaxNode<enaml_syntax::EnamlLanguage>) -> Bindi
     }
 
     BindingQuery {
-        lhs: if lhs.is_empty() { None } else { Some(lhs) },
+        lhs,
         lhs_range,
         operator,
         operator_range,
@@ -250,7 +167,7 @@ pub fn query_rowan(parse: &Parse) -> RowanQueries {
     for node in parse.syntax().descendants() {
         match node.kind() {
             SyntaxKind::EnamlDef => {
-                let name = direct_name(&node);
+                let name = syntax_direct_name(&node);
                 declarations.push(DeclarationQuery {
                     kind: DeclarationKind::EnamlDef,
                     name: name.as_ref().map(|(name, _)| name.clone()),
@@ -259,7 +176,7 @@ pub fn query_rowan(parse: &Parse) -> RowanQueries {
                 });
             }
             SyntaxKind::Template => {
-                let name = direct_name(&node);
+                let name = syntax_direct_name(&node);
                 declarations.push(DeclarationQuery {
                     kind: DeclarationKind::Template,
                     name: name.as_ref().map(|(name, _)| name.clone()),
@@ -268,7 +185,7 @@ pub fn query_rowan(parse: &Parse) -> RowanQueries {
                 });
                 for child in node.descendants() {
                     if child.kind() == SyntaxKind::TemplateParam {
-                        let name = direct_parameter_name(&child);
+                        let name = direct_parameter_names(&child).into_iter().next();
                         let variadic = child.descendants_with_tokens().any(|element| {
                             matches!(
                                 element,
@@ -286,7 +203,7 @@ pub fn query_rowan(parse: &Parse) -> RowanQueries {
                 }
             }
             SyntaxKind::StorageExpr => {
-                let name = direct_name(&node).or_else(|| {
+                let name = syntax_direct_name(&node).or_else(|| {
                     let identifiers = node
                         .children_with_tokens()
                         .filter_map(|element| match element {
@@ -317,7 +234,7 @@ pub fn query_rowan(parse: &Parse) -> RowanQueries {
                 });
             }
             SyntaxKind::ConstExpr => {
-                let name = direct_name(&node);
+                let name = syntax_direct_name(&node);
                 declarations.push(DeclarationQuery {
                     kind: DeclarationKind::Const,
                     name: name.as_ref().map(|(name, _)| name.clone()),
@@ -326,7 +243,7 @@ pub fn query_rowan(parse: &Parse) -> RowanQueries {
                 });
             }
             SyntaxKind::AliasExpr => {
-                let name = direct_name(&node);
+                let name = syntax_direct_name(&node);
                 declarations.push(DeclarationQuery {
                     kind: DeclarationKind::Alias,
                     name: name.as_ref().map(|(name, _)| name.clone()),
@@ -361,7 +278,7 @@ pub fn query_rowan(parse: &Parse) -> RowanQueries {
                 let _ = child_type;
             }
             SyntaxKind::DeclFunc => {
-                let name = direct_name(&node);
+                let name = syntax_direct_name(&node);
                 declarations.push(DeclarationQuery {
                     kind: DeclarationKind::DeclarativeFunction,
                     name: name.as_ref().map(|(name, _)| name.clone()),
@@ -370,7 +287,7 @@ pub fn query_rowan(parse: &Parse) -> RowanQueries {
                 });
             }
             SyntaxKind::Param | SyntaxKind::VarargParam | SyntaxKind::KwargParam => {
-                if let Some((name, range)) = direct_parameter_name(&node) {
+                if let Some((name, range)) = direct_parameter_names(&node).into_iter().next() {
                     declarations.push(DeclarationQuery {
                         kind: DeclarationKind::PythonParameter,
                         name: Some(name),
