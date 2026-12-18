@@ -268,7 +268,7 @@ pub fn query_rowan(parse: &Parse) -> RowanQueries {
                 });
                 for child in node.descendants() {
                     if child.kind() == SyntaxKind::TemplateParam {
-                        let name = direct_name(&child);
+                        let name = direct_parameter_name(&child);
                         let variadic = child.descendants_with_tokens().any(|element| {
                             matches!(
                                 element,
@@ -472,7 +472,14 @@ template Panel(item, *rest):
         let source = "def attr(title):\n    return title.attr\n";
         let queries = query_rowan(&parse(source));
 
-        assert!(queries.declarations.is_empty());
+        assert!(!queries.declarations.iter().any(|query| {
+            query.kind == DeclarationKind::EnamlDef
+                || query.kind == DeclarationKind::Attr
+                || query.kind == DeclarationKind::DeclarativeFunction
+        }));
+        assert!(queries.declarations.iter().any(|query| {
+            query.kind == DeclarationKind::PythonParameter && query.name.as_deref() == Some("title")
+        }));
         assert!(queries.bindings.is_empty());
     }
 
