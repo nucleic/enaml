@@ -263,7 +263,8 @@ fn format_bytes(label: &str, bytes: &[u8], options: &FormatOptions) -> Result<Ve
     };
     let decoded =
         enaml_lexer::decode_source_bytes(bytes).map_err(|error| format!("{label}: {error}"))?;
-    let mut formatted = format_source(&decoded.text, options)
+    let normalized = decoded.text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut formatted = format_source(&normalized, options)
         .map_err(|error| format!("{label}: {error}"))?
         .into_string();
     if newline != "\n" {
