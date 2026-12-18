@@ -399,6 +399,26 @@ impl SymbolResolver {
         self.resolve_range(root, token.text_range())
     }
 
+    pub fn stable_identity_key(&self, root: &SyntaxNode, range: TextRange) -> Option<String> {
+        let identity = self.resolve_range(root, range)?;
+        let mut peers = self
+            .declarations
+            .iter()
+            .filter(|declaration| {
+                declaration.identity.kind == identity.kind
+                    && declaration.identity.scope_range == identity.scope_range
+            })
+            .collect::<Vec<_>>();
+        peers.sort_by_key(|declaration| u32::from(declaration.name_range.start()));
+        let ordinal = peers
+            .iter()
+            .position(|declaration| {
+                declaration.identity.declaration_range == identity.declaration_range
+            })
+            .unwrap_or(0);
+        Some(format!("{:?}|{}", identity.kind, ordinal))
+    }
+
     pub fn identity_is_in_scope(&self, identity: &SymbolIdentity, range: TextRange) -> bool {
         identity.scope_range.contains_range(range)
     }

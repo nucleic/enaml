@@ -1282,6 +1282,49 @@ mod tower_lsp_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn tower_lsp_semantic_refresh_is_one_per_classification_change() {
+        let (mut service, _) = LspService::new(ProtocolServer::new);
+        let _ = service
+            .ready()
+            .await
+            .unwrap()
+            .call(initialize_request(1))
+            .await;
+        let open = Request::build("textDocument/didOpen")
+            .params(json!({
+                "textDocument": {
+                    "uri": "file:///tmp/Refresh.enaml",
+                    "languageId": "enaml",
+                    "version": 1,
+                    "text": "enamldef Main(Window):\n    attr title: str\n"
+                }
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(open).await;
+        assert!(service.inner().take_semantic_refresh());
+        assert!(!service.inner().take_semantic_refresh());
+
+        let whitespace = Request::build("textDocument/didChange")
+            .params(json!({
+                "textDocument":{"uri":"file:///tmp/Refresh.enaml","version":2},
+                "contentChanges":[{"text":"enamldef Main(Window):\n        attr   title: str\n"}]
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(whitespace).await;
+        assert!(!service.inner().take_semantic_refresh());
+
+        let declaration = Request::build("textDocument/didChange")
+            .params(json!({
+                "textDocument":{"uri":"file:///tmp/Refresh.enaml","version":3},
+                "contentChanges":[{"text":"enamldef Main(Window):\n    event title\n"}]
+            }))
+            .finish();
+        let _ = service.ready().await.unwrap().call(declaration).await;
+        assert!(service.inner().take_semantic_refresh());
+        assert!(!service.inner().take_semantic_refresh());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn tower_lsp_cancel_request_without_a_document_mutation() {
         let barrier = Arc::new(AnalysisBarrier::new());
         let barrier_for_server = Arc::clone(&barrier);

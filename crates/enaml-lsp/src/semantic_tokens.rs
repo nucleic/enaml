@@ -656,11 +656,16 @@ pub fn semantic_classification_signature(snapshot: &DocumentSnapshot) -> String 
             .parent()
             .map(|parent| format!("{:?}", parent.kind()))
             .unwrap_or_default();
+        let identity_key = context
+            .resolver
+            .stable_identity_key(&root, token.text_range())
+            .unwrap_or_else(|| "-".to_string());
         signature.push_str(&format!(
-            "{}|{}|{}|{};",
+            "{}|{}|{}|{}|{};",
             kind.as_str(),
             modifiers,
             parent_kind,
+            identity_key,
             token.text()
         ));
     }
