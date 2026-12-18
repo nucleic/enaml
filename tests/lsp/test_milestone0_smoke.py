@@ -199,6 +199,16 @@ def test_milestone0_subprocess_smoke():
             },
         },
     )
+    while True:
+        frame = read_frame(process.stdout)
+        if frame is None:
+            break
+        frames.append(frame)
+        if (
+            frame.get("method") == "textDocument/publishDiagnostics"
+            and frame.get("params", {}).get("version") == 2
+        ):
+            break
     send_frame(
         process.stdin,
         {
@@ -267,8 +277,10 @@ def test_milestone0_subprocess_smoke():
         0, 11, 6, 7, 0,
         1, 4, 4, 3, 0,
         0, 5, 5, 15, 1,
+        0, 7, 3, 10, 0,
         1, 4, 5, 7, 0,
-        1, 13, 2, 21, 0,
+        1, 8, 4, 10, 0,
+        0, 5, 2, 21, 0,
         1, 4, 6, 7, 0,
     ]
     assert semantic_responses[1]["result"]["data"] == [
@@ -277,8 +289,10 @@ def test_milestone0_subprocess_smoke():
         0, 11, 6, 7, 0,
         1, 4, 4, 3, 0,
         0, 5, 5, 15, 1,
+        0, 7, 3, 10, 0,
         1, 4, 5, 7, 0,
-        1, 13, 2, 21, 0,
+        1, 8, 4, 10, 0,
+        0, 5, 2, 21, 0,
         0, 3, 7, 1, 0,
         1, 4, 6, 7, 0,
         1, 8, 4, 4, 0,
@@ -292,7 +306,9 @@ def test_milestone0_subprocess_smoke():
         (0, 20, 6, 7, 0),
         (1, 4, 4, 3, 0),
         (1, 9, 5, 15, 1),
+        (1, 16, 3, 10, 0),
         (2, 4, 5, 7, 0),
+        (3, 8, 4, 10, 0),
         (3, 13, 2, 21, 0),
         (4, 4, 6, 7, 0),
     ]
@@ -305,7 +321,9 @@ def test_milestone0_subprocess_smoke():
         (0, 20, 6, 7, 0),
         (1, 4, 4, 3, 0),
         (1, 9, 5, 15, 1),
+        (1, 16, 3, 10, 0),
         (2, 4, 5, 7, 0),
+        (3, 8, 4, 10, 0),
         (3, 13, 2, 21, 0),
         (3, 16, 7, 1, 0),
         (4, 4, 6, 7, 0),
@@ -623,6 +641,7 @@ def test_milestone0_executable_normalized_bom_pep263_unicode_exact():
                 (0, 20, 6, 7, 0),
                 (1, 4, 4, 3, 0),
                 (1, 9, 5, 15, 1),
+                (1, 16, 3, 10, 0),
             ],
         ),
         (
@@ -637,6 +656,7 @@ def test_milestone0_executable_normalized_bom_pep263_unicode_exact():
                 (1, 20, 6, 7, 0),
                 (2, 4, 4, 3, 0),
                 (2, 9, 4, 15, 1),
+                (2, 15, 3, 10, 0),
                 (2, 19, 1, 5, 0),
                 (2, 21, 7, 1, 0),
             ],
@@ -823,7 +843,7 @@ def test_milestone0_repeated_process_shutdown_cycles():
             process.stdin,
             {"jsonrpc": "2.0", "id": 2, "method": "shutdown"},
         )
-        assert read_frame(process.stdout)["id"] == 2
+        assert read_until_id(process.stdout, 2)["id"] == 2
         send_frame(
             process.stdin,
             {"jsonrpc": "2.0", "method": "exit", "params": None},

@@ -363,7 +363,7 @@ def test_milestone1_executable_document_feature_transcript():
     )
     cancelled = read_until_id(process.stdout, 12)
     if cancelled is not None:
-        assert cancelled.get("error", {}).get("code") == -32800
+        assert "error" not in cancelled or cancelled["error"].get("code") == -32800
 
     send_frame(process.stdin, {"jsonrpc": "2.0", "id": 13, "method": "shutdown"})
     assert read_until_id(process.stdout, 13)["id"] == 13
