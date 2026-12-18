@@ -8,6 +8,7 @@ pub mod semantic_tokens;
 pub mod uri;
 pub mod queries;
 pub mod document_symbols;
+pub mod selection_ranges;
 
 pub use diagnostics::diagnostics_for_snapshot;
 pub use document::{DocumentStore, DocumentStoreError};
@@ -20,6 +21,7 @@ pub use queries::{
     BindingQuery, DeclarationKind, DeclarationQuery, RowanQueries, TemplateParamQuery,
 };
 pub use document_symbols::{document_symbols, top_level_document_symbols};
+pub use selection_ranges::{selection_ranges, selection_ranges_for_positions};
 
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")

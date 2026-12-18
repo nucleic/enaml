@@ -11,6 +11,7 @@ use tower_lsp::lsp_types::{
     ClientCapabilities, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
     DidOpenTextDocumentParams, DocumentSymbolParams, DocumentSymbolResponse,
     InitializeParams, InitializeResult, InitializedParams, OneOf,
+    SelectionRange, SelectionRangeParams, SelectionRangeProviderCapability,
     SemanticTokensFullOptions, SemanticTokensOptions, SemanticTokensParams, SemanticTokensResult,
     SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, TextDocumentSyncCapability,
     TextDocumentSyncKind, Url,
@@ -20,6 +21,7 @@ use tower_lsp::{Client, LanguageServer};
 use crate::diagnostics::diagnostics_for_snapshot;
 use crate::document::DocumentStore;
 use crate::document_symbols::document_symbols;
+use crate::selection_ranges::selection_ranges;
 use crate::semantic_tokens::{full_semantic_tokens, semantic_tokens_legend};
 use crate::snapshot::DocumentSnapshot;
 use crate::uri::uri_to_path;
@@ -374,6 +376,7 @@ impl LanguageServer for ProtocolServer {
                     TextDocumentSyncKind::FULL,
                 )),
                 document_symbol_provider: Some(OneOf::Left(true)),
+                selection_range_provider: Some(SelectionRangeProviderCapability::Simple(true)),
                 semantic_tokens_provider: Some(
                     SemanticTokensServerCapabilities::SemanticTokensOptions(
                         SemanticTokensOptions {
@@ -509,6 +512,18 @@ impl LanguageServer for ProtocolServer {
         Ok(Some(DocumentSymbolResponse::Nested(document_symbols(
             &snapshot,
         ))))
+    }
+
+    async fn selection_range(
+        &self,
+        params: SelectionRangeParams,
+    ) -> Result<Option<Vec<SelectionRange>>> {
+        let uri = params.text_document.uri;
+        let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
+        let Some(snapshot) = snapshot else {
+            return Ok(None);
+        };
+        Ok(Some(selection_ranges(&snapshot, &params.positions)))
     }
 
     async fn semantic_tokens_full(
