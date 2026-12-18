@@ -128,7 +128,7 @@ async function run() {
     const beforeData = decodeSemanticTokens(Array.from(beforeTokens.data));
     assert(beforeData.some(token =>
         token[0] === 0 && token[1] === 9 && token[2] === 10
-        && token[3] === 7 && token[4] === 1
+        && token[3] === 13 && token[4] === 1
     ), "MainWindow declaration was not returned exactly");
     assert(beforeData.some(token =>
         token[0] === 0 && token[1] === 20 && token[2] === 6
