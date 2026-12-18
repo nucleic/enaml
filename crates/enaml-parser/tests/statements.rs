@@ -102,6 +102,21 @@ fn compound_statements_have_typed_nodes() {
 }
 
 #[test]
+fn declarative_annotated_fstring_round_trip() {
+    let source = "enamldef Main(Window):\n    func result(value: int, label: str = \"x\") -> str:\n        return f\"{label}:{value}\"\n";
+    let parsed = parse(source);
+    println!("WITH NEWLINE:\n{}", parsed.dump());
+    assert_eq!(parsed.text(), source);
+    assert!(!parsed.has_errors(), "{}", parsed.dump());
+
+    let source = "enamldef Main(Window):\n    func result(value: int, label: str = \"x\") -> str:\n        return f\"{label}:{value}\"";
+    let parsed = parse(source);
+    println!("WITHOUT NEWLINE:\n{}", parsed.dump());
+    assert_eq!(parsed.text(), source);
+    assert!(!parsed.has_errors(), "{}", parsed.dump());
+}
+
+#[test]
 fn suites_round_trip_without_synthetic_tokens() {
     let sources = [
         "if a:\n    b = 1\nelse:\n    b = 2\n",

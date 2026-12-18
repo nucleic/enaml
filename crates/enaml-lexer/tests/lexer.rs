@@ -9,6 +9,16 @@ fn corpus_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tokenize_corpus")
 }
 
+#[test]
+fn declarative_fstring_eof_token_stream() {
+    let source = "enamldef Main(Window):\n    func result(value: int, label: str = \"x\") -> str:\n        return f\"{label}:{value}\"";
+    let result = enaml_lexer::lex(source);
+    for token in &result.tokens {
+        println!("{:?} {:?}", token.kind, token.text);
+    }
+    assert_eq!(result.reconstruct(), source);
+}
+
 fn normalize_python_token_stream(tokens: &[Token]) -> Vec<(String, String)> {
     let mut normalized = Vec::new();
     for token in tokens {

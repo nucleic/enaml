@@ -1309,10 +1309,113 @@ impl<'py> AstConversion<'py> {
                 SyntaxKind::Binding => body.push(self.lower_binding(&child)?),
                 SyntaxKind::ExBinding => body.push(self.lower_ex_binding(&child)?),
                 SyntaxKind::ChildDef => body.push(self.lower_child_def(&child)?),
+                SyntaxKind::DeclFunc => body.push(self.lower_decl_func(&child)?),
                 _ => {}
             }
         }
         Ok(body)
+    }
+
+    fn lower_decl_func(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let async_function = node.children_with_tokens().any(|element| {
+            if let NodeOrToken::Token(token) = element {
+                token.kind() == SyntaxKind::Ident && token.text() == "async"
+                    || token.kind() == SyntaxKind::Keyword && token.text() == "async"
+            } else {
+                false
+            }
+        });
+
+        let name = node
+            .children_with_tokens()
+            .filter_map(|element| match element {
+                NodeOrToken::Token(token)
+                    if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+                {
+                    if token.text() == "async" || token.text() == "func" {
+                        None
+                    } else {
+                        Some(token.text().to_string())
+                    }
+                }
+                _ => None,
+            })
+            .next()
+            .ok_or_else(|| PySyntaxError::new_err("declarative function requires a name"))?;
+
+        let param_list = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::ParamList);
+        let arguments = if let Some(param_list) = param_list {
+            self.lower_arguments(&param_list)?
+        } else {
+            self.constructor(
+                "arguments",
+                &[
+                    ("posonlyargs", PyList::empty(self.py).into_any()),
+                    ("args", PyList::empty(self.py).into_any()),
+                    ("vararg", self.py.None().into_bound(self.py)),
+                    ("kwonlyargs", PyList::empty(self.py).into_any()),
+                    ("kw_defaults", PyList::empty(self.py).into_any()),
+                    ("kwarg", self.py.None().into_bound(self.py)),
+                    ("defaults", PyList::empty(self.py).into_any()),
+                ],
+                self.semantic_range(node),
+            )?
+        };
+
+        let body = if let Some(suite) = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::Suite)
+        {
+            self.lower_suite_list(&suite)?.cast::<PyList>()?.clone()
+        } else {
+            PyList::empty(self.py)
+        };
+
+        let returns = node
+            .children()
+            .filter(|child| is_expression_kind(child.kind()))
+            .last()
+            .map(|child| self.lower_expression(&child))
+            .transpose()?
+            .unwrap_or_else(|| self.py.None().into_bound(self.py));
+
+        let constructor = if async_function {
+            "AsyncFunctionDef"
+        } else {
+            "FunctionDef"
+        };
+        let funcdef = self.constructor(
+            constructor,
+            &[
+                ("name", name.into_pyobject(self.py)?.into_any()),
+                ("args", arguments),
+                ("body", body.into_any()),
+                ("decorator_list", PyList::empty(self.py).into_any()),
+                ("returns", returns),
+                ("type_comment", self.py.None().into_bound(self.py)),
+            ],
+            self.semantic_range(node),
+        )?;
+
+        let wrapper = if async_function {
+            "AsyncFuncDef"
+        } else {
+            "FuncDef"
+        };
+        self.constructor_from(
+            &self.enaml_ast,
+            wrapper,
+            &[
+                ("funcdef", funcdef),
+                (
+                    "is_override",
+                    PyBool::new(self.py, false).to_owned().into_any(),
+                ),
+            ],
+            self.semantic_range(node),
+        )
     }
 
     fn lower_child_def(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {

@@ -925,9 +925,10 @@ impl<'a> Parser<'a> {
 
         if self.current_kind() == Some(end_kind) {
             self.bump();
-        } else if self.index >= self.lex.tokens.len()
-            || !matches!(self.current_kind(), Some(SyntaxKind::Eof) | None)
-        {
+        } else if !matches!(
+            self.current_kind(),
+            Some(SyntaxKind::Eof) | Some(SyntaxKind::Dedent) | Some(SyntaxKind::Newline) | None
+        ) {
             let span = current_span(self.current());
             self.error(
                 "unterminated formatted string",

@@ -450,9 +450,7 @@ impl<'a> Parser<'a> {
         {
             self.bump();
         }
-        if matches!(self.current_kind(), Some(SyntaxKind::Ident))
-            && self.ident_text() == Some("func")
-        {
+        if self.ident_text() == Some("func") {
             self.bump();
         }
         if matches!(self.current_kind(), Some(SyntaxKind::Ident)) {
