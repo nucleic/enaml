@@ -15,6 +15,7 @@ use tower_lsp::lsp_types::{
     InitializeParams, InitializeResult, InitializedParams, OneOf,
     SelectionRange, SelectionRangeParams, SelectionRangeProviderCapability,
     SemanticTokensFullOptions, SemanticTokensOptions, SemanticTokensParams, SemanticTokensResult,
+    SemanticTokensRangeParams, SemanticTokensRangeResult,
     SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo, TextDocumentSyncCapability,
     TextDocumentSyncKind, Url,
 };
@@ -26,7 +27,9 @@ use crate::document_symbols::document_symbols;
 use crate::document_highlights::document_highlights;
 use crate::folding_ranges::folding_ranges;
 use crate::selection_ranges::selection_ranges;
-use crate::semantic_tokens::{full_semantic_tokens, semantic_tokens_legend};
+use crate::semantic_tokens::{
+    full_semantic_tokens, range_semantic_tokens, semantic_tokens_legend,
+};
 use crate::snapshot::DocumentSnapshot;
 use crate::uri::uri_to_path;
 
@@ -388,7 +391,7 @@ impl LanguageServer for ProtocolServer {
                         SemanticTokensOptions {
                             work_done_progress_options: Default::default(),
                             legend: semantic_tokens_legend(),
-                            range: Some(false),
+                            range: Some(true),
                             full: Some(SemanticTokensFullOptions::Bool(true)),
                         },
                     ),
@@ -557,6 +560,20 @@ impl LanguageServer for ProtocolServer {
         Ok(Some(document_highlights(
             &snapshot,
             position_params.position,
+        )))
+    }
+
+    async fn semantic_tokens_range(
+        &self,
+        params: SemanticTokensRangeParams,
+    ) -> Result<Option<SemanticTokensRangeResult>> {
+        let uri = params.text_document.uri;
+        let snapshot = self.documents.read().await.get(uri.as_str()).cloned();
+        let Some(snapshot) = snapshot else {
+            return Ok(None);
+        };
+        Ok(Some(SemanticTokensRangeResult::Tokens(
+            range_semantic_tokens(&snapshot, params.range),
         )))
     }
 

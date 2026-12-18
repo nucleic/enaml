@@ -3,7 +3,8 @@ use rowan::NodeOrToken;
 use rowan::TextRange;
 use std::collections::{HashMap, HashSet};
 use tower_lsp::lsp_types::{
-    SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens, SemanticTokensLegend,
+    Range as LspRange, SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens,
+    SemanticTokensLegend,
 };
 
 use crate::LineIndex;
@@ -583,6 +584,68 @@ pub fn full_semantic_tokens(snapshot: &DocumentSnapshot) -> SemanticTokens {
         });
         previous_line = token.line;
         previous_start = token.start;
+    }
+
+    SemanticTokens {
+        result_id: Some(snapshot.version().to_string()),
+        data,
+    }
+}
+
+pub fn range_semantic_tokens(snapshot: &DocumentSnapshot, range: LspRange) -> SemanticTokens {
+    let full = full_semantic_tokens(snapshot);
+    let mut absolute = Vec::new();
+    let mut line = 0u32;
+    let mut start = 0u32;
+
+    for token in full.data {
+        if token.delta_line != 0 {
+            line = line.saturating_add(token.delta_line);
+            start = token.delta_start;
+        } else {
+            start = start.saturating_add(token.delta_start);
+        }
+        absolute.push((
+            line,
+            start,
+            token.length,
+            token.token_type,
+            token.token_modifiers_bitset,
+        ));
+    }
+
+    let mut previous_line = 0u32;
+    let mut previous_start = 0u32;
+    let mut data = Vec::new();
+    for (token_line, token_start, length, type_index, modifiers) in absolute {
+        let token_end = token_start.saturating_add(length);
+        if token_line < range.start.line
+            || token_line > range.end.line
+            || (token_line == range.start.line && token_end <= range.start.character)
+            || (token_line == range.end.line && token_start >= range.end.character)
+        {
+            continue;
+        }
+
+        let delta_line = if data.is_empty() {
+            token_line
+        } else {
+            token_line.saturating_sub(previous_line)
+        };
+        let delta_start = if data.is_empty() || token_line != previous_line {
+            token_start
+        } else {
+            token_start.saturating_sub(previous_start)
+        };
+        data.push(SemanticToken {
+            delta_line,
+            delta_start,
+            length,
+            token_type: type_index,
+            token_modifiers_bitset: modifiers,
+        });
+        previous_line = token_line;
+        previous_start = token_start;
     }
 
     SemanticTokens {
