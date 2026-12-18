@@ -65,9 +65,7 @@ impl LineIndex {
     }
 
     pub fn line_start(&self, line: u32) -> Option<usize> {
-        self.line_starts
-            .get(line as usize)
-            .copied()
+        self.line_starts.get(line as usize).copied()
     }
 
     pub fn line_end(&self, line: u32) -> Option<usize> {
@@ -95,10 +93,7 @@ impl LineIndex {
         Some(self.text[start..end].encode_utf16().count() as u32)
     }
 
-    pub fn offset_to_position(
-        &self,
-        offset: usize,
-    ) -> Result<Position, ConversionError> {
+    pub fn offset_to_position(&self, offset: usize) -> Result<Position, ConversionError> {
         if offset > self.text.len() {
             return Err(ConversionError::OffsetOutOfRange {
                 offset,
@@ -129,10 +124,7 @@ impl LineIndex {
         })
     }
 
-    pub fn position_to_offset(
-        &self,
-        position: Position,
-    ) -> Result<usize, ConversionError> {
+    pub fn position_to_offset(&self, position: Position) -> Result<usize, ConversionError> {
         let line_count = self.line_count();
         if position.line >= line_count {
             return Err(ConversionError::LineOutOfRange {
@@ -181,11 +173,7 @@ impl LineIndex {
         }
     }
 
-    pub fn range_from_offsets(
-        &self,
-        start: usize,
-        end: usize,
-    ) -> Result<Range, ConversionError> {
+    pub fn range_from_offsets(&self, start: usize, end: usize) -> Result<Range, ConversionError> {
         if start > end {
             return Err(ConversionError::ReversedRange);
         }
@@ -195,10 +183,7 @@ impl LineIndex {
         })
     }
 
-    pub fn range_to_offsets(
-        &self,
-        range: Range,
-    ) -> Result<(usize, usize), ConversionError> {
+    pub fn range_to_offsets(&self, range: Range) -> Result<(usize, usize), ConversionError> {
         let start = self.position_to_offset(range.start)?;
         let end = self.position_to_offset(range.end)?;
         if start > end {
@@ -228,29 +213,118 @@ mod tests {
     fn converts_ascii_and_final_newline() {
         let index = LineIndex::new("a\nb\n");
 
-        assert_eq!(index.offset_to_position(0).unwrap(), Position { line: 0, character: 0 });
-        assert_eq!(index.offset_to_position(1).unwrap(), Position { line: 0, character: 1 });
-        assert_eq!(index.offset_to_position(2).unwrap(), Position { line: 1, character: 0 });
-        assert_eq!(index.offset_to_position(3).unwrap(), Position { line: 1, character: 1 });
-        assert_eq!(index.offset_to_position(4).unwrap(), Position { line: 2, character: 0 });
+        assert_eq!(
+            index.offset_to_position(0).unwrap(),
+            Position {
+                line: 0,
+                character: 0
+            }
+        );
+        assert_eq!(
+            index.offset_to_position(1).unwrap(),
+            Position {
+                line: 0,
+                character: 1
+            }
+        );
+        assert_eq!(
+            index.offset_to_position(2).unwrap(),
+            Position {
+                line: 1,
+                character: 0
+            }
+        );
+        assert_eq!(
+            index.offset_to_position(3).unwrap(),
+            Position {
+                line: 1,
+                character: 1
+            }
+        );
+        assert_eq!(
+            index.offset_to_position(4).unwrap(),
+            Position {
+                line: 2,
+                character: 0
+            }
+        );
 
-        assert_eq!(index.position_to_offset(Position { line: 0, character: 1 }).unwrap(), 1);
-        assert_eq!(index.position_to_offset(Position { line: 1, character: 0 }).unwrap(), 2);
-        assert_eq!(index.position_to_offset(Position { line: 2, character: 0 }).unwrap(), 4);
+        assert_eq!(
+            index
+                .position_to_offset(Position {
+                    line: 0,
+                    character: 1
+                })
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            index
+                .position_to_offset(Position {
+                    line: 1,
+                    character: 0
+                })
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            index
+                .position_to_offset(Position {
+                    line: 2,
+                    character: 0
+                })
+                .unwrap(),
+            4
+        );
     }
 
     #[test]
     fn converts_non_bmp_unicode_and_combining_text() {
         let index = LineIndex::new("A😀e\u{301}B");
 
-        assert_eq!(index.offset_to_position(0).unwrap(), Position { line: 0, character: 0 });
-        assert_eq!(index.offset_to_position(1).unwrap(), Position { line: 0, character: 1 });
-        assert_eq!(index.offset_to_position(5).unwrap(), Position { line: 0, character: 3 });
-        assert_eq!(index.offset_to_position(6).unwrap(), Position { line: 0, character: 4 });
-
-        assert_eq!(index.position_to_offset(Position { line: 0, character: 3 }).unwrap(), 5);
         assert_eq!(
-            index.position_to_offset(Position { line: 0, character: 2 }),
+            index.offset_to_position(0).unwrap(),
+            Position {
+                line: 0,
+                character: 0
+            }
+        );
+        assert_eq!(
+            index.offset_to_position(1).unwrap(),
+            Position {
+                line: 0,
+                character: 1
+            }
+        );
+        assert_eq!(
+            index.offset_to_position(5).unwrap(),
+            Position {
+                line: 0,
+                character: 3
+            }
+        );
+        assert_eq!(
+            index.offset_to_position(6).unwrap(),
+            Position {
+                line: 0,
+                character: 4
+            }
+        );
+
+        assert_eq!(
+            index
+                .position_to_offset(Position {
+                    line: 0,
+                    character: 3
+                })
+                .unwrap(),
+            5
+        );
+        assert_eq!(
+            index.position_to_offset(Position {
+                line: 0,
+                character: 2
+            }),
             Err(ConversionError::CharacterInSurrogatePair {
                 character: 2,
                 line_length: 6,
@@ -261,14 +335,52 @@ mod tests {
     #[test]
     fn handles_crlf_standalone_cr_and_lf() {
         let crlf = LineIndex::new("a\r\nb");
-        assert_eq!(crlf.offset_to_position(1).unwrap(), Position { line: 0, character: 1 });
-        assert_eq!(crlf.offset_to_position(3).unwrap(), Position { line: 1, character: 0 });
-        assert_eq!(crlf.position_to_offset(Position { line: 0, character: 1 }).unwrap(), 1);
-        assert_eq!(crlf.position_to_offset(Position { line: 1, character: 0 }).unwrap(), 3);
+        assert_eq!(
+            crlf.offset_to_position(1).unwrap(),
+            Position {
+                line: 0,
+                character: 1
+            }
+        );
+        assert_eq!(
+            crlf.offset_to_position(3).unwrap(),
+            Position {
+                line: 1,
+                character: 0
+            }
+        );
+        assert_eq!(
+            crlf.position_to_offset(Position {
+                line: 0,
+                character: 1
+            })
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            crlf.position_to_offset(Position {
+                line: 1,
+                character: 0
+            })
+            .unwrap(),
+            3
+        );
 
         let cr = LineIndex::new("a\rb");
-        assert_eq!(cr.offset_to_position(1).unwrap(), Position { line: 0, character: 1 });
-        assert_eq!(cr.offset_to_position(2).unwrap(), Position { line: 1, character: 0 });
+        assert_eq!(
+            cr.offset_to_position(1).unwrap(),
+            Position {
+                line: 0,
+                character: 1
+            }
+        );
+        assert_eq!(
+            cr.offset_to_position(2).unwrap(),
+            Position {
+                line: 1,
+                character: 0
+            }
+        );
     }
 
     #[test]
@@ -280,11 +392,17 @@ mod tests {
             Err(ConversionError::OffsetNotCharBoundary { offset: 1 })
         ));
         assert!(matches!(
-            index.position_to_offset(Position { line: 1, character: 0 }),
+            index.position_to_offset(Position {
+                line: 1,
+                character: 0
+            }),
             Err(ConversionError::LineOutOfRange { .. })
         ));
         assert!(matches!(
-            index.position_to_offset(Position { line: 0, character: 2 }),
+            index.position_to_offset(Position {
+                line: 0,
+                character: 2
+            }),
             Err(ConversionError::CharacterOutOfRange { .. })
         ));
 
@@ -294,8 +412,14 @@ mod tests {
         );
         assert_eq!(
             index.range_to_offsets(Range {
-                start: Position { line: 0, character: 1 },
-                end: Position { line: 0, character: 0 },
+                start: Position {
+                    line: 0,
+                    character: 1
+                },
+                end: Position {
+                    line: 0,
+                    character: 0
+                },
             }),
             Err(ConversionError::ReversedRange)
         );

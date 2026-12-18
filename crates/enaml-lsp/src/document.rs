@@ -56,6 +56,31 @@ impl DocumentStore {
         self.target_version
     }
 
+    pub fn open_snapshot(&mut self, snapshot: DocumentSnapshot) -> bool {
+        let uri = snapshot.uri().to_string();
+        if let Some(current) = self.documents.get(&uri)
+            && current.version() > snapshot.version()
+        {
+            return false;
+        }
+        self.documents.insert(uri, snapshot);
+        true
+    }
+
+    pub fn change_snapshot(&mut self, snapshot: DocumentSnapshot) -> bool {
+        let uri = snapshot.uri().to_string();
+        if let Some(current) = self.documents.get(&uri)
+            && current.version() >= snapshot.version()
+        {
+            return false;
+        }
+        if !self.documents.contains_key(&uri) {
+            return false;
+        }
+        self.documents.insert(uri, snapshot);
+        true
+    }
+
     pub fn open(&mut self, uri: impl AsRef<str>, version: i32, text: impl Into<String>) -> bool {
         let uri = uri.as_ref();
         if let Some(current) = self.documents.get(uri)
@@ -152,13 +177,11 @@ mod tests {
         assert!(store.open("file:///Main.enaml", 1, "value <<"));
         assert_eq!(store.get("file:///Main.enaml").unwrap().text(), "value <<");
 
-        assert!(store
-            .change(
-                "file:///Main.enaml",
-                2,
-                &[full_change("value << source\n")],
-            )
-            .unwrap());
+        assert!(
+            store
+                .change("file:///Main.enaml", 2, &[full_change("value << source\n")],)
+                .unwrap()
+        );
         assert_eq!(
             store.get("file:///Main.enaml").unwrap().text(),
             "value << source\n"
@@ -176,21 +199,22 @@ mod tests {
         assert!(!store.open("file:///Main.enaml", 4, "older"));
         assert_eq!(store.get("file:///Main.enaml").unwrap().text(), "newest");
 
-        assert!(!store
-            .change("file:///Main.enaml", 5, &[full_change("same")])
-            .unwrap());
+        assert!(
+            !store
+                .change("file:///Main.enaml", 5, &[full_change("same")])
+                .unwrap()
+        );
         assert_eq!(store.get("file:///Main.enaml").unwrap().text(), "newest");
     }
 
     #[test]
     fn closed_document_cannot_be_changed_or_queried() {
         let mut store = DocumentStore::new();
-        assert!(store.change(
-            "file:///Closed.enaml",
-            1,
-            &[full_change("text")],
-        )
-        .is_err());
+        assert!(
+            store
+                .change("file:///Closed.enaml", 1, &[full_change("text")],)
+                .is_err()
+        );
         assert!(store.get("file:///Closed.enaml").is_none());
     }
 
@@ -207,8 +231,6 @@ mod tests {
             text: "T".to_string(),
         };
 
-        assert!(store
-            .change("file:///Main.enaml", 2, &[change])
-            .is_err());
+        assert!(store.change("file:///Main.enaml", 2, &[change]).is_err());
     }
 }

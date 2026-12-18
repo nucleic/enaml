@@ -83,6 +83,11 @@ def test_extension_host_acceptance_asserts_lsp_features():
     )
     assert "getDiagnostics(document.uri)" in test
     assert "executeDocumentSemanticTokensProvider" in test
+    assert "WorkspaceEdit" in test
+    assert "_getActiveServerPid" in test
+    assert "isProcessAlive" in test
+    assert "isProcessAlive(firstPid)" in test
+    assert "isProcessAlive(secondPid)" in test
     assert "enaml-lsp.restart" in test
 
 

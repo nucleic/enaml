@@ -62,6 +62,18 @@ def send_frame(stream, message):
     stream.flush()
 
 
+def decode_semantic_tokens(data):
+    line = 0
+    start = 0
+    decoded = []
+    for index in range(0, len(data), 5):
+        delta_line, delta_start, length, token_type, modifiers = data[index:index + 5]
+        line += delta_line
+        start = delta_start if delta_line != 0 or index == 0 else start + delta_start
+        decoded.append((line, start, length, token_type, modifiers))
+    return decoded
+
+
 def test_milestone0_subprocess_smoke():
     cargo = os.environ.get("CARGO", "cargo")
     build = subprocess.run(
@@ -232,16 +244,58 @@ def test_milestone0_subprocess_smoke():
     ]
     assert len(semantic_responses) == 2
     assert semantic_responses[0]["result"]["data"] == [
-        0, 0, 8, 3, 0, 0, 9, 10, 7, 1, 0, 11, 6, 7, 1,
-        1, 4, 4, 3, 0, 0, 5, 5, 9, 1, 1, 4, 5, 10, 1,
-        1, 13, 2, 5, 0, 1, 4, 6, 10, 1,
+        0, 0, 8, 3, 0,
+        0, 9, 10, 7, 1,
+        0, 11, 6, 7, 0,
+        1, 4, 4, 3, 0,
+        0, 5, 5, 9, 1,
+        1, 4, 5, 7, 0,
+        1, 13, 2, 5, 0,
+        1, 4, 6, 7, 0,
     ]
     assert semantic_responses[1]["result"]["data"] == [
-        0, 0, 8, 3, 0, 0, 9, 10, 7, 1, 0, 11, 6, 7, 1,
-        1, 4, 4, 3, 0, 0, 5, 5, 9, 1, 1, 4, 5, 10, 1,
-        1, 13, 2, 5, 0, 0, 3, 7, 1, 0, 1, 4, 6, 10, 1,
+        0, 0, 8, 3, 0,
+        0, 9, 10, 7, 1,
+        0, 11, 6, 7, 0,
+        1, 4, 4, 3, 0,
+        0, 5, 5, 9, 1,
+        1, 4, 5, 7, 0,
+        1, 13, 2, 5, 0,
+        0, 3, 7, 1, 0,
+        1, 4, 6, 7, 0,
         1, 8, 4, 4, 0,
     ]
+    before_tokens = decode_semantic_tokens(
+        semantic_responses[0]["result"]["data"]
+    )
+    assert before_tokens == [
+        (0, 0, 8, 3, 0),
+        (0, 9, 10, 7, 1),
+        (0, 20, 6, 7, 0),
+        (1, 4, 4, 3, 0),
+        (1, 9, 5, 9, 1),
+        (2, 4, 5, 7, 0),
+        (3, 13, 2, 5, 0),
+        (4, 4, 6, 7, 0),
+    ]
+    repaired_tokens = decode_semantic_tokens(
+        semantic_responses[1]["result"]["data"]
+    )
+    assert repaired_tokens == [
+        (0, 0, 8, 3, 0),
+        (0, 9, 10, 7, 1),
+        (0, 20, 6, 7, 0),
+        (1, 4, 4, 3, 0),
+        (1, 9, 5, 9, 1),
+        (2, 4, 5, 7, 0),
+        (3, 13, 2, 5, 0),
+        (3, 16, 7, 1, 0),
+        (4, 4, 6, 7, 0),
+        (5, 8, 4, 4, 0),
+    ]
+    assert (0, 9, 10, 7, 1) in before_tokens
+    assert (0, 20, 6, 7, 0) in before_tokens
+    assert (2, 4, 5, 7, 0) in before_tokens
 
 
 def test_milestone0_exit_before_shutdown_is_nonzero():
@@ -278,11 +332,15 @@ def test_milestone0_exit_before_shutdown_is_nonzero():
 
 def test_milestone0_malformed_executable_framing_terminates():
     malformed_payloads = (
-        b"Content-Length: nope\r\n\r\n{}",
-        b"Content-Type: application/json\r\n\r\n{}",
-        b"Content-Length: 100\r\n\r\n{}",
+        (b"Content-Length: nope\r\n\r\n{}", True),
+        (b"Content-Type: application/json\r\n\r\n{}", True),
+        (b"Content-Length: 100\r\n\r\n{}", True),
+        (b"Content-Length: 0\r\n\r\n", False),
+        (b"Content-Length: -1\r\n\r\n{}", True),
+        (b"Content-Length: 2\r\nContent-Length: 3\r\n\r\n{}", True),
+        (b"Content-Length: 999999999\r\n\r\n{}", True),
     )
-    for payload in malformed_payloads:
+    for payload, expects_parse_error in malformed_payloads:
         process = subprocess.Popen(
             [str(EXE)],
             stdin=subprocess.PIPE,
@@ -293,8 +351,182 @@ def test_milestone0_malformed_executable_framing_terminates():
         process.stdin.close()
         assert process.wait(timeout=10) in (0, 1)
         response = read_frame(process.stdout)
-        assert response == {
+        if expects_parse_error:
+            assert response == {
+                "jsonrpc": "2.0",
+                "error": {"code": -32700, "message": "Parse error"},
+                "id": None,
+            }, payload
+        else:
+            assert response is None, payload
+
+
+def test_milestone0_trailing_malformed_executable_data():
+    process = subprocess.Popen(
+        [str(EXE)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    send_frame(
+        process.stdin,
+        {
             "jsonrpc": "2.0",
-            "error": {"code": -32700, "message": "Parse error"},
-            "id": None,
-        }
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "processId": None,
+                "rootUri": None,
+                "workspaceFolders": None,
+                "capabilities": {},
+            },
+        },
+    )
+    assert read_frame(process.stdout)["id"] == 1
+    process.stdin.write(b"trailing malformed data")
+    process.stdin.close()
+    response = read_frame(process.stdout)
+    assert process.wait(timeout=10) in (0, 1)
+    if response is not None:
+        assert response.get("error", {}).get("code") == -32700
+
+
+def test_milestone0_executable_unicode_crlf_and_coding_cookie():
+    cargo = os.environ.get("CARGO", "cargo")
+    subprocess.run(
+        [
+            cargo,
+            "build",
+            "--manifest-path",
+            str(ROOT / "Cargo.toml"),
+            "-p",
+            "enaml-lsp",
+            "--bin",
+            "enaml-lsp",
+        ],
+        cwd=ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+    )
+    sources = [
+        "\ufeffenamldef Main(Window):\r\n",
+        "# -*- coding: utf-8 -*-\r\nenamldef Main(Window):\r\n",
+        "enamldef Main(Window):\r\n    attr name: str = \"Cafe\u0301 😀\"\r\n",
+        "enamldef Main(Window):\n    attr name: str = \"😀e\u0301\"\n",
+    ]
+    for text in sources:
+        process = subprocess.Popen(
+            [str(EXE)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        send_frame(
+            process.stdin,
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "processId": None,
+                    "rootUri": None,
+                    "workspaceFolders": None,
+                    "capabilities": {},
+                },
+            },
+        )
+        assert read_frame(process.stdout)["id"] == 1
+        send_frame(
+            process.stdin,
+            {"jsonrpc": "2.0", "method": "initialized", "params": {}},
+        )
+        send_frame(
+            process.stdin,
+            {
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {
+                    "textDocument": {
+                        "uri": "file:///tmp/Unicode.enaml",
+                        "languageId": "enaml",
+                        "version": 1,
+                        "text": text,
+                    }
+                },
+            },
+        )
+        send_frame(
+            process.stdin,
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "textDocument/semanticTokens/full",
+                "params": {
+                    "textDocument": {"uri": "file:///tmp/Unicode.enaml"}
+                },
+            },
+        )
+        while True:
+            response = read_frame(process.stdout)
+            if response is None:
+                break
+            if response.get("id") == 2:
+                assert "result" in response
+                break
+        send_frame(
+            process.stdin,
+            {"jsonrpc": "2.0", "id": 3, "method": "shutdown"},
+        )
+        while True:
+            shutdown = read_frame(process.stdout)
+            if shutdown is None:
+                break
+            if shutdown.get("id") == 3:
+                break
+        assert shutdown is not None
+        assert shutdown["id"] == 3
+        send_frame(
+            process.stdin,
+            {"jsonrpc": "2.0", "method": "exit", "params": None},
+        )
+        process.stdin.close()
+        assert process.wait(timeout=10) == 0
+        assert process.stderr.read() == b""
+
+
+def test_milestone0_repeated_process_shutdown_cycles():
+    for _ in range(3):
+        process = subprocess.Popen(
+            [str(EXE)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        send_frame(
+            process.stdin,
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "processId": None,
+                    "rootUri": None,
+                    "workspaceFolders": None,
+                    "capabilities": {},
+                },
+            },
+        )
+        assert read_frame(process.stdout)["id"] == 1
+        send_frame(
+            process.stdin,
+            {"jsonrpc": "2.0", "id": 2, "method": "shutdown"},
+        )
+        assert read_frame(process.stdout)["id"] == 2
+        send_frame(
+            process.stdin,
+            {"jsonrpc": "2.0", "method": "exit", "params": None},
+        )
+        process.stdin.close()
+        assert process.wait(timeout=10) == 0
+        assert process.stderr.read() == b""

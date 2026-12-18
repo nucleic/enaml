@@ -1,12 +1,11 @@
-use enaml_syntax::SyntaxKind;
-use tower_lsp::lsp_types::{
-    SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens,
-    SemanticTokensLegend,
-};
+use enaml_syntax::{SyntaxKind, SyntaxNode, SyntaxToken};
 use rowan::NodeOrToken;
+use tower_lsp::lsp_types::{
+    SemanticToken, SemanticTokenModifier, SemanticTokenType, SemanticTokens, SemanticTokensLegend,
+};
 
-use crate::snapshot::DocumentSnapshot;
 use crate::LineIndex;
+use crate::snapshot::DocumentSnapshot;
 
 pub const ENAML_KEYWORD: SemanticTokenType = SemanticTokenType::new("enamlKeyword");
 pub const PYTHON_KEYWORD: SemanticTokenType = SemanticTokenType::new("pythonKeyword");
@@ -46,14 +45,7 @@ fn token_type_index(kind: &SemanticTokenType) -> u32 {
 fn is_enaml_keyword(text: &str) -> bool {
     matches!(
         text,
-        "enamldef"
-            | "template"
-            | "attr"
-            | "event"
-            | "const"
-            | "alias"
-            | "func"
-            | "pragma"
+        "enamldef" | "template" | "attr" | "event" | "const" | "alias" | "func" | "pragma"
     )
 }
 
@@ -161,43 +153,107 @@ fn is_string(kind: SyntaxKind) -> bool {
     )
 }
 
-fn declaration_type(parent_kind: SyntaxKind) -> Option<(SemanticTokenType, u32)> {
-    let kind = match parent_kind {
-        SyntaxKind::EnamlDef => SemanticTokenType::CLASS,
-        SyntaxKind::Template | SyntaxKind::DeclFunc | SyntaxKind::FunctionDef
-        | SyntaxKind::AsyncFunctionDef => SemanticTokenType::FUNCTION,
-        SyntaxKind::ClassDef => SemanticTokenType::CLASS,
+fn direct_name_range(parent: &SyntaxNode, excluded: &[&str]) -> Option<rowan::TextRange> {
+    parent
+        .children_with_tokens()
+        .filter_map(|element| match element {
+            NodeOrToken::Token(token)
+                if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+            {
+                Some(token)
+            }
+            _ => None,
+        })
+        .find(|token| !excluded.contains(&token.text()))
+        .map(|token| token.text_range())
+}
+
+fn exact_declaration_range(parent: &SyntaxNode) -> Option<rowan::TextRange> {
+    match parent.kind() {
+        SyntaxKind::EnamlDef => direct_name_range(parent, &["enamldef"]),
+        SyntaxKind::Template => direct_name_range(parent, &["template"]),
+        SyntaxKind::DeclFunc => direct_name_range(parent, &["async", "func"]),
+        SyntaxKind::FunctionDef | SyntaxKind::AsyncFunctionDef | SyntaxKind::ClassDef => {
+            direct_name_range(parent, &["def", "async", "class"])
+        }
+        SyntaxKind::StorageExpr => {
+            let mut names = parent
+                .children_with_tokens()
+                .filter_map(|element| match element {
+                    NodeOrToken::Token(token)
+                        if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+                    {
+                        Some(token)
+                    }
+                    _ => None,
+                });
+            let first = names.next()?;
+            if matches!(first.text(), "attr" | "event") {
+                names.next().map(|token| token.text_range())
+            } else {
+                Some(first.text_range())
+            }
+        }
+        SyntaxKind::ConstExpr => direct_name_range(parent, &["const"]),
+        SyntaxKind::AliasExpr => direct_name_range(parent, &["alias"]),
+        SyntaxKind::ChildDef => {
+            let names: Vec<_> = parent
+                .children_with_tokens()
+                .filter_map(|element| match element {
+                    NodeOrToken::Token(token)
+                        if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+                    {
+                        Some(token)
+                    }
+                    _ => None,
+                })
+                .collect();
+            names.get(1).map(|token| token.text_range())
+        }
+        SyntaxKind::TemplateParam
+        | SyntaxKind::Param
+        | SyntaxKind::VarargParam
+        | SyntaxKind::KwargParam => {
+            parent
+                .children_with_tokens()
+                .find_map(|element| match element {
+                    NodeOrToken::Token(token)
+                        if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+                    {
+                        Some(token.text_range())
+                    }
+                    _ => None,
+                })
+        }
+        _ => None,
+    }
+}
+
+fn declaration_type(parent_kind: SyntaxKind) -> Option<SemanticTokenType> {
+    match parent_kind {
+        SyntaxKind::EnamlDef => Some(SemanticTokenType::CLASS),
+        SyntaxKind::Template
+        | SyntaxKind::DeclFunc
+        | SyntaxKind::FunctionDef
+        | SyntaxKind::AsyncFunctionDef => Some(SemanticTokenType::FUNCTION),
+        SyntaxKind::ClassDef => Some(SemanticTokenType::CLASS),
         SyntaxKind::StorageExpr | SyntaxKind::ConstExpr | SyntaxKind::AliasExpr => {
-            SemanticTokenType::PROPERTY
+            Some(SemanticTokenType::PROPERTY)
         }
-        SyntaxKind::ChildDef => SemanticTokenType::VARIABLE,
-        SyntaxKind::TemplateParam | SyntaxKind::Param | SyntaxKind::VarargParam => {
-            SemanticTokenType::PARAMETER
-        }
-        _ => return None,
-    };
-    let modifiers = if matches!(
-        parent_kind,
-        SyntaxKind::EnamlDef
-            | SyntaxKind::Template
-            | SyntaxKind::DeclFunc
-            | SyntaxKind::StorageExpr
-            | SyntaxKind::ConstExpr
-            | SyntaxKind::AliasExpr
-            | SyntaxKind::ChildDef
-            | SyntaxKind::TemplateParam
-    ) {
-        1u32 << 0
-    } else {
-        0
-    };
-    Some((kind, modifiers))
+        SyntaxKind::ChildDef => Some(SemanticTokenType::VARIABLE),
+        SyntaxKind::TemplateParam
+        | SyntaxKind::Param
+        | SyntaxKind::VarargParam
+        | SyntaxKind::KwargParam => Some(SemanticTokenType::PARAMETER),
+        _ => None,
+    }
 }
 
 fn classification(
     kind: SyntaxKind,
     text: &str,
-    parent_kind: Option<SyntaxKind>,
+    parent: Option<&SyntaxNode>,
+    token: &SyntaxToken,
 ) -> Option<(SemanticTokenType, u32)> {
     match kind {
         SyntaxKind::Comment => Some((SemanticTokenType::COMMENT, 0)),
@@ -205,22 +261,143 @@ fn classification(
         kind if is_string(kind) => Some((SemanticTokenType::STRING, 0)),
         kind if is_operator(kind) => Some((SemanticTokenType::OPERATOR, 0)),
         SyntaxKind::Keyword | SyntaxKind::Ident => {
-            if is_enaml_keyword(text) {
-                Some((ENAML_KEYWORD, 0))
-            } else if is_python_keyword(text) {
-                Some((PYTHON_KEYWORD, 0))
-            } else if let Some(parent_kind) = parent_kind
-                && let Some((declaration_kind, modifiers)) =
-                    declaration_type(parent_kind)
+            if let Some(parent) = parent
+                && exact_declaration_range(parent).is_some_and(|range| range == token.text_range())
+                && let Some(declaration_kind) = declaration_type(parent.kind())
             {
-                Some((declaration_kind.clone(), modifiers))
+                let declaration_kind = if parent.kind() == SyntaxKind::StorageExpr
+                    && parent
+                        .children_with_tokens()
+                        .find_map(|element| match element {
+                            NodeOrToken::Token(direct)
+                                if matches!(
+                                    direct.kind(),
+                                    SyntaxKind::Ident | SyntaxKind::Keyword
+                                ) =>
+                            {
+                                Some(direct.text() == "event")
+                            }
+                            _ => None,
+                        })
+                        .is_some_and(|is_event| is_event)
+                {
+                    SemanticTokenType::EVENT
+                } else {
+                    declaration_kind
+                };
+                let modifiers = if matches!(
+                    parent.kind(),
+                    SyntaxKind::EnamlDef
+                        | SyntaxKind::Template
+                        | SyntaxKind::DeclFunc
+                        | SyntaxKind::StorageExpr
+                        | SyntaxKind::ConstExpr
+                        | SyntaxKind::AliasExpr
+                        | SyntaxKind::ChildDef
+                        | SyntaxKind::TemplateParam
+                        | SyntaxKind::Param
+                        | SyntaxKind::VarargParam
+                        | SyntaxKind::KwargParam
+                        | SyntaxKind::FunctionDef
+                        | SyntaxKind::AsyncFunctionDef
+                        | SyntaxKind::ClassDef
+                ) {
+                    1u32 << 0
+                } else {
+                    0
+                };
+                return Some((declaration_kind, modifiers));
+            }
+            if is_enaml_keyword(text) {
+                return Some((ENAML_KEYWORD, 0));
+            }
+            if is_python_keyword(text) {
+                return Some((PYTHON_KEYWORD, 0));
+            }
+            if let Some(parent) = parent {
+                if exact_declaration_range(parent).is_some_and(|range| range == token.text_range())
+                    && let Some(declaration_kind) = declaration_type(parent.kind())
+                {
+                    let modifiers = if matches!(
+                        parent.kind(),
+                        SyntaxKind::EnamlDef
+                            | SyntaxKind::Template
+                            | SyntaxKind::DeclFunc
+                            | SyntaxKind::StorageExpr
+                            | SyntaxKind::ConstExpr
+                            | SyntaxKind::AliasExpr
+                            | SyntaxKind::ChildDef
+                            | SyntaxKind::TemplateParam
+                            | SyntaxKind::Param
+                            | SyntaxKind::VarargParam
+                            | SyntaxKind::KwargParam
+                            | SyntaxKind::FunctionDef
+                            | SyntaxKind::AsyncFunctionDef
+                            | SyntaxKind::ClassDef
+                    ) {
+                        1u32 << 0
+                    } else {
+                        0
+                    };
+                    Some((declaration_kind, modifiers))
+                } else {
+                    let mut ancestor = Some(parent.clone());
+                    while let Some(node) = ancestor {
+                        if node.kind() == SyntaxKind::EnamlDef {
+                            let is_base = node.children().any(|child| {
+                                child.kind() != SyntaxKind::EnamlDefBody
+                                    && child.text_range().contains_range(token.text_range())
+                            });
+                            let declaration_range = exact_declaration_range(&node);
+                            let header_base = declaration_range.is_some_and(|name_range| {
+                                node.children_with_tokens()
+                                    .find_map(|element| match element {
+                                        NodeOrToken::Token(direct)
+                                            if direct.kind() == SyntaxKind::Colon =>
+                                        {
+                                            Some(direct.text_range())
+                                        }
+                                        _ => None,
+                                    })
+                                    .is_some_and(|colon_range| {
+                                        token.text_range().start() > name_range.end()
+                                            && token.text_range().end() < colon_range.start()
+                                    })
+                            });
+                            if is_base || header_base {
+                                return Some((SemanticTokenType::CLASS, 0));
+                            }
+                        } else if node.kind() == SyntaxKind::ChildDef {
+                            let names: Vec<_> = node
+                                .children_with_tokens()
+                                .filter_map(|element| match element {
+                                    NodeOrToken::Token(child)
+                                        if matches!(
+                                            child.kind(),
+                                            SyntaxKind::Ident | SyntaxKind::Keyword
+                                        ) =>
+                                    {
+                                        Some(child)
+                                    }
+                                    _ => None,
+                                })
+                                .collect();
+                            if names
+                                .first()
+                                .is_some_and(|name| name.text_range() == token.text_range())
+                            {
+                                return Some((SemanticTokenType::CLASS, 0));
+                            }
+                        }
+                        ancestor = node.parent();
+                    }
+                    None
+                }
             } else {
                 None
             }
         }
-        SyntaxKind::TrueKw | SyntaxKind::FalseKw | SyntaxKind::NoneKw => {
-            Some((PYTHON_KEYWORD, 0))
-        }
+        SyntaxKind::TrueKw | SyntaxKind::FalseKw | SyntaxKind::NoneKw => Some((PYTHON_KEYWORD, 0)),
         _ => None,
     }
 }
@@ -245,9 +422,8 @@ pub fn full_semantic_tokens(snapshot: &DocumentSnapshot) -> SemanticTokens {
         };
         let kind = token.kind();
         let text = token.text();
-        let parent_kind = token.parent().map(|parent| parent.kind());
-        let Some((token_kind, modifiers)) =
-            classification(kind, text, parent_kind)
+        let parent = token.parent();
+        let Some((token_kind, modifiers)) = classification(kind, text, parent.as_ref(), &token)
         else {
             continue;
         };
@@ -262,9 +438,7 @@ pub fn full_semantic_tokens(snapshot: &DocumentSnapshot) -> SemanticTokens {
                 .position(|byte| *byte == b'\r' || *byte == b'\n');
             let segment_end = newline.map(|found| offset + found).unwrap_or(text.len());
             let mut content_end = segment_end;
-            if content_end > segment_start
-                && text.as_bytes()[content_end - 1] == b'\r'
-            {
+            if content_end > segment_start && text.as_bytes()[content_end - 1] == b'\r' {
                 content_end -= 1;
             }
             if content_end > segment_start {
@@ -367,14 +541,18 @@ mod tests {
     fn legend_contains_only_advertised_roles() {
         let legend = semantic_tokens_legend();
         assert!(legend.token_types.len() >= 13);
-        assert!(legend
-            .token_types
-            .iter()
-            .any(|kind| kind.as_str() == "enamlKeyword"));
-        assert!(legend
-            .token_types
-            .iter()
-            .any(|kind| kind.as_str() == "pythonKeyword"));
+        assert!(
+            legend
+                .token_types
+                .iter()
+                .any(|kind| kind.as_str() == "enamlKeyword")
+        );
+        assert!(
+            legend
+                .token_types
+                .iter()
+                .any(|kind| kind.as_str() == "pythonKeyword")
+        );
     }
 
     #[test]
@@ -382,23 +560,22 @@ mod tests {
         let snapshot = DocumentSnapshot::new(
             "file:///tmp/Main.enaml",
             4,
-            "# comment\nenamldef Main(Window):\n    attr title: str\n    text << \"hello\"\n",
+            "enamldef MainWindow(Window):\n    attr title: str\n    Label:\n        text := \"hello\"\n",
         );
         let decoded = decode(&snapshot);
-
-        assert!(!decoded.is_empty());
-        assert!(decoded.iter().any(|(_, _, _, kind, _)| {
-            let legend = semantic_tokens_legend();
-            legend.token_types[*kind as usize].as_str() == "comment"
-        }));
-        assert!(decoded.iter().any(|(_, _, _, kind, _)| {
-            let legend = semantic_tokens_legend();
-            legend.token_types[*kind as usize].as_str() == "enamlKeyword"
-        }));
-        assert!(decoded.iter().any(|(_, _, _, kind, _)| {
-            let legend = semantic_tokens_legend();
-            legend.token_types[*kind as usize].as_str() == "operator"
-        }));
+        assert_eq!(
+            decoded,
+            vec![
+                (0, 0, 8, 3, 0),
+                (0, 9, 10, 7, 1),
+                (0, 20, 6, 7, 0),
+                (1, 4, 4, 3, 0),
+                (1, 9, 5, 9, 1),
+                (2, 4, 5, 7, 0),
+                (3, 13, 2, 5, 0),
+                (3, 16, 7, 1, 0),
+            ]
+        );
     }
 
     #[test]
@@ -413,10 +590,82 @@ mod tests {
     }
 
     #[test]
-    fn milestone0_performance_gate_for_one_mib_document() {
-        let mut source = String::from(
-            "enamldef LargeView(Window):\n    Label:\n        text := \"",
+    fn var_and_kwarg_parameters_are_declarations() {
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            6,
+            "def f(*args, **kwargs):\n    pass\n",
         );
+        let decoded = decode(&snapshot);
+        assert!(
+            decoded
+                .iter()
+                .any(|(line, start, length, kind, modifiers)| {
+                    *line == 0 && *start == 7 && *length == 4 && *kind == 12 && *modifiers == 1
+                })
+        );
+        assert!(
+            decoded
+                .iter()
+                .any(|(line, start, length, kind, modifiers)| {
+                    *line == 0 && *start == 15 && *length == 6 && *kind == 12 && *modifiers == 1
+                })
+        );
+
+        let reserved_name_snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            7,
+            "def f(template, const):\n    pass\n",
+        );
+        let reserved_names = decode(&reserved_name_snapshot);
+        assert!(
+            reserved_names
+                .iter()
+                .any(|(line, start, length, kind, modifiers)| {
+                    *line == 0 && *start == 6 && *length == 8 && *kind == 12 && *modifiers == 1
+                })
+        );
+        assert!(
+            reserved_names
+                .iter()
+                .any(|(line, start, length, kind, modifiers)| {
+                    *line == 0 && *start == 16 && *length == 5 && *kind == 12 && *modifiers == 1
+                })
+        );
+
+        let storage_snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            8,
+            "enamldef Main(Window):\n    event changed\n",
+        );
+        let storage_tokens = decode(&storage_snapshot);
+        assert!(
+            storage_tokens
+                .iter()
+                .any(|(line, start, length, kind, modifiers)| {
+                    *line == 1 && *start == 10 && *length == 7 && *kind == 11 && *modifiers == 1
+                })
+        );
+
+        let attribute_snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            9,
+            "enamldef Main(Window):\n    attr event: str\n",
+        );
+        let attribute_tokens = decode(&attribute_snapshot);
+        assert!(
+            attribute_tokens
+                .iter()
+                .any(|(line, start, length, kind, modifiers)| {
+                    *line == 1 && *start == 9 && *length == 5 && *kind == 9 && *modifiers == 1
+                })
+        );
+    }
+
+    #[test]
+    fn milestone0_performance_gate_for_one_mib_document() {
+        let mut source =
+            String::from("enamldef LargeView(Window):\n    Label:\n        text := \"");
         while source.len() < 1024 * 1024 - 2 {
             source.push('x');
         }
@@ -428,11 +677,7 @@ mod tests {
         let mut token_times = Vec::new();
         for _ in 0..3 {
             let started = Instant::now();
-            let snapshot = DocumentSnapshot::new(
-                "file:///tmp/Large.enaml",
-                1,
-                source.clone(),
-            );
+            let snapshot = DocumentSnapshot::new("file:///tmp/Large.enaml", 1, source.clone());
             let parse_elapsed = started.elapsed();
             parse_times.push(parse_elapsed);
 
@@ -452,8 +697,7 @@ mod tests {
         let open_to_diagnostic_median =
             open_to_diagnostic_times[open_to_diagnostic_times.len() / 2];
         let open_to_diagnostic_tail = open_to_diagnostic_times
-            [(open_to_diagnostic_times.len() * 95 / 100)
-                .min(open_to_diagnostic_times.len() - 1)];
+            [(open_to_diagnostic_times.len() * 95 / 100).min(open_to_diagnostic_times.len() - 1)];
         let parse_median = parse_times[parse_times.len() / 2];
         let parse_tail = parse_times[(parse_times.len() * 95 / 100).min(parse_times.len() - 1)];
         let token_median = token_times[token_times.len() / 2];

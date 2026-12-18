@@ -1,7 +1,5 @@
 use enaml_lexer::decode_source_bytes;
-use enaml_parser::{
-    Parse, ParserDiagnostic, ParserOptions, parse, parse_with_options,
-};
+use enaml_parser::{Parse, ParserDiagnostic, ParserOptions, parse, parse_with_options};
 
 #[derive(Debug, Clone)]
 pub struct DocumentSnapshot {
@@ -27,10 +25,7 @@ impl DocumentSnapshot {
         let parse = if target_version == (3, 15) {
             parse(&text)
         } else {
-            parse_with_options(
-                &text,
-                ParserOptions { target_version },
-            )
+            parse_with_options(&text, ParserOptions { target_version })
         };
         Self {
             uri: uri.into(),
@@ -41,11 +36,7 @@ impl DocumentSnapshot {
         }
     }
 
-    pub fn from_bytes(
-        uri: impl Into<String>,
-        version: i64,
-        bytes: &[u8],
-    ) -> Result<Self, String> {
+    pub fn from_bytes(uri: impl Into<String>, version: i64, bytes: &[u8]) -> Result<Self, String> {
         let decoded = decode_source_bytes(bytes).map_err(|error| error.to_string())?;
         Ok(Self::new(uri, version, decoded.text))
     }
@@ -84,12 +75,7 @@ impl DocumentSnapshot {
         version: i64,
         text: impl Into<String>,
     ) -> DocumentSnapshot {
-        DocumentSnapshot::new_with_target_version(
-            uri,
-            version,
-            text,
-            self.target_version,
-        )
+        DocumentSnapshot::new_with_target_version(uri, version, text, self.target_version)
     }
 }
 
@@ -118,26 +104,20 @@ mod tests {
 
     #[test]
     fn decodes_coding_cookie_before_snapshotting() {
-        let mut bytes = b"# -*- coding: latin-1 -*-\ntext = \"caf\xe9\"\n".to_vec();
-        let snapshot = DocumentSnapshot::from_bytes(
-            "file:///tmp/cafe.enaml",
-            3,
-            &mut bytes,
-        )
-        .unwrap();
+        let bytes = b"# -*- coding: latin-1 -*-\ntext = \"caf\xe9\"\n".to_vec();
+        let snapshot = DocumentSnapshot::from_bytes("file:///tmp/cafe.enaml", 3, &bytes).unwrap();
 
-        assert_eq!(snapshot.text(), "# -*- coding: latin-1 -*-\ntext = \"café\"\n");
+        assert_eq!(
+            snapshot.text(),
+            "# -*- coding: latin-1 -*-\ntext = \"café\"\n"
+        );
         assert_eq!(snapshot.parse().text(), snapshot.text());
     }
 
     #[test]
     fn replacement_is_an_owned_independent_snapshot() {
         let first = DocumentSnapshot::new("file:///tmp/Main.enaml", 1, "value <<");
-        let second = first.replace(
-            "file:///tmp/Main.enaml",
-            2,
-            "value << source\n",
-        );
+        let second = first.replace("file:///tmp/Main.enaml", 2, "value << source\n");
 
         assert_eq!(first.version(), 1);
         assert_eq!(first.text(), "value <<");
@@ -148,47 +128,33 @@ mod tests {
 
     #[test]
     fn malformed_parse_retains_stable_diagnostics() {
-        let snapshot = DocumentSnapshot::new(
-            "file:///tmp/Main.enaml",
-            9,
-            "enamldef Broken(\n",
-        );
+        let snapshot = DocumentSnapshot::new("file:///tmp/Main.enaml", 9, "enamldef Broken(\n");
 
         assert_eq!(snapshot.parse().text(), snapshot.text());
         assert!(snapshot.parse().has_errors());
-        assert_eq!(snapshot.diagnostics().len(), snapshot.parse().diagnostics().len());
+        assert_eq!(
+            snapshot.diagnostics().len(),
+            snapshot.parse().diagnostics().len()
+        );
     }
 
     #[test]
     fn bom_pep263_unicode_and_crlf_inputs_round_trip() {
         let bom_utf8 = [
-            0xef, 0xbb, 0xbf,
-            b'e', b'n', b'a', b'm', b'l', b'd', b'e', b'f', b' ',
-            b'M', b'a', b'i', b'n', b'(', b'W', b'i', b'n', b'd', b'o', b'w', b')',
-            b':', b'\r', b'\n',
-            b' ', b' ', b'a', b't', b't', b'r', b' ',
-            b't', b'i', b't', b'l', b'e', b':',
-            b' ', b'\"',
-            0xf0, 0x9f, 0x98, 0x80,
-            b'\"', b'\r', b'\n',
+            0xef, 0xbb, 0xbf, b'e', b'n', b'a', b'm', b'l', b'd', b'e', b'f', b' ', b'M', b'a',
+            b'i', b'n', b'(', b'W', b'i', b'n', b'd', b'o', b'w', b')', b':', b'\r', b'\n', b' ',
+            b' ', b'a', b't', b't', b'r', b' ', b't', b'i', b't', b'l', b'e', b':', b' ', b'\"',
+            0xf0, 0x9f, 0x98, 0x80, b'\"', b'\r', b'\n',
         ];
-        let snapshot = DocumentSnapshot::from_bytes(
-            "file:///tmp/bom.enaml",
-            10,
-            &bom_utf8,
-        )
-        .unwrap();
+        let snapshot =
+            DocumentSnapshot::from_bytes("file:///tmp/bom.enaml", 10, &bom_utf8).unwrap();
         assert!(snapshot.text().starts_with("enamldef"));
         assert!(snapshot.text().contains('\r'));
         assert!(snapshot.text().contains('\n'));
 
         let pep263 = b"# -*- coding: latin-1 -*-\ntext = \"caf\xe9\"\n";
-        let snapshot = DocumentSnapshot::from_bytes(
-            "file:///tmp/pep263.enaml",
-            11,
-            pep263,
-        )
-        .unwrap();
+        let snapshot =
+            DocumentSnapshot::from_bytes("file:///tmp/pep263.enaml", 11, pep263).unwrap();
         assert!(snapshot.text().contains("café"));
     }
 }

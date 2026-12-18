@@ -14,3 +14,4 @@ tower-lsp = "0.20.0"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "sync", "time"] }
 tower = "0.4.13"
 url = "2"
+futures = "0.3"

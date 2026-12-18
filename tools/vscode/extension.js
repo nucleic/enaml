@@ -254,5 +254,9 @@ function deactivate() {
 
 module.exports = {
     activate,
-    deactivate
+    deactivate,
+    _getActiveServerPid: () => languageClient && languageClient._serverProcess
+        ? languageClient._serverProcess.pid
+        : null,
+    _getActiveLanguageClient: () => languageClient
 };

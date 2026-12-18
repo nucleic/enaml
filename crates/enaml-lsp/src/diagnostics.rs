@@ -1,8 +1,7 @@
-use tower_lsp::lsp_types::{
-    Diagnostic, DiagnosticSeverity, NumberOrString, Position as LspPosition,
-    Range as LspRange,
-};
 use enaml_parser::ParserDiagnosticKind;
+use tower_lsp::lsp_types::{
+    Diagnostic, DiagnosticSeverity, NumberOrString, Position as LspPosition, Range as LspRange,
+};
 
 use crate::{LineIndex, snapshot::DocumentSnapshot};
 
@@ -14,10 +13,7 @@ pub fn diagnostics_for_snapshot(snapshot: &DocumentSnapshot) -> Vec<Diagnostic> 
         .iter()
         .map(|diagnostic| {
             let range = index
-                .range_from_offsets(
-                    diagnostic.span.start.offset,
-                    diagnostic.span.end.offset,
-                )
+                .range_from_offsets(diagnostic.span.start.offset, diagnostic.span.end.offset)
                 .ok()
                 .map(|range| LspRange {
                     start: LspPosition::new(range.start.line, range.start.character),
@@ -56,29 +52,21 @@ mod tests {
 
     #[test]
     fn valid_document_has_no_diagnostics() {
-        let snapshot =
-            DocumentSnapshot::new(
-                "file:///tmp/Main.enaml",
-                1,
-                "enamldef Main(Window):\n    pass\n",
-            );
+        let snapshot = DocumentSnapshot::new(
+            "file:///tmp/Main.enaml",
+            1,
+            "enamldef Main(Window):\n    pass\n",
+        );
         assert!(diagnostics_for_snapshot(&snapshot).is_empty());
     }
 
     #[test]
     fn malformed_document_has_error_severity_and_utf16_range() {
-        let snapshot = DocumentSnapshot::new(
-            "file:///tmp/Main.enaml",
-            2,
-            "enamldef Broken(\n",
-        );
+        let snapshot = DocumentSnapshot::new("file:///tmp/Main.enaml", 2, "enamldef Broken(\n");
         let diagnostics = diagnostics_for_snapshot(&snapshot);
 
         assert!(!diagnostics.is_empty());
-        assert_eq!(
-            diagnostics[0].severity,
-            Some(DiagnosticSeverity::ERROR)
-        );
+        assert_eq!(diagnostics[0].severity, Some(DiagnosticSeverity::ERROR));
         assert_eq!(diagnostics[0].source.as_deref(), Some("enaml"));
         assert_eq!(diagnostics[0].range.start.line, 1);
     }
@@ -94,16 +82,12 @@ mod tests {
         let diagnostics = diagnostics_for_snapshot(&snapshot);
 
         assert!(!diagnostics.is_empty());
-        assert_eq!(
-            diagnostics[0].severity,
-            Some(DiagnosticSeverity::WARNING)
-        );
+        assert_eq!(diagnostics[0].severity, Some(DiagnosticSeverity::WARNING));
     }
 
     #[test]
     fn repairing_document_clears_diagnostics() {
-        let malformed =
-            DocumentSnapshot::new("file:///tmp/Main.enaml", 4, "enamldef Broken(\n");
+        let malformed = DocumentSnapshot::new("file:///tmp/Main.enaml", 4, "enamldef Broken(\n");
         let repaired = DocumentSnapshot::new(
             "file:///tmp/Main.enaml",
             5,

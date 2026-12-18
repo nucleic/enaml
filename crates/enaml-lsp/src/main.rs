@@ -19,10 +19,7 @@ async fn main() {
     let shutdown_received = Arc::new(AtomicBool::new(false));
     let backend_shutdown = Arc::clone(&shutdown_received);
     let (service, socket) = tower_lsp::LspService::new(move |client| {
-        enaml_lsp::ProtocolServer::with_shutdown_state(
-            client,
-            Arc::clone(&backend_shutdown),
-        )
+        enaml_lsp::ProtocolServer::with_shutdown_state(client, Arc::clone(&backend_shutdown))
     });
     tower_lsp::Server::new(stdin, stdout, socket)
         .concurrency_level(4)

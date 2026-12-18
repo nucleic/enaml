@@ -17,6 +17,38 @@ async function waitFor(predicate, timeoutMs = 10000) {
     throw new Error("Timed out waiting for the Enaml extension host state");
 }
 
+function decodeSemanticTokens(data) {
+    let line = 0;
+    let start = 0;
+    const decoded = [];
+    for (let index = 0; index < data.length; index += 5) {
+        const deltaLine = data[index];
+        const deltaStart = data[index + 1];
+        line += deltaLine;
+        start = deltaLine !== 0 || index === 0 ? deltaStart : start + deltaStart;
+        decoded.push([
+            line,
+            start,
+            data[index + 2],
+            data[index + 3],
+            data[index + 4]
+        ]);
+    }
+    return decoded;
+}
+
+function isProcessAlive(pid) {
+    if (!pid) {
+        return false;
+    }
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
 async function run() {
     const config = vscode.workspace.getConfiguration("enaml-lsp");
     const executableName = process.platform === "win32"
@@ -58,18 +90,82 @@ async function run() {
         const diagnostics = vscode.languages.getDiagnostics(document.uri);
         return diagnostics.length > 0 ? diagnostics : null;
     });
-    const semanticTokens = await vscode.commands.executeCommand(
+    const beforeTokens = await vscode.commands.executeCommand(
         "vscode.executeDocumentSemanticTokensProvider",
         document.uri
     );
-    assert(semanticTokens, "Semantic tokens were not returned");
+    assert(beforeTokens, "Semantic tokens were not returned before repair");
+    const beforeData = decodeSemanticTokens(Array.from(beforeTokens.data));
+    assert(beforeData.some(token =>
+        token[0] === 0 && token[1] === 9 && token[2] === 10
+        && token[3] === 7 && token[4] === 1
+    ), "MainWindow declaration was not returned exactly");
+    assert(beforeData.some(token =>
+        token[0] === 0 && token[1] === 20 && token[2] === 6
+        && token[3] === 7 && token[4] === 0
+    ), "Window base was not classified as a non-declaration");
+    assert(beforeData.some(token =>
+        token[0] === 2 && token[1] === 4 && token[2] === 5
+        && token[3] === 7 && token[4] === 0
+    ), "Label child type was not classified as a non-declaration");
+
+    const repaired = [
+        "enamldef MainWindow(Window):",
+        "    attr title: str",
+        "    Label:",
+        "        text := \"hello\"",
+        "    HGroup:",
+        "        pass",
+        ""
+    ].join("\n");
+    const edit = new vscode.WorkspaceEdit();
+    edit.replace(
+        document.uri,
+        new vscode.Range(document.positionAt(0), document.positionAt(document.getText().length)),
+        repaired
+    );
+    assert(await vscode.workspace.applyEdit(edit), "Failed to apply document repair");
+    await waitFor(async () =>
+        vscode.languages.getDiagnostics(document.uri).length === 0
+    );
+
+    const repairedTokens = await vscode.commands.executeCommand(
+        "vscode.executeDocumentSemanticTokensProvider",
+        document.uri
+    );
+    assert(repairedTokens, "Semantic tokens were not returned after repair");
+    const repairedData = decodeSemanticTokens(Array.from(repairedTokens.data));
+    assert(repairedData.some(token =>
+        token[0] === 3 && token[1] === 16 && token[2] === 7
+        && token[3] === 1 && token[4] === 0
+    ), "Repaired string token was not returned exactly");
+
+    const extensionModule = extension.exports;
+    const firstPid = await waitFor(async () =>
+        extensionModule && extensionModule._getActiveServerPid()
+    );
+    await vscode.commands.executeCommand("enaml-lsp.restart");
+    const secondPid = await waitFor(async () => {
+        const pid = extensionModule._getActiveServerPid();
+        return pid && pid !== firstPid ? pid : null;
+    });
+    assert.notStrictEqual(secondPid, firstPid, "Restart reused the server child");
+    await waitFor(async () => !isProcessAlive(firstPid));
 
     await vscode.commands.executeCommand("enaml-lsp.restart");
-    await waitFor(async () => {
-        return vscode.extensions.getExtension("nucleic.enaml").isActive;
+    const thirdPid = await waitFor(async () => {
+        const pid = extensionModule._getActiveServerPid();
+        return pid && pid !== secondPid ? pid : null;
     });
+    assert.notStrictEqual(thirdPid, secondPid, "Repeated restart reused the server child");
+    await waitFor(async () => !isProcessAlive(secondPid));
 
     await vscode.commands.executeCommand("enaml-lsp.openLog");
+    await extensionModule.deactivate();
+    await waitFor(async () =>
+        extensionModule._getActiveServerPid() === null
+    );
+    await waitFor(async () => !isProcessAlive(thirdPid));
 }
 
 module.exports = { run };
