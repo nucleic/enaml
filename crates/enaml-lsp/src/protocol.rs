@@ -2049,9 +2049,9 @@ mod tower_lsp_tests {
             _ => panic!("completion returned an error"),
         };
         assert!(completion_result.as_array().is_some_and(|items| {
-            items
-                .iter()
-                .any(|item| item["label"] == "model" && item["detail"] == "ancestor-provided")
+            items.iter().any(|item| {
+                item["label"] == "model" && item["detail"] == "unsatisfied parent requirement"
+            })
         }));
 
         let open_ambiguous = Request::build("textDocument/didOpen")
