@@ -2,6 +2,7 @@ pub mod analysis;
 pub mod position;
 pub mod protocol;
 pub mod snapshot;
+pub mod syntax;
 // Transport is owned by Tower-LSP.
 pub mod completions;
 pub mod definitions;
@@ -32,7 +33,7 @@ pub use document_symbols::{document_symbols, top_level_document_symbols};
 pub use folding_ranges::{folding_ranges, folding_ranges_for_snapshot};
 pub use hover::{hover_for_position, hover_for_snapshot};
 pub use parent_matching::{
-    AggregatedRequirementMatch, ConcreteRequirementOutcome, ParentMatchStatus,
+    AggregatedRequirementMatch, ConcreteRequirementOutcome, OwnedSyntaxPointer, ParentMatchStatus,
     ParentRequirementMatch, aggregate_parent_requirements, match_parent_requirements,
 };
 pub use parent_scope::{
@@ -53,6 +54,7 @@ pub use symbol_table::{
     NameResolution, NameResolutionKind, PythonSymbolKind, ScopeKind, ScopeSymbol, SymbolTable,
     SymbolTableSymbol, build_symbol_table_for_parse,
 };
+pub use syntax::{OwnedSyntaxKind, OwnedSyntaxRecord, records as syntax_records, resolve_pointer};
 pub use uri::{path_to_uri, uri_to_path};
 
 pub fn version() -> &'static str {
@@ -77,9 +79,29 @@ mod tests {
         duration.as_nanos()
     }
 
-    fn median_duration(mut durations: Vec<Duration>) -> Duration {
+    fn p95_duration(mut durations: Vec<Duration>) -> Duration {
         durations.sort();
-        durations[durations.len() / 2]
+        let index = ((durations.len() as f64 * 0.95).ceil() as usize)
+            .saturating_sub(1)
+            .min(durations.len().saturating_sub(1));
+        durations[index]
+    }
+
+    #[test]
+    fn milestone2_release_gate_has_hard_timeout() {
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            let source = (0..10000usize)
+                .map(|index| format!("enamldef View{index}(Window):\n    attr value{index}: str\n"))
+                .collect::<String>();
+            let parsed = parse(&source);
+            let _ = build_symbol_table_for_parse(&parsed);
+            let _ = DocumentSnapshot::new("file:///tmp/M2HardTimeout.enaml", 1, &source);
+            let _ = sender.send(());
+        });
+        receiver
+            .recv_timeout(Duration::from_secs(120))
+            .expect("M2 release gate exceeded its 120 second hard timeout");
     }
 
     #[test]
@@ -107,7 +129,7 @@ mod tests {
             let mut index_runs = Vec::new();
             let mut snapshot_runs = Vec::new();
             let mut index = None;
-            for _ in 0..3 {
+            for _ in 0..20 {
                 let parse_started = Instant::now();
                 let parsed = parse(&source);
                 parse_runs.push(parse_started.elapsed());
@@ -120,9 +142,9 @@ mod tests {
                 let _snapshot = DocumentSnapshot::new("file:///tmp/M2Release.enaml", 1, &source);
                 snapshot_runs.push(snapshot_started.elapsed());
             }
-            let parse_elapsed = median_duration(parse_runs);
-            let index_elapsed = median_duration(index_runs);
-            let snapshot_elapsed = median_duration(snapshot_runs);
+            let parse_elapsed = p95_duration(parse_runs);
+            let index_elapsed = p95_duration(index_runs);
+            let snapshot_elapsed = p95_duration(snapshot_runs);
             let index = index.expect("M2 index run");
 
             eprintln!(

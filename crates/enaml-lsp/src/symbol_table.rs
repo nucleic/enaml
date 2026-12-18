@@ -82,6 +82,10 @@ pub struct SymbolTableConstructionCounters {
     pub scope_nodes_visited: usize,
     pub tokens_indexed: usize,
     pub declarations_extracted: usize,
+    pub red_roots_constructed: usize,
+    pub pointer_resolutions: usize,
+    pub secondary_scope_lookup: usize,
+    pub secondary_declaration_lookup: usize,
     pub repeated_scope_work: usize,
     pub repeated_declaration_work: usize,
 }
@@ -114,6 +118,24 @@ impl SymbolTable {
         let offset = u32::try_from(offset).ok()?;
         let mut scope = self.scope_at(rowan::TextSize::from(offset))?;
         loop {
+            if let Some(scope_symbol) = self.scopes.get(scope)
+                && scope_symbol.kind == ScopeKind::PythonFunction
+                && let Some(symbol_indexes) =
+                    self.symbols_by_scope_name.get(&(scope, name.to_string()))
+            {
+                if let Some(parameter) = symbol_indexes.iter().find_map(|symbol_index| {
+                    let symbol = &self.symbols[*symbol_index];
+                    (symbol.kind == PythonSymbolKind::Argument).then_some(symbol)
+                }) {
+                    return Some(parameter);
+                }
+                if let Some(first_assignment) = symbol_indexes.iter().find_map(|symbol_index| {
+                    let symbol = &self.symbols[*symbol_index];
+                    (symbol.kind == PythonSymbolKind::Assignment).then_some(symbol)
+                }) {
+                    return Some(first_assignment);
+                }
+            }
             if let Some(symbol_indexes) = self.symbols_by_scope_name.get(&(scope, name.to_string()))
                 && let Some(symbol_index) = symbol_indexes.iter().find(|symbol_index| {
                     let symbol = &self.symbols[**symbol_index];
@@ -503,6 +525,8 @@ pub fn build_symbol_table_for_parse(parse: &Parse) -> SymbolTable {
     let mut scope_nodes_visited = 0usize;
     #[cfg(test)]
     let mut tokens_indexed = 0usize;
+    let mut repeated_scope_work = 0usize;
+    let mut repeated_declaration_work = 0usize;
     for node in root.descendants() {
         declaration_nodes.push(node.clone());
         #[cfg(test)]
@@ -538,6 +562,9 @@ pub fn build_symbol_table_for_parse(parse: &Parse) -> SymbolTable {
     scope_nodes.sort_by_key(|(_, node)| u32::from(node.text_range().start()));
     let mut scope_ids: HashMap<TextRange, usize> = HashMap::new();
     for (kind, node) in scope_nodes {
+        if scope_ids.contains_key(&node.text_range()) {
+            repeated_scope_work = repeated_scope_work.saturating_add(1);
+        }
         let mut parent = None;
         for ancestor in node.ancestors().skip(1) {
             if let Some(parent_id) = scope_ids.get(&ancestor.text_range()) {
@@ -818,6 +845,26 @@ pub fn build_symbol_table_for_parse(parse: &Parse) -> SymbolTable {
                 }
             }
             SyntaxKind::Target => {
+                if node.ancestors().skip(1).any(|ancestor| {
+                    matches!(
+                        ancestor.kind(),
+                        SyntaxKind::ForStmt
+                            | SyntaxKind::AsyncForStmt
+                            | SyntaxKind::WithStmt
+                            | SyntaxKind::AsyncWithStmt
+                            | SyntaxKind::ExceptClause
+                            | SyntaxKind::AssignStmt
+                            | SyntaxKind::AnnAssignStmt
+                            | SyntaxKind::Binding
+                            | SyntaxKind::ForIfClause
+                            | SyntaxKind::ListComp
+                            | SyntaxKind::SetComp
+                            | SyntaxKind::DictComp
+                            | SyntaxKind::GeneratorExpr
+                    )
+                }) {
+                    continue;
+                }
                 let scope = parent_scope_id(node, &scope_ids);
                 for (name, range) in bound_target_names(node) {
                     symbols.push(SymbolTableSymbol {
@@ -1009,6 +1056,16 @@ pub fn build_symbol_table_for_parse(parse: &Parse) -> SymbolTable {
         }
     }
 
+    let mut declaration_occurrences = HashMap::new();
+    for symbol in &symbols {
+        let key = (symbol.scope, symbol.name.clone());
+        let count = declaration_occurrences.entry(key).or_insert(0usize);
+        if *count > 0 {
+            repeated_declaration_work = repeated_declaration_work.saturating_add(1);
+        }
+        *count = count.saturating_add(1);
+    }
+
     let mut top_level_ranges = HashMap::new();
     let mut nested_top_level_ranges = std::collections::HashSet::new();
     for node in &declaration_nodes {
@@ -1095,8 +1152,12 @@ pub fn build_symbol_table_for_parse(parse: &Parse) -> SymbolTable {
             scope_nodes_visited,
             tokens_indexed,
             declarations_extracted,
-            repeated_scope_work: 0,
-            repeated_declaration_work: 0,
+            red_roots_constructed: 1,
+            pointer_resolutions: 0,
+            secondary_scope_lookup: 0,
+            secondary_declaration_lookup: 0,
+            repeated_scope_work,
+            repeated_declaration_work,
         },
     }
 }
@@ -1128,6 +1189,48 @@ mod tests {
 
     fn offset(source: &str, needle: &str) -> usize {
         source.find(needle).unwrap()
+    }
+
+    #[test]
+    fn bound_targets_are_extracted_once_without_attr_or_subscript_bases() {
+        let source = r#"x = value
+for left, *rest in values:
+    pass
+with manager as resource:
+    pass
+try:
+    pass
+except Error as error:
+    pass
+values = [item for item in items]
+obj.attr = value
+items[index] = value
+"#;
+        let snapshot = DocumentSnapshot::new("file:///tmp/R13.enaml", 1, source);
+        let table = build_symbol_table(&snapshot);
+
+        for name in ["x", "left", "rest", "resource", "error", "item"] {
+            assert!(table.symbols.iter().any(|symbol| symbol.name == name));
+        }
+        for name in ["obj", "attr", "items", "index"] {
+            assert!(!table.symbols.iter().any(|symbol| {
+                symbol.name == name
+                    && matches!(
+                        symbol.kind,
+                        PythonSymbolKind::Assignment
+                            | PythonSymbolKind::ForTarget
+                            | PythonSymbolKind::WithTarget
+                            | PythonSymbolKind::Comprehension
+                    )
+            }));
+        }
+
+        let names = table
+            .symbols
+            .iter()
+            .filter(|symbol| symbol.name == "left")
+            .count();
+        assert_eq!(names, 1);
     }
 
     #[test]
