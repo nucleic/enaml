@@ -21,16 +21,19 @@ impl<'a> Parser<'a> {
             }
             self.expect(SyntaxKind::RParen, "expected ')' after enamldef base");
         }
-        if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
-            self.bump();
-            if matches!(
-                self.current_kind(),
-                Some(SyntaxKind::Ident) | Some(SyntaxKind::Keyword)
-            ) {
-                self.bump();
-            }
-        }
         self.expect(SyntaxKind::Colon, "expected ':' after enamldef header");
+        if matches!(
+            self.current_kind(),
+            Some(SyntaxKind::Ident) | Some(SyntaxKind::Keyword)
+        ) && self
+            .lex
+            .tokens
+            .get(self.index + 1)
+            .is_some_and(|token| matches!(token.kind, enaml_lexer::TokenKind::Punctuation(":")))
+        {
+            self.bump();
+            self.expect(SyntaxKind::Colon, "expected ':' after enamldef identifier");
+        }
         self.parse_enaml_body(SyntaxKind::EnamlDefBody);
         self.finish_node();
     }
@@ -79,7 +82,7 @@ impl<'a> Parser<'a> {
             self.finish_node();
         }
         self.expect(SyntaxKind::Colon, "expected ':' after template header");
-        self.parse_enaml_body(SyntaxKind::TemplateParamList);
+        self.parse_enaml_body(SyntaxKind::TemplateBody);
         self.finish_node();
     }
 
@@ -310,7 +313,7 @@ impl<'a> Parser<'a> {
             self.bump();
             while !matches!(
                 self.current_kind(),
-                Some(SyntaxKind::Newline) | Some(SyntaxKind::Eof)
+                Some(SyntaxKind::Newline | SyntaxKind::Dedent | SyntaxKind::Eof)
             ) {
                 self.bump();
             }
@@ -499,7 +502,7 @@ impl<'a> Parser<'a> {
                 self.bump();
             }
         }
-        self.parse_enaml_body(SyntaxKind::TemplateParamList);
+        self.parse_enaml_body(SyntaxKind::TemplateInstBody);
         self.finish_node();
     }
 }

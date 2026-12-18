@@ -206,6 +206,11 @@ pub enum SyntaxKind {
     TypeParamList,
     TypeParam,
     TypeParamBound,
+    TemplateBody,
+    TemplateInstBody,
+    Docstring,
+    QualifiedName,
+    OperatorBlock,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -420,6 +425,11 @@ impl rowan::Language for EnamlLanguage {
             1128 => SyntaxKind::TypeParamList,
             1129 => SyntaxKind::TypeParam,
             1130 => SyntaxKind::TypeParamBound,
+            1131 => SyntaxKind::TemplateBody,
+            1132 => SyntaxKind::TemplateInstBody,
+            1133 => SyntaxKind::Docstring,
+            1134 => SyntaxKind::QualifiedName,
+            1135 => SyntaxKind::OperatorBlock,
             _ => SyntaxKind::Unknown,
         }
     }

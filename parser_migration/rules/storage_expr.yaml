@@ -31,12 +31,12 @@ evidence:
     - "StorageExpr"
   version_gates: []
 migration:
-  status: "needs-review"
+  status: "confirmed"
   classification:
     suggested: "recursive-descent"
-    confirmed: null
+    confirmed: "recursive-descent"
   parser:
-    entry: null
+    entry: "parse_storage_expr"
     strategy: "recursive-descent"
     binding_power: null
     associativity: null
@@ -44,19 +44,24 @@ migration:
   syntax:
     nodes:
       - "STORAGE_EXPR"
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "ATTR"
+      - "EVENT"
+    follow_tokens:
+      - "NEWLINE"
+      - "EOF"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
     route: "direct-python-ast"
-    reviewed: false
+    reviewed: true
   tests:
-    valid_fixtures: []
+    valid_fixtures:
+      - "tests/core/parser/valid/enaml/enamldef/typed_attribute_default.enaml"
     invalid_fixtures: []
-    round_trip: false
+    round_trip: true
     precedence: false
     version_gate: false
   review:

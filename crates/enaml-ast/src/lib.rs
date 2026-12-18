@@ -2,7 +2,7 @@ use enaml_parser::{parse, parse_expression};
 use enaml_syntax::{SyntaxKind, SyntaxNode};
 use pyo3::exceptions::PySyntaxError;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyDict, PyDictMethods, PyList, PyModule};
+use pyo3::types::{PyBool, PyDict, PyDictMethods, PyList, PyModule, PyTuple};
 use rowan::NodeOrToken;
 
 #[derive(Debug, Clone)]
@@ -41,6 +41,7 @@ struct SourceRange {
 struct AstConversion<'py> {
     py: Python<'py>,
     ast: Bound<'py, PyModule>,
+    enaml_ast: Bound<'py, PyModule>,
     line_index: LineIndex,
 }
 
@@ -49,6 +50,7 @@ impl<'py> AstConversion<'py> {
         Ok(Self {
             py,
             ast: PyModule::import(py, "ast")?,
+            enaml_ast: PyModule::import(py, "enaml.core.enaml_ast")?,
             line_index: LineIndex::new(source),
         })
     }
@@ -60,6 +62,40 @@ impl<'py> AstConversion<'py> {
         range: SourceRange,
     ) -> PyResult<Bound<'py, PyAny>> {
         let constructor = self.ast.getattr(name)?;
+        self.call_constructor(constructor, fields, range)
+    }
+
+    fn constructor_from(
+        &self,
+        module: &Bound<'py, PyModule>,
+        name: &str,
+        fields: &[(&str, Bound<'py, PyAny>)],
+        range: SourceRange,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let constructor = module.getattr(name)?;
+        self.call_constructor(constructor, fields, range)
+    }
+
+    fn constructor_plain_from(
+        &self,
+        module: &Bound<'py, PyModule>,
+        name: &str,
+        fields: &[(&str, Bound<'py, PyAny>)],
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let constructor = module.getattr(name)?;
+        let kwargs = PyDict::new(self.py);
+        for (key, value) in fields {
+            kwargs.set_item(*key, value)?;
+        }
+        constructor.call((), Some(&kwargs))
+    }
+
+    fn call_constructor(
+        &self,
+        constructor: Bound<'py, PyAny>,
+        fields: &[(&str, Bound<'py, PyAny>)],
+        range: SourceRange,
+    ) -> PyResult<Bound<'py, PyAny>> {
         let kwargs = PyDict::new(self.py);
         for (key, value) in fields {
             kwargs.set_item(*key, value)?;
@@ -827,6 +863,374 @@ impl<'py> AstConversion<'py> {
                 ("name", name.into_pyobject(self.py)?.into_any()),
             ],
             range,
+        )
+    }
+
+    fn lower_python_expression(&mut self, expression: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let body = self.lower_expression(expression)?;
+        let ast_expression = self.constructor(
+            "Expression",
+            &[("body", body)],
+            self.semantic_range(expression),
+        )?;
+        self.constructor_from(
+            &self.enaml_ast,
+            "PythonExpression",
+            &[("ast", ast_expression)],
+            self.semantic_range(expression),
+        )
+    }
+
+    fn lower_pragma(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let direct_ident = node
+            .children_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token)
+                    if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+                {
+                    if token.text() == "pragma" {
+                        None
+                    } else {
+                        Some(token.text().to_string())
+                    }
+                }
+                _ => None,
+            });
+        let command = direct_ident
+            .unwrap_or_else(|| "pragma".to_string())
+            .into_pyobject(self.py)?
+            .into_any();
+
+        let mut arguments = Vec::new();
+        let mut seen_command = false;
+        for element in node.children_with_tokens() {
+            if let NodeOrToken::Token(token) = element {
+                match token.kind() {
+                    SyntaxKind::Ident | SyntaxKind::Keyword => {
+                        if token.text() == "pragma" {
+                            continue;
+                        }
+                        if seen_command {
+                            arguments.push(self.constructor_plain_from(
+                                &self.enaml_ast,
+                                "PragmaArg",
+                                &[
+                                    ("kind", "token".into_pyobject(self.py)?.into_any()),
+                                    ("value", token.text().into_pyobject(self.py)?.into_any()),
+                                ],
+                            )?);
+                        } else {
+                            seen_command = true;
+                        }
+                    }
+                    SyntaxKind::Number => {
+                        arguments.push(self.constructor_plain_from(
+                            &self.enaml_ast,
+                            "PragmaArg",
+                            &[
+                                ("kind", "number".into_pyobject(self.py)?.into_any()),
+                                ("value", token.text().into_pyobject(self.py)?.into_any()),
+                            ],
+                        )?);
+                    }
+                    SyntaxKind::String | SyntaxKind::FStringStart => {
+                        arguments.push(self.constructor_plain_from(
+                            &self.enaml_ast,
+                            "PragmaArg",
+                            &[
+                                ("kind", "string".into_pyobject(self.py)?.into_any()),
+                                ("value", token.text().into_pyobject(self.py)?.into_any()),
+                            ],
+                        )?);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        self.constructor_from(
+            &self.enaml_ast,
+            "Pragma",
+            &[
+                ("command", command),
+                ("arguments", PyList::new(self.py, arguments)?.into_any()),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_storage_expr(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let mut ident_tokens = node
+            .children_with_tokens()
+            .filter_map(|element| match element {
+                NodeOrToken::Token(token)
+                    if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+                {
+                    Some(token)
+                }
+                _ => None,
+            });
+        let kind = node
+            .children_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token)
+                    if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+                {
+                    match token.text() {
+                        "attr" => Some("attr"),
+                        "event" => Some("event"),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .unwrap_or("attr");
+        let name = ident_tokens
+            .next()
+            .filter(|token| token.text() != kind)
+            .or_else(|| ident_tokens.next())
+            .map(|token| token.text().to_string())
+            .unwrap_or_default();
+
+        let typename = node
+            .children()
+            .find(|child| is_expression_kind(child.kind()))
+            .map(|child| self.lower_expression(&child))
+            .transpose()?
+            .unwrap_or_else(|| self.py.None().into_bound(self.py));
+
+        let expression = node
+            .children()
+            .filter(|child| is_expression_kind(child.kind()))
+            .nth(1);
+        let operator = node
+            .children_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token) => match token.kind() {
+                    SyntaxKind::Equal => Some("="),
+                    SyntaxKind::LShift => Some("<<"),
+                    SyntaxKind::RShift => Some(">>"),
+                    SyntaxKind::Walrus => Some(":="),
+                    _ => None,
+                },
+                _ => None,
+            });
+        let expr = if let (Some(operator), Some(expression)) = (operator, expression) {
+            let expression = self.lower_python_expression(&expression)?;
+            self.constructor_from(
+                &self.enaml_ast,
+                "OperatorExpr",
+                &[
+                    ("operator", operator.into_pyobject(self.py)?.into_any()),
+                    ("value", expression),
+                ],
+                self.semantic_range(node),
+            )?
+        } else {
+            self.py.None().into_bound(self.py)
+        };
+
+        self.constructor_from(
+            &self.enaml_ast,
+            "StorageExpr",
+            &[
+                ("kind", kind.into_pyobject(self.py)?.into_any()),
+                ("name", name.into_pyobject(self.py)?.into_any()),
+                ("typename", typename),
+                ("expr", expr),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_const_expr(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let names: Vec<_> = node
+            .children_with_tokens()
+            .filter_map(|element| match element {
+                NodeOrToken::Token(token)
+                    if matches!(token.kind(), SyntaxKind::Ident | SyntaxKind::Keyword) =>
+                {
+                    Some(token.text().to_string())
+                }
+                _ => None,
+            })
+            .collect();
+        let name = names
+            .iter()
+            .find(|text| text.as_str() != "const")
+            .cloned()
+            .unwrap_or_default();
+
+        let expressions: Vec<_> = node
+            .children()
+            .filter(|child| is_expression_kind(child.kind()))
+            .collect();
+        let typename = expressions
+            .first()
+            .map(|child| self.lower_expression(child))
+            .transpose()?
+            .unwrap_or_else(|| self.py.None().into_bound(self.py));
+        let expr = expressions
+            .get(1)
+            .map(|child| self.lower_python_expression(child))
+            .transpose()?
+            .unwrap_or_else(|| {
+                self.constructor_from(
+                    &self.enaml_ast,
+                    "PythonExpression",
+                    &[(
+                        "ast",
+                        self.constructor(
+                            "Expression",
+                            &[("body", self.py.None().into_bound(self.py))],
+                            self.semantic_range(node),
+                        )
+                        .unwrap_or_else(|_| self.py.None().into_bound(self.py)),
+                    )],
+                    self.semantic_range(node),
+                )
+                .unwrap_or_else(|_| self.py.None().into_bound(self.py))
+            });
+
+        self.constructor_from(
+            &self.enaml_ast,
+            "ConstExpr",
+            &[
+                ("name", name.into_pyobject(self.py)?.into_any()),
+                ("typename", typename),
+                ("expr", expr),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_alias_expr(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
+        let direct: Vec<_> = node
+            .children_with_tokens()
+            .filter_map(|element| match element {
+                NodeOrToken::Token(token)
+                    if matches!(
+                        token.kind(),
+                        SyntaxKind::Ident | SyntaxKind::Keyword | SyntaxKind::Dot
+                    ) =>
+                {
+                    Some((token.kind(), token.text().to_string()))
+                }
+                _ => None,
+            })
+            .collect();
+        let name = direct
+            .iter()
+            .find_map(|(kind, text)| match kind {
+                SyntaxKind::Ident | SyntaxKind::Keyword if text.as_str() != "alias" => {
+                    Some(text.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_default();
+        let chain_start = direct.iter().position(|(kind, text)| {
+            matches!(kind, SyntaxKind::Ident | SyntaxKind::Keyword)
+                && text.as_str() != "alias"
+                && text.as_str() != name
+        });
+        let chain_names: Vec<_> = if let Some(start) = chain_start {
+            direct[start..]
+                .iter()
+                .filter_map(|(kind, text)| {
+                    if matches!(kind, SyntaxKind::Ident | SyntaxKind::Keyword) {
+                        Some(text.clone())
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let target = chain_names.first().cloned().unwrap_or_default();
+        let chain = PyTuple::new(
+            self.py,
+            chain_names.iter().skip(1).cloned().collect::<Vec<_>>(),
+        )?;
+        self.constructor_from(
+            &self.enaml_ast,
+            "AliasExpr",
+            &[
+                ("name", name.into_pyobject(self.py)?.into_any()),
+                ("target", target.into_pyobject(self.py)?.into_any()),
+                ("chain", chain.into_any()),
+            ],
+            self.semantic_range(node),
+        )
+    }
+
+    fn lower_enamldef(
+        &mut self,
+        node: &SyntaxNode,
+        pragmas: Vec<Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let direct_tokens: Vec<_> = node
+            .children_with_tokens()
+            .filter_map(|element| match element {
+                NodeOrToken::Token(token) => Some((token.kind(), token.text().to_string())),
+                _ => None,
+            })
+            .collect();
+        let idents: Vec<_> = direct_tokens
+            .iter()
+            .filter_map(|(kind, text)| {
+                if matches!(kind, SyntaxKind::Ident | SyntaxKind::Keyword)
+                    && text.as_str() != "enamldef"
+                {
+                    Some(text.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let typename = idents.first().cloned().unwrap_or_default();
+        let base = idents.get(1).cloned().unwrap_or_default();
+        let identifier = if direct_tokens
+            .iter()
+            .filter(|(kind, _)| matches!(kind, SyntaxKind::Colon))
+            .count()
+            >= 2
+        {
+            idents.get(2).cloned().unwrap_or_default()
+        } else {
+            String::new()
+        };
+
+        let mut body = Vec::new();
+        if let Some(body_node) = node
+            .children()
+            .find(|child| child.kind() == SyntaxKind::EnamlDefBody)
+        {
+            for child in body_node.children() {
+                match child.kind() {
+                    SyntaxKind::StorageExpr => body.push(self.lower_storage_expr(&child)?),
+                    SyntaxKind::ConstExpr => body.push(self.lower_const_expr(&child)?),
+                    SyntaxKind::AliasExpr => body.push(self.lower_alias_expr(&child)?),
+                    _ => {}
+                }
+            }
+        }
+
+        self.constructor_from(
+            &self.enaml_ast,
+            "EnamlDef",
+            &[
+                ("typename", typename.into_pyobject(self.py)?.into_any()),
+                ("base", base.into_pyobject(self.py)?.into_any()),
+                ("identifier", identifier.into_pyobject(self.py)?.into_any()),
+                (
+                    "docstring",
+                    String::new().into_pyobject(self.py)?.into_any(),
+                ),
+                ("pragmas", PyList::new(self.py, pragmas)?.into_any()),
+                ("body", PyList::new(self.py, body)?.into_any()),
+            ],
+            self.semantic_range(node),
         )
     }
 
@@ -3688,6 +4092,59 @@ pub fn lower_simple_statement_ast(py: Python<'_>, source: &str) -> PyResult<Py<P
     kwargs.set_item("type_ignores", type_ignores)?;
     let module = conversion.ast.getattr("Module")?;
     Ok(module.call((), Some(&kwargs))?.unbind())
+}
+
+pub fn lower_enaml_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
+    let parsed = parse(source);
+    if parsed.has_errors() {
+        let message = parsed
+            .diagnostics()
+            .first()
+            .map(|diagnostic| diagnostic.message.clone())
+            .unwrap_or_else(|| "invalid Enaml source".to_string());
+        return Err(PySyntaxError::new_err(message));
+    }
+
+    let root = parsed.syntax();
+    let mut conversion = AstConversion::new(py, source)?;
+    let mut body = Vec::new();
+    let mut standalone_pragmas = Vec::new();
+    let mut pending_pragmas = Vec::new();
+
+    for node in root.descendants() {
+        match node.kind() {
+            SyntaxKind::Pragma => {
+                let pragma = conversion.lower_pragma(&node)?;
+                pending_pragmas.push(pragma);
+            }
+            SyntaxKind::EnamlDef => {
+                let enamldef =
+                    conversion.lower_enamldef(&node, std::mem::take(&mut pending_pragmas))?;
+                body.push(enamldef);
+            }
+            SyntaxKind::Template => {
+                std::mem::take(&mut pending_pragmas);
+            }
+            _ => {}
+        }
+    }
+
+    standalone_pragmas.append(&mut pending_pragmas);
+    let root_range = LineIndex::new(source).position(source.len());
+    let range = SourceRange {
+        start: (1, 0),
+        end: root_range,
+    };
+    let module = conversion.constructor_from(
+        &conversion.enaml_ast,
+        "Module",
+        &[
+            ("body", PyList::new(py, body)?.into_any()),
+            ("pragmas", PyList::new(py, standalone_pragmas)?.into_any()),
+        ],
+        range,
+    )?;
+    Ok(module.unbind())
 }
 
 pub fn lower_compound_statement_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {

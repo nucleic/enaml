@@ -53,6 +53,11 @@ fn lower_compound_statement_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyA
     enaml_ast::lower_compound_statement_ast(py, source)
 }
 
+#[pyfunction]
+fn lower_enaml_ast(py: Python<'_>, source: &str) -> PyResult<Py<PyAny>> {
+    enaml_ast::lower_enaml_ast(py, source)
+}
+
 /// Python module entry point for enaml Rust extensions
 #[pymodule]
 fn _rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -60,6 +65,7 @@ fn _rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(lower_assignment_ast, m)?)?;
     m.add_function(wrap_pyfunction!(lower_simple_statement_ast, m)?)?;
     m.add_function(wrap_pyfunction!(lower_compound_statement_ast, m)?)?;
+    m.add_function(wrap_pyfunction!(lower_enaml_ast, m)?)?;
     // Color class
     m.add_class::<Color>()?;
 
