@@ -45,7 +45,7 @@ struct Job {
 
 fn main() -> ExitCode {
     match run() {
-        Ok(changed) if changed == 0 => ExitCode::SUCCESS,
+        Ok(0) => ExitCode::SUCCESS,
         Ok(_) => ExitCode::from(1),
         Err(error) => {
             eprintln!("error: {error}");
