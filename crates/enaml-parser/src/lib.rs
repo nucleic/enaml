@@ -374,6 +374,15 @@ impl<'a> Parser<'a> {
         self.current().map(|token| map_token_kind(token.kind))
     }
 
+    fn current_has_leading_nl(&self) -> bool {
+        self.current().is_some_and(|token| {
+            token
+                .leading_trivia
+                .iter()
+                .any(|trivia| trivia.kind == TriviaKind::Nl)
+        })
+    }
+
     fn bump_eof(&mut self) {
         let Some(token) = self.current().cloned() else {
             return;
@@ -458,6 +467,10 @@ impl<'a> Parser<'a> {
 
     fn parse_expression(&mut self, minimum_binding_power: u8) -> bool {
         let checkpoint = self.builder.checkpoint();
+        let starts_with_string = matches!(
+            self.current_kind(),
+            Some(SyntaxKind::String | SyntaxKind::FStringStart | SyntaxKind::TStringStart)
+        );
         if minimum_binding_power <= LAMBDA_BINDING_POWER
             && self.keyword_text_at_current() == Some("lambda")
         {
@@ -526,6 +539,21 @@ impl<'a> Parser<'a> {
 
         if !self.parse_prefix() {
             return false;
+        }
+        if starts_with_string
+            && matches!(
+                self.current_kind(),
+                Some(SyntaxKind::String | SyntaxKind::FStringStart | SyntaxKind::TStringStart)
+            )
+        {
+            self.start_node_at(checkpoint, SyntaxKind::StringConcat);
+            while matches!(
+                self.current_kind(),
+                Some(SyntaxKind::String | SyntaxKind::FStringStart | SyntaxKind::TStringStart)
+            ) {
+                let _ = self.parse_prefix();
+            }
+            self.finish_node();
         }
 
         while let Some((binding_power, associativity)) = self.current_infix() {
@@ -648,6 +676,40 @@ impl<'a> Parser<'a> {
             self.finish_node();
         }
 
+        true
+    }
+
+    fn parse_expression_list(&mut self) -> bool {
+        let checkpoint = self.builder.checkpoint();
+        if !self.parse_expression(0) {
+            return false;
+        }
+        if !matches!(self.current_kind(), Some(SyntaxKind::Comma)) {
+            return true;
+        }
+        self.start_node_at(checkpoint, SyntaxKind::TupleExpr);
+        while matches!(self.current_kind(), Some(SyntaxKind::Comma)) {
+            self.bump();
+            if matches!(
+                self.current_kind(),
+                Some(
+                    SyntaxKind::Newline
+                        | SyntaxKind::Nl
+                        | SyntaxKind::Semicolon
+                        | SyntaxKind::RParen
+                        | SyntaxKind::RBracket
+                        | SyntaxKind::RBrace
+                        | SyntaxKind::Colon
+                        | SyntaxKind::Eof
+                )
+            ) {
+                break;
+            }
+            if !self.parse_expression(0) {
+                break;
+            }
+        }
+        self.finish_node();
         true
     }
 
@@ -894,23 +956,29 @@ impl<'a> Parser<'a> {
                             current_span(self.current()),
                             current_text(self.current()),
                         );
-                    } else if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
+                    } else if matches!(self.current_kind(), Some(SyntaxKind::ColonColon)) {
                         self.bump();
                         if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
+                            let _ = self.parse_expression(0);
+                        }
+                    } else if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
+                        self.bump();
+                        if matches!(self.current_kind(), Some(SyntaxKind::ColonColon)) {
+                            self.bump();
+                            if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
+                                let _ = self.parse_expression(0);
+                            }
+                        } else if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
+                            self.bump();
+                            if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
+                                let _ = self.parse_expression(0);
+                            }
+                        } else if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
                             let _ = self.parse_expression(0);
                             if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
                                 self.bump();
                                 if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
                                     let _ = self.parse_expression(0);
-                                    if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
-                                        self.bump();
-                                        if !matches!(
-                                            self.current_kind(),
-                                            Some(SyntaxKind::RBracket)
-                                        ) {
-                                            let _ = self.parse_expression(0);
-                                        }
-                                    }
                                 }
                             }
                         }
@@ -919,7 +987,12 @@ impl<'a> Parser<'a> {
                         let _ = self.parse_expression(0);
                         if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
                             self.bump();
-                            if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
+                            if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
+                                self.bump();
+                                if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
+                                    let _ = self.parse_expression(0);
+                                }
+                            } else if !matches!(self.current_kind(), Some(SyntaxKind::RBracket)) {
                                 let _ = self.parse_expression(0);
                                 if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
                                     self.bump();
@@ -1003,10 +1076,12 @@ impl<'a> Parser<'a> {
     fn parse_formatted_string(&mut self, end_kind: SyntaxKind, kind: SyntaxKind) -> bool {
         self.start_node(kind);
         self.bump();
+        let mut terminated = false;
 
         while !matches!(self.current_kind(), Some(SyntaxKind::Eof) | None) {
             if self.current_kind() == Some(end_kind) {
                 self.bump();
+                terminated = true;
                 break;
             }
             if matches!(self.current_kind(), Some(SyntaxKind::LBrace)) {
@@ -1016,12 +1091,12 @@ impl<'a> Parser<'a> {
             self.bump();
         }
 
-        if self.current_kind() == Some(end_kind) {
-            self.bump();
-        } else if !matches!(
-            self.current_kind(),
-            Some(SyntaxKind::Eof) | Some(SyntaxKind::Dedent) | Some(SyntaxKind::Newline) | None
-        ) {
+        if !terminated
+            && !matches!(
+                self.current_kind(),
+                Some(SyntaxKind::Eof) | Some(SyntaxKind::Dedent) | Some(SyntaxKind::Newline) | None
+            )
+        {
             let span = current_span(self.current());
             self.error(
                 "unterminated formatted string",
@@ -1203,12 +1278,19 @@ impl<'a> Parser<'a> {
         }
 
         if matches!(kind, SyntaxKind::DictComp | SyntaxKind::SetComp) {
-            let _ = self.parse_expression(0);
             if matches!(kind, SyntaxKind::DictComp)
-                && matches!(self.current_kind(), Some(SyntaxKind::Colon))
+                && matches!(self.current_kind(), Some(SyntaxKind::StarStar))
             {
                 self.bump();
                 let _ = self.parse_expression(0);
+            } else {
+                let _ = self.parse_expression(0);
+                if matches!(kind, SyntaxKind::DictComp)
+                    && matches!(self.current_kind(), Some(SyntaxKind::Colon))
+                {
+                    self.bump();
+                    let _ = self.parse_expression(0);
+                }
             }
             if self.word_text_at_current() == Some("for")
                 || self.word_text_at_current() == Some("async")
@@ -1354,6 +1436,9 @@ impl<'a> Parser<'a> {
     fn brace_is_dict(&self) -> bool {
         let mut depth = 0usize;
         for token in &self.lex.tokens[self.index + 1..] {
+            if matches!(token.kind, TokenKind::Operator("**")) && depth == 0 {
+                return true;
+            }
             if let TokenKind::Punctuation(text) = token.kind {
                 match text {
                     "(" | "[" | "{" => depth += 1,

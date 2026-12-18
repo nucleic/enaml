@@ -211,6 +211,7 @@ pub enum SyntaxKind {
     Docstring,
     QualifiedName,
     OperatorBlock,
+    StringConcat,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -430,6 +431,7 @@ impl rowan::Language for EnamlLanguage {
             1133 => SyntaxKind::Docstring,
             1134 => SyntaxKind::QualifiedName,
             1135 => SyntaxKind::OperatorBlock,
+            1136 => SyntaxKind::StringConcat,
             _ => SyntaxKind::Unknown,
         }
     }

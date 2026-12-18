@@ -61,6 +61,7 @@ fn ordinary_starred_displays_do_not_trigger_comprehension_features() {
 #[test]
 fn simple_statements_round_trip() {
     for source in [
+        "a = 1  # type: int\n",
         "x = 1\n",
         "x: int = 1\n",
         "x += 1\n",

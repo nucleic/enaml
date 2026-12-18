@@ -532,6 +532,9 @@ impl<'a> Parser<'a> {
         if matches!(self.current_kind(), Some(SyntaxKind::Ident)) {
             self.bump();
         }
+        if matches!(self.current_kind(), Some(SyntaxKind::FatArrow)) {
+            self.bump();
+        }
         if matches!(self.current_kind(), Some(SyntaxKind::LParen)) {
             self.start_node(SyntaxKind::ParamList);
             self.parse_call_parameters();
@@ -589,14 +592,25 @@ impl<'a> Parser<'a> {
         }
         if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
             self.bump();
-            while !matches!(
-                self.current_kind(),
-                Some(SyntaxKind::Colon) | Some(SyntaxKind::Newline) | Some(SyntaxKind::Eof)
-            ) {
-                self.bump();
-            }
-            if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
-                self.bump();
+            let has_identifier_terminator = self.lex.tokens[self.index..]
+                .iter()
+                .take_while(|token| {
+                    !matches!(
+                        token.kind,
+                        enaml_lexer::TokenKind::Newline | enaml_lexer::TokenKind::Eof
+                    )
+                })
+                .any(|token| matches!(token.kind, enaml_lexer::TokenKind::Punctuation(":")));
+            if has_identifier_terminator {
+                while !matches!(
+                    self.current_kind(),
+                    Some(SyntaxKind::Colon) | Some(SyntaxKind::Newline) | Some(SyntaxKind::Eof)
+                ) {
+                    self.bump();
+                }
+                if matches!(self.current_kind(), Some(SyntaxKind::Colon)) {
+                    self.bump();
+                }
             }
         }
         self.parse_enaml_body(SyntaxKind::TemplateInstBody);
