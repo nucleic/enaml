@@ -38,7 +38,7 @@ evidence:
     - "3.5"
     - "3.9"
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -55,8 +55,7 @@ migration:
       - "WITH_ITEM"
     trivia_contract_reviewed: true
     first_tokens:
-      - "WITH"
-      - "ASYNC"
+      - "KEYWORD"
     follow_tokens:
       - "NEWLINE"
       - "EOF"
@@ -69,10 +68,12 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/python/statements/with_statement.py"
-    invalid_fixtures: []
+      - "tests/core/parser/valid/python/statements/async_with_statement.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/await_missing_primary.py"
     round_trip: true
     precedence: false
-    version_gate: false
+    version_gate: true
   review:
     owner: null
     notes: []

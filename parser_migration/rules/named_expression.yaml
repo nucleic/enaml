@@ -45,7 +45,7 @@ migration:
     follow_tokens:
       - "EOF"
       - "COMMA"
-      - "R_PAREN"
+      - "RPAREN"
   recovery:
     sync_tokens: []
     diagnostic: null

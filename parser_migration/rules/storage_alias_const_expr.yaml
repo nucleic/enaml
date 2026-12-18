@@ -25,31 +25,42 @@ evidence:
   ast_references: []
   version_gates: []
 migration:
-  status: "needs-review"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
-    confirmed: null
+    confirmed: "recursive-descent"
   parser:
-    entry: null
+    entry: "parse_storage_expr"
     strategy: "recursive-descent"
     binding_power: null
     associativity: null
     expression_context: null
   syntax:
-    nodes: []
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    nodes:
+      - "STORAGE_EXPR"
+      - "CONST_EXPR"
+      - "ALIAS_EXPR"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "KEYWORD"
+    follow_tokens:
+      - "NEWLINE"
+      - "EOF"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
-    route: "no-ast"
-    reviewed: false
+    route: "direct-python-ast"
+    reviewed: true
   tests:
-    valid_fixtures: []
-    invalid_fixtures: []
-    round_trip: false
+    valid_fixtures:
+      - "tests/core/parser/valid/enaml/enamldef/alias.enaml"
+      - "tests/core/parser/valid/enaml/enamldef/const.enaml"
+      - "tests/core/parser/valid/enaml/enamldef/typed_attribute.enaml"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/enaml/blocks/enamldef_missing_indented_block.enaml"
+    round_trip: true
     precedence: false
     version_gate: false
   review:

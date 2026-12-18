@@ -7,6 +7,7 @@
 # ------------------------------------------------------------------------------
 import io
 import os
+import sys
 import tokenize
 import warnings
 from pathlib import Path
@@ -121,7 +122,11 @@ def parse_bytes(
     """Parse Enaml source from a byte string."""
     if _use_rust_parser():
         from enaml._rust import parse_enaml_source
-        return parse_enaml_source(source, filename, py_version)
+        rust_py_version = py_version or (
+            sys.version_info[0],
+            sys.version_info[1],
+        )
+        return parse_enaml_source(source, filename, rust_py_version)
     encoding, _ = tokenize.detect_encoding(io.BytesIO(source).readline)
     text = source.decode(encoding)
     text = text.replace("\r\n", "\n").replace("\r", "\n")
@@ -142,6 +147,10 @@ def parse_file(
     """Parse an Enaml source file through the lexer encoding boundary."""
     path = Path(path)
     if _use_rust_parser():
-        from enaml._rust import parse_enaml_file
-        return parse_enaml_file(str(path))
+        rust_py_version = py_version or (
+            sys.version_info[0],
+            sys.version_info[1],
+        )
+        from enaml._rust import parse_enaml_source
+        return parse_enaml_source(path.read_bytes(), str(path), rust_py_version)
     return parse_bytes(path.read_bytes(), filename=str(path), py_version=py_version, verbose=verbose)

@@ -32,7 +32,7 @@ evidence:
     - "body"
   version_gates: []
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -52,7 +52,7 @@ migration:
       - "RSHIFT"
       - "WALRUS"
       - "COLONCOLON"
-      - "FATARROW"
+      - "ARROW"
     follow_tokens:
       - "NEWLINE"
       - "DEDENT"
@@ -64,8 +64,9 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/enaml/operators"
-    invalid_fixtures: []
+      - "tests/core/parser/valid/enaml/operators/one_way_binding.enaml"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/enaml/declarations/alias_missing_target.enaml"
     round_trip: true
     precedence: false
     version_gate: false

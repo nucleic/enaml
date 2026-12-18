@@ -45,9 +45,9 @@ migration:
       - "STAR"
     follow_tokens:
       - "COMMA"
-      - "R_PAREN"
-      - "R_BRACKET"
-      - "R_BRACE"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
   recovery:
     sync_tokens: []
     diagnostic: null
@@ -56,9 +56,11 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
+      - "tests/core/parser/valid/python/assignment/starred_expressions.py"
+      - "tests/core/parser/valid/python/call.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/expressions/starred_group/bare_star_expression.py"
+      - "tests/core/parser/invalid/python/calls/arguments/starred_keyword_assignment.py"
     round_trip: true
     precedence: true
     version_gate: false

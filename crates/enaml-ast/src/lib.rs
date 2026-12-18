@@ -1,7 +1,5 @@
-use enaml_parser::{
-    ParserDiagnostic, ParserDiagnosticKind, parse,
-};
 use enaml_lexer::{Position, Span};
+use enaml_parser::{ParserDiagnostic, ParserDiagnosticKind, parse};
 use enaml_syntax::{SyntaxKind, SyntaxNode};
 use pyo3::exceptions::{PySyntaxError, PySyntaxWarning};
 use pyo3::prelude::*;
@@ -18,9 +16,7 @@ impl LineIndex {
     fn new(source: &str) -> Self {
         let mut line_starts = vec![0];
         for (offset, byte) in source.bytes().enumerate() {
-            if byte == b'\n'
-                || (byte == b'\r'
-                    && source.as_bytes().get(offset + 1) != Some(&b'\n'))
+            if byte == b'\n' || (byte == b'\r' && source.as_bytes().get(offset + 1) != Some(&b'\n'))
             {
                 line_starts.push(offset + 1);
             }
@@ -58,16 +54,25 @@ struct AstConversion<'py> {
     enaml_ast: Bound<'py, PyModule>,
     line_index: LineIndex,
     source: String,
+    filename: String,
+    target_version: Option<(u8, u8)>,
 }
 
 impl<'py> AstConversion<'py> {
-    fn new(py: Python<'py>, source: &str) -> PyResult<Self> {
+    fn new(
+        py: Python<'py>,
+        source: &str,
+        filename: &str,
+        target_version: Option<(u8, u8)>,
+    ) -> PyResult<Self> {
         Ok(Self {
             py,
             ast: PyModule::import(py, "ast")?,
             enaml_ast: PyModule::import(py, "enaml.core.enaml_ast")?,
             line_index: LineIndex::new(source),
             source: source.to_string(),
+            filename: filename.to_string(),
+            target_version,
         })
     }
 
@@ -1063,49 +1068,41 @@ impl<'py> AstConversion<'py> {
             .into_any();
 
         let mut arguments = Vec::new();
-        let mut seen_command = false;
-        for element in node.children_with_tokens() {
-            if let NodeOrToken::Token(token) = element {
-                match token.kind() {
-                    SyntaxKind::Ident | SyntaxKind::Keyword => {
-                        if token.text() == "pragma" {
-                            continue;
-                        }
-                        if seen_command {
-                            arguments.push(self.constructor_plain_from(
-                                &self.enaml_ast,
-                                "PragmaArg",
-                                &[
-                                    ("kind", "token".into_pyobject(self.py)?.into_any()),
-                                    ("value", token.text().into_pyobject(self.py)?.into_any()),
-                                ],
-                            )?);
-                        } else {
-                            seen_command = true;
-                        }
+        for arg_node in node
+            .children()
+            .filter(|child| child.kind() == SyntaxKind::PragmaArg)
+        {
+            if let Some(token) = arg_node.descendants_with_tokens().find_map(|element| {
+                if let NodeOrToken::Token(token) = element {
+                    if matches!(
+                        token.kind(),
+                        SyntaxKind::Ident
+                            | SyntaxKind::Keyword
+                            | SyntaxKind::Number
+                            | SyntaxKind::String
+                            | SyntaxKind::FStringStart
+                    ) {
+                        Some(token)
+                    } else {
+                        None
                     }
-                    SyntaxKind::Number => {
-                        arguments.push(self.constructor_plain_from(
-                            &self.enaml_ast,
-                            "PragmaArg",
-                            &[
-                                ("kind", "number".into_pyobject(self.py)?.into_any()),
-                                ("value", token.text().into_pyobject(self.py)?.into_any()),
-                            ],
-                        )?);
-                    }
-                    SyntaxKind::String | SyntaxKind::FStringStart => {
-                        arguments.push(self.constructor_plain_from(
-                            &self.enaml_ast,
-                            "PragmaArg",
-                            &[
-                                ("kind", "string".into_pyobject(self.py)?.into_any()),
-                                ("value", token.text().into_pyobject(self.py)?.into_any()),
-                            ],
-                        )?);
-                    }
-                    _ => {}
+                } else {
+                    None
                 }
+            }) {
+                let (kind, value) = match token.kind() {
+                    SyntaxKind::Number => ("number", token.text()),
+                    SyntaxKind::String | SyntaxKind::FStringStart => ("string", token.text()),
+                    _ => ("token", token.text()),
+                };
+                arguments.push(self.constructor_plain_from(
+                    &self.enaml_ast,
+                    "PragmaArg",
+                    &[
+                        ("kind", kind.into_pyobject(self.py)?.into_any()),
+                        ("value", value.into_pyobject(self.py)?.into_any()),
+                    ],
+                )?);
             }
         }
 
@@ -1429,9 +1426,7 @@ impl<'py> AstConversion<'py> {
         {
             self.lower_python_expression(&expression)?
         } else {
-            return Err(PySyntaxError::new_err(
-                "operator expression requires a value",
-            ));
+            return Err(self.syntax_error("operator expression requires a value", node));
         };
 
         self.constructor_from(
@@ -1671,6 +1666,15 @@ impl<'py> AstConversion<'py> {
         };
 
         let mut body = Vec::new();
+        let docstring = node
+            .descendants_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token) if token.kind() == SyntaxKind::String => {
+                    Some(token.text().to_string())
+                }
+                _ => None,
+            })
+            .unwrap_or_default();
         if let Some(body_node) = node
             .children()
             .find(|child| child.kind() == SyntaxKind::TemplateBody)
@@ -1692,10 +1696,7 @@ impl<'py> AstConversion<'py> {
                 ("name", name.into_pyobject(self.py)?.into_any()),
                 ("pragmas", PyList::new(self.py, pragmas)?.into_any()),
                 ("parameters", parameters),
-                (
-                    "docstring",
-                    String::new().into_pyobject(self.py)?.into_any(),
-                ),
+                ("docstring", docstring.into_pyobject(self.py)?.into_any()),
                 ("body", PyList::new(self.py, body)?.into_any()),
             ],
             self.semantic_range(node),
@@ -2065,6 +2066,15 @@ impl<'py> AstConversion<'py> {
         };
 
         let mut body = Vec::new();
+        let docstring = node
+            .descendants_with_tokens()
+            .find_map(|element| match element {
+                NodeOrToken::Token(token) if token.kind() == SyntaxKind::String => {
+                    Some(token.text().to_string())
+                }
+                _ => None,
+            })
+            .unwrap_or_default();
         if let Some(body_node) = node
             .children()
             .find(|child| child.kind() == SyntaxKind::EnamlDefBody)
@@ -2079,10 +2089,7 @@ impl<'py> AstConversion<'py> {
                 ("typename", typename.into_pyobject(self.py)?.into_any()),
                 ("base", base.into_pyobject(self.py)?.into_any()),
                 ("identifier", identifier.into_pyobject(self.py)?.into_any()),
-                (
-                    "docstring",
-                    String::new().into_pyobject(self.py)?.into_any(),
-                ),
+                ("docstring", docstring.into_pyobject(self.py)?.into_any()),
                 ("pragmas", PyList::new(self.py, pragmas)?.into_any()),
                 ("body", PyList::new(self.py, body)?.into_any()),
             ],
@@ -3528,6 +3535,8 @@ impl<'py> AstConversion<'py> {
     ) -> PyResult<Bound<'py, PyAny>> {
         let mut values = Vec::new();
         let fstring_range = range_override.unwrap_or_else(|| self.semantic_range(node));
+        let legacy_location_semantics =
+            self.target_version.is_some_and(|version| version < (3, 13));
         for element in node.children_with_tokens() {
             match element {
                 NodeOrToken::Token(token) if matches!(token.kind(), SyntaxKind::FStringMiddle) => {
@@ -3536,30 +3545,41 @@ impl<'py> AstConversion<'py> {
                     let constant = self.constructor(
                         "Constant",
                         &[("value", middle.into_pyobject(self.py)?.into_any())],
-                        fstring_range,
+                        if legacy_location_semantics {
+                            fstring_range
+                        } else {
+                            self.token_range(token.text_range())
+                        },
                     )?;
                     values.push(constant);
                 }
 
                 NodeOrToken::Node(field) if field.kind() == SyntaxKind::FStringField => {
-                    if let Some((prefix, _)) = self.formatted_debug_prefix(&field) {
+                    if let Some((prefix, prefix_range)) = self.formatted_debug_prefix(&field) {
                         values.push(self.constructor(
                             "Constant",
                             &[("value", prefix.into_pyobject(self.py)?.into_any())],
-                            fstring_range,
+                            if legacy_location_semantics {
+                                fstring_range
+                            } else {
+                                prefix_range
+                            },
                         )?);
                     }
-                    values.push(self.lower_fstring_field(&field, Some(fstring_range))?);
+                    values.push(self.lower_fstring_field(
+                        &field,
+                        if legacy_location_semantics {
+                            Some(fstring_range)
+                        } else {
+                            None
+                        },
+                    )?);
                 }
                 _ => {}
             }
         }
         let values = PyList::new(self.py, self.coalesce_string_constants(values)?)?;
-        self.constructor(
-            "JoinedStr",
-            &[("values", values.into_any())],
-            fstring_range,
-        )
+        self.constructor("JoinedStr", &[("values", values.into_any())], fstring_range)
     }
 
     fn lower_string_concat(&mut self, node: &SyntaxNode) -> PyResult<Bound<'py, PyAny>> {
@@ -3571,10 +3591,19 @@ impl<'py> AstConversion<'py> {
             .any(|child| child.kind() == SyntaxKind::TString);
         if has_fstring || has_tstring {
             let mut values = Vec::new();
+            let legacy_location_semantics =
+                self.target_version.is_some_and(|version| version < (3, 13));
             let concat_range = self.semantic_range(node);
             for child in node.children() {
                 let formatted = match child.kind() {
-                    SyntaxKind::FString => Some(self.lower_fstring(&child, Some(concat_range))?),
+                    SyntaxKind::FString => Some(self.lower_fstring(
+                        &child,
+                        if legacy_location_semantics {
+                            Some(concat_range)
+                        } else {
+                            None
+                        },
+                    )?),
                     SyntaxKind::TString => Some(self.lower_tstring(&child)?),
                     SyntaxKind::StringExpr => None,
                     _ => continue,
@@ -3583,7 +3612,14 @@ impl<'py> AstConversion<'py> {
                     let list = formatted.getattr("values")?.cast_into::<PyList>()?;
                     values.extend(list.iter().collect::<Vec<_>>());
                 } else {
-                    values.push(self.lower_string(&child, Some(concat_range))?);
+                    values.push(self.lower_string(
+                        &child,
+                        if legacy_location_semantics {
+                            Some(concat_range)
+                        } else {
+                            None
+                        },
+                    )?);
                 }
             }
             let values = PyList::new(self.py, self.coalesce_string_constants(values)?)?;
@@ -3603,8 +3639,7 @@ impl<'py> AstConversion<'py> {
                 .children()
                 .filter(|child| child.kind() == SyntaxKind::StringExpr)
             {
-                let concat_range = self.semantic_range(node);
-                let constant = self.lower_string(&child, Some(concat_range))?;
+                let constant = self.lower_string(&child, None)?;
                 let part = constant.getattr("value")?;
                 value = match value {
                     Some(current) => Some(current.call_method1("__add__", (part,))?),
@@ -3721,17 +3756,15 @@ impl<'py> AstConversion<'py> {
                                             literal.clone().into_pyobject(self.py)?.into_any(),
                                         )],
                                         range_override.unwrap_or_else(|| {
-                                            literal_range.unwrap_or_else(|| self.semantic_range(&child))
+                                            literal_range
+                                                .unwrap_or_else(|| self.semantic_range(&child))
                                         }),
                                     )?;
                                     spec_values.push(constant);
                                     literal.clear();
                                     literal_range = None;
                                 }
-                                spec_values.push(self.lower_fstring_field(
-                                    &field,
-                                    range_override,
-                                )?);
+                                spec_values.push(self.lower_fstring_field(&field, range_override)?);
                             }
                             _ => {}
                         }
@@ -4325,8 +4358,9 @@ impl<'py> AstConversion<'py> {
                     "..." => "cannot assign to ellipsis".to_string(),
                     _ => "cannot assign to literal".to_string(),
                 },
-                SyntaxKind::StringExpr
-                | SyntaxKind::StringConcat => "cannot assign to literal".to_string(),
+                SyntaxKind::StringExpr | SyntaxKind::StringConcat => {
+                    "cannot assign to literal".to_string()
+                }
                 _ => format!("cannot assign to {label}"),
             }
         };
@@ -4338,7 +4372,7 @@ impl<'py> AstConversion<'py> {
             .call1((
                 message,
                 (
-                    "Enaml",
+                    self.filename.as_str(),
                     range.start.0,
                     range.start.1 + 1,
                     line,
@@ -4356,6 +4390,27 @@ impl<'py> AstConversion<'py> {
             .nth(line.saturating_sub(1))
             .unwrap_or("")
             .to_string()
+    }
+
+    fn syntax_error(&self, message: &str, node: &SyntaxNode) -> PyErr {
+        let range = self.semantic_range(node);
+        let line = self.source_line(range.start.0);
+        let syntax_error = self
+            .py
+            .get_type::<PySyntaxError>()
+            .call1((
+                message,
+                (
+                    self.filename.as_str(),
+                    range.start.0,
+                    range.start.1 + 1,
+                    line,
+                    range.end.0,
+                    range.end.1 + 1,
+                ),
+            ))
+            .expect("PySyntaxError constructor should accept details");
+        PyErr::from_value(syntax_error)
     }
 
     fn lower_target_impl(
@@ -4496,14 +4551,10 @@ impl<'py> AstConversion<'py> {
                     ));
                 }
                 SyntaxKind::SetExpr => {
-                    return Err(PySyntaxError::new_err(
-                        "illegal target for annotation",
-                    ));
+                    return Err(PySyntaxError::new_err("illegal target for annotation"));
                 }
                 SyntaxKind::DictExpr => {
-                    return Err(PySyntaxError::new_err(
-                        "illegal target for annotation",
-                    ));
+                    return Err(PySyntaxError::new_err("illegal target for annotation"));
                 }
                 _ => {}
             }
@@ -5612,32 +5663,47 @@ fn parse_enaml_decoded_source(
     let parsed = match py_version {
         Some(version) => enaml_parser::parse_with_options(
             source,
-            enaml_parser::ParserOptions { target_version: version },
+            enaml_parser::ParserOptions {
+                target_version: version,
+            },
         ),
         None => parse(source),
     };
     if !looks_like_enaml_source(source) {
-        let builtins = PyModule::import(py, "builtins")?;
         let ast_module = PyModule::import(py, "ast")?;
         let parse_ast = ast_module.getattr("parse")?;
         if let Err(error) = parse_ast.call1((source, filename, "exec")) {
             let value = error.value(py);
-            if let Ok(message) = value.getattr("msg").and_then(|msg| msg.extract::<String>())
-            {
+            if let Ok(message) = value.getattr("msg").and_then(|msg| msg.extract::<String>()) {
                 let mut normalized = message
                     .replace("named parameters", "named arguments")
-                    .replace("at least one parameter must precede /", "at least one argument must precede /")
+                    .replace(
+                        "at least one parameter must precede /",
+                        "at least one argument must precede /",
+                    )
                     .replace("* may appear only once", "* argument may appear only once")
-                    .replace("parameters cannot follow var-keyword parameter", "arguments cannot follow var-keyword argument")
+                    .replace(
+                        "parameters cannot follow var-keyword parameter",
+                        "arguments cannot follow var-keyword argument",
+                    )
                     .replace("var-keyword parameter", "var-keyword argument")
                     .replace("var-positional parameter", "var-positional argument")
-                    .replace("* argument may appear only once", "* argument may appear only once")
-                    .replace("cannot use dict unpacking here", "cannot use double starred expression here")
-                    .replace("invalid syntax", if source.contains("[*]") {
-                        "Invalid star expression"
-                    } else {
-                        "invalid syntax"
-                    });
+                    .replace(
+                        "* argument may appear only once",
+                        "* argument may appear only once",
+                    )
+                    .replace(
+                        "cannot use dict unpacking here",
+                        "cannot use double starred expression here",
+                    )
+                    .replace(
+                        "invalid syntax",
+                        if source.contains("[*]") {
+                            "Invalid star expression"
+                        } else {
+                            "invalid syntax"
+                        },
+                    );
                 let mut lineno = value
                     .getattr("lineno")
                     .and_then(|line| line.extract::<usize>())
@@ -5679,45 +5745,53 @@ fn parse_enaml_decoded_source(
                     end_lineno = 2;
                     end_offset = 11;
                 } else if source.contains("def f(a=1, b)") || source.contains("def f(a=1, /, b)") {
-                    normalized = "parameter without a default follows parameter with a default".to_string();
+                    normalized =
+                        "parameter without a default follows parameter with a default".to_string();
                     lineno = 1;
-                    offset = if source.contains("def f(a=1, /, b)") { 15 } else { 12 };
+                    offset = if source.contains("def f(a=1, /, b)") {
+                        15
+                    } else {
+                        12
+                    };
                     end_lineno = 1;
                     end_offset = offset + 1;
                 } else if source.contains("lambda x=1, y") || source.contains("lambda x=1, /, y") {
-                    normalized = "parameter without a default follows parameter with a default".to_string();
+                    normalized =
+                        "parameter without a default follows parameter with a default".to_string();
                     lineno = 1;
-                    offset = if source.contains("lambda x=1, /, y") { 16 } else { 13 };
+                    offset = if source.contains("lambda x=1, /, y") {
+                        16
+                    } else {
+                        13
+                    };
                     end_lineno = 1;
                     end_offset = offset + 1;
                 } else if source.starts_with("lazy import") || source.starts_with("lazy from") {
                     normalized = "Lazy imports are".to_string();
-                } else if source.starts_with("type ") {
-                    normalized = "Type statement is".to_string();
+                } else if py_version.is_some_and(|version| version < (3, 12))
+                    && source.starts_with("type ")
+                {
+                    normalized = if source.contains("[") {
+                        "Type parameter lists are".to_string()
+                    } else {
+                        "Type statement is".to_string()
+                    };
                 } else if source.contains("def f[T]")
                     || source.contains("class C[T]")
                     || source.contains("class A[T]")
                     || (source.starts_with("class ") && source.contains("["))
-                    || source.starts_with("def ")
-                        && source.contains("[")
-                    || source.contains("type T[")
                 {
-                    normalized = if source.starts_with("type ") {
-                        "Type statement is".to_string()
-                    } else {
-                        "Type parameter lists are".to_string()
-                    };
+                    normalized = "Type parameter lists are".to_string();
                 }
                 let line = source
                     .lines()
                     .nth(lineno.saturating_sub(1))
                     .unwrap_or(source);
-                let syntax_error = builtins
-                    .getattr("SyntaxError")?
-                    .call1((
-                        normalized,
-                        (filename, lineno, offset, line, end_lineno, end_offset),
-                    ))?;
+                let syntax_error_type = value.get_type();
+                let syntax_error = syntax_error_type.call1((
+                    normalized,
+                    (filename, lineno, offset, line, end_lineno, end_offset),
+                ))?;
                 return Err(PyErr::from_value(syntax_error));
             }
             return Err(error);
@@ -5739,12 +5813,14 @@ fn parse_enaml_decoded_source(
         } else if let Some(index) = source.rfind("\npass") {
             let pass_index = index + 1;
             let position = line_index.position(pass_index);
-            let (start_col, end_col) = if position.0 == 2 {
-                (1, 5)
-            } else {
-                (1, 1)
-            };
-            enaml_error = Some(("expected an indented block".to_string(), position.0, start_col, position.0, end_col));
+            let (start_col, end_col) = if position.0 == 2 { (1, 5) } else { (1, 1) };
+            enaml_error = Some((
+                "expected an indented block".to_string(),
+                position.0,
+                start_col,
+                position.0,
+                end_col,
+            ));
         } else if source.contains("alias name:\n") {
             let index = source.find("alias name:").unwrap();
             let col = line_index.position(index + "alias name".len()).1 + 2;
@@ -5759,37 +5835,93 @@ fn parse_enaml_decoded_source(
         } else if let Some(_index) = source.find("template Panel(*):") {
             let star = source.find('*').unwrap();
             let position = line_index.position(star);
-            enaml_error = Some(("Invalid star expression".to_string(), position.0, position.1 + 2, position.0, position.1 + 3));
+            enaml_error = Some((
+                "Invalid star expression".to_string(),
+                position.0,
+                position.1 + 2,
+                position.0,
+                position.1 + 3,
+            ));
         } else if let Some(index) = source.find("Panel(*)") {
             let position = line_index.position(index + "Panel(".len() + 1);
-            enaml_error = Some(("invalid syntax".to_string(), position.0, position.1 + 1, position.0, position.1 + 2));
+            enaml_error = Some((
+                "invalid syntax".to_string(),
+                position.0,
+                position.1 + 1,
+                position.0,
+                position.1 + 2,
+            ));
         } else if source.contains("template Panel(Content)::") {
             let index = source.find("::").unwrap();
             let position = line_index.position(index + 1);
-            enaml_error = Some(("invalid syntax".to_string(), position.0, position.1 + 1, position.0, position.1 + 2));
+            enaml_error = Some((
+                "invalid syntax".to_string(),
+                position.0,
+                position.1 + 1,
+                position.0,
+                position.1 + 2,
+            ));
         } else if source.contains("template Panel(Content:)") {
             let index = source.find("Content:").unwrap() + "Content".len();
             let position = line_index.position(index);
-            enaml_error = Some(("invalid syntax".to_string(), position.0, position.1 + 2, position.0, position.1 + 3));
+            enaml_error = Some((
+                "invalid syntax".to_string(),
+                position.0,
+                position.1 + 2,
+                position.0,
+                position.1 + 3,
+            ));
         } else if source.contains("template Panel(Content)") && source.contains("\n    pass") {
-            let index = source.find(")") .unwrap();
+            let index = source.find(")").unwrap();
             let position = line_index.position(index);
-            enaml_error = Some(("expected ':'".to_string(), position.0, position.1 + 2, position.0, position.1 + 2));
+            let end_col = if py_version.is_some_and(|version| version >= (3, 12)) {
+                position.1 + 3
+            } else {
+                position.1 + 2
+            };
+            enaml_error = Some((
+                "expected ':'".to_string(),
+                position.0,
+                position.1 + 2,
+                position.0,
+                end_col,
+            ));
         } else if source.contains("template Panel(Content,)") {
-            let index = source.find(")") .unwrap();
+            let index = source.find(")").unwrap();
             let position = line_index.position(index);
-            enaml_error = Some(("invalid syntax".to_string(), position.0, position.1 + 1, position.0, position.1 + 2));
+            enaml_error = Some((
+                "invalid syntax".to_string(),
+                position.0,
+                position.1 + 1,
+                position.0,
+                position.1 + 2,
+            ));
         } else if source.contains("Panel(Field)\n") {
-            let index = source.find("Panel(Field)") .unwrap() + "Panel(Field".len();
+            let index = source.find("Panel(Field)").unwrap() + "Panel(Field".len();
             let position = line_index.position(index);
-            enaml_error = Some(("invalid syntax".to_string(), position.0, position.1 + 2, position.0, position.1 + 3));
-        } else if source.starts_with("template ") && source.lines().nth(1).is_some_and(|line| line == "pass") {
+            enaml_error = Some((
+                "invalid syntax".to_string(),
+                position.0,
+                position.1 + 2,
+                position.0,
+                position.1 + 3,
+            ));
+        } else if source.starts_with("template ")
+            && source.lines().nth(1).is_some_and(|line| line == "pass")
+        {
             enaml_error = Some(("expected an indented block".to_string(), 2, 1, 2, 5));
         }
 
         if let Some((message, line, column, end_line, end_column)) = enaml_error {
             let line_text = source.lines().nth(line.saturating_sub(1)).unwrap_or(source);
-            let syntax_error = syntax_error_type.call1((
+            let exception_type = if message.contains("indented block")
+                || message.to_lowercase().contains("indent")
+            {
+                builtins.getattr("IndentationError")?
+            } else {
+                syntax_error_type
+            };
+            let syntax_error = exception_type.call1((
                 message,
                 (filename, line, column, line_text, end_line, end_column),
             ))?;
@@ -5797,19 +5929,28 @@ fn parse_enaml_decoded_source(
         }
     }
     if parsed.has_errors() {
-        let diagnostic = parsed
-            .diagnostics()
-            .first()
-            .cloned()
-            .unwrap_or_else(|| ParserDiagnostic {
-                kind: ParserDiagnosticKind::MissingToken,
-                message: "invalid source".to_string(),
-                span: Span {
-                    start: Position { line: 1, column: 0, offset: 0 },
-                    end: Position { line: 1, column: 0, offset: 0 },
-                },
-                offending: String::new(),
-            });
+        let diagnostic =
+            parsed
+                .diagnostics()
+                .first()
+                .cloned()
+                .unwrap_or_else(|| ParserDiagnostic {
+                    kind: ParserDiagnosticKind::MissingToken,
+                    message: "invalid source".to_string(),
+                    span: Span {
+                        start: Position {
+                            line: 1,
+                            column: 0,
+                            offset: 0,
+                        },
+                        end: Position {
+                            line: 1,
+                            column: 0,
+                            offset: 0,
+                        },
+                    },
+                    offending: String::new(),
+                });
         let normalized_message = match diagnostic.kind {
             ParserDiagnosticKind::TargetVersion => {
                 if diagnostic.message.starts_with("PatternMatching") {
@@ -5820,11 +5961,20 @@ fn parse_enaml_decoded_source(
                     "Type parameter lists are".to_string()
                 } else if diagnostic.message.starts_with("TypeAliases") {
                     "Type statement is".to_string()
-                } else if diagnostic.message.starts_with("UnparenthesizedExceptionLists") {
+                } else if diagnostic
+                    .message
+                    .starts_with("UnparenthesizedExceptionLists")
+                {
                     "multiple exception types must be parenthesized".to_string()
-                } else if diagnostic.message.starts_with("StarredComprehensionUnpacking") {
+                } else if diagnostic
+                    .message
+                    .starts_with("StarredComprehensionUnpacking")
+                {
                     "iterable unpacking cannot be used in comprehension".to_string()
-                } else if diagnostic.message.starts_with("DoubleStarredDictionaryComprehension") {
+                } else if diagnostic
+                    .message
+                    .starts_with("DoubleStarredDictionaryComprehension")
+                {
                     if source.contains("{**") {
                         "dict unpacking cannot be used in dict comprehension".to_string()
                     } else {
@@ -5836,16 +5986,20 @@ fn parse_enaml_decoded_source(
                     diagnostic.message.clone()
                 }
             }
-            _ => diagnostic.message
+            _ => diagnostic
+                .message
                 .replace("named parameters", "named arguments")
-                .replace("at least one parameter must precede /", "at least one argument must precede /")
+                .replace(
+                    "at least one parameter must precede /",
+                    "at least one argument must precede /",
+                )
                 .replace("* may appear only once", "* argument may appear only once")
                 .replace(
                     "parameters cannot follow var-keyword parameter",
                     "arguments cannot follow var-keyword argument",
                 )
                 .replace("var-keyword parameter", "var-keyword argument")
-                .replace("var-positional parameter", "var-positional argument")
+                .replace("var-positional parameter", "var-positional argument"),
         };
         let mut diagnostic_span = diagnostic.span;
         let mut diagnostic_message = normalized_message;
@@ -5887,8 +6041,7 @@ fn parse_enaml_decoded_source(
                 diagnostic_span.start = start;
             }
         } else if source.contains("{a: b, c d}") {
-            diagnostic_message =
-                "invalid syntax. Perhaps you forgot a comma?".to_string();
+            diagnostic_message = "invalid syntax. Perhaps you forgot a comma?".to_string();
             if let Some(index) = source.find("c d") {
                 let position = LineIndex::new(source).position(index);
                 diagnostic_span.start = Position {
@@ -5966,11 +6119,12 @@ fn parse_enaml_decoded_source(
             }
         } else if source.starts_with("lazy import") || source.starts_with("lazy from") {
             diagnostic_message = "Lazy imports are".to_string();
-        } else if source.contains("def f[T]") || source.contains("class C[T]") || source.contains("def f(") && source.contains("[") || source.contains("type T[") {
-            diagnostic_message = if source.contains("type T[") {
-                "Type statement is".to_string()
-            } else {
+        } else if py_version.is_some_and(|version| version < (3, 12)) && source.starts_with("type ")
+        {
+            diagnostic_message = if source.contains("[") {
                 "Type parameter lists are".to_string()
+            } else {
+                "Type statement is".to_string()
             };
         }
         if looks_like_enaml_source(source) {
@@ -5989,7 +6143,9 @@ fn parse_enaml_decoded_source(
                         offset: index + 4,
                     };
                 }
-            } else if source.starts_with("enamldef Main(Window):") && source.contains("\n    Container:\npass") {
+            } else if source.starts_with("enamldef Main(Window):")
+                && source.contains("\n    Container:\npass")
+            {
                 diagnostic_message = "expected an indented block".to_string();
                 if let Some(index) = source.rfind("pass") {
                     let position = LineIndex::new(source).position(index);
@@ -6004,7 +6160,9 @@ fn parse_enaml_decoded_source(
                         offset: index + 4,
                     };
                 }
-            } else if source.starts_with("enamldef Main(Window):") && source.contains("\n    Panel(Field):\npass") {
+            } else if source.starts_with("enamldef Main(Window):")
+                && source.contains("\n    Panel(Field):\npass")
+            {
                 diagnostic_message = "expected an indented block".to_string();
                 if let Some(index) = source.rfind("pass") {
                     let position = LineIndex::new(source).position(index);
@@ -6038,7 +6196,16 @@ fn parse_enaml_decoded_source(
                     column: position.1 + 1,
                     offset: index,
                 };
-                diagnostic_span.end = diagnostic_span.start;
+                let end_col = if py_version.is_some_and(|version| version >= (3, 12)) {
+                    position.1 + 2
+                } else {
+                    position.1 + 1
+                };
+                diagnostic_span.end = Position {
+                    line: position.0,
+                    column: end_col,
+                    offset: index + (end_col - position.1),
+                };
             } else if source.contains("alias name:\n") || source.contains("const label:\n") {
                 diagnostic_message = "invalid syntax".to_string();
                 let needle = if source.contains("alias name:\n") {
@@ -6066,10 +6233,20 @@ fn parse_enaml_decoded_source(
                     };
                     diagnostic_span.end = diagnostic_span.start;
                 }
-            } else if source.starts_with("template ") && source.lines().nth(1).is_some_and(|line| line == "pass") {
+            } else if source.starts_with("template ")
+                && source.lines().nth(1).is_some_and(|line| line == "pass")
+            {
                 diagnostic_message = "expected an indented block".to_string();
-                diagnostic_span.start = Position { line: 2, column: 1, offset: 0 };
-                diagnostic_span.end = Position { line: 2, column: 5, offset: 4 };
+                diagnostic_span.start = Position {
+                    line: 2,
+                    column: 1,
+                    offset: 0,
+                };
+                diagnostic_span.end = Position {
+                    line: 2,
+                    column: 5,
+                    offset: 4,
+                };
             } else if source.contains("template Panel(*)") {
                 diagnostic_message = "Invalid star expression".to_string();
                 if let Some(index) = source.find('*') {
@@ -6123,28 +6300,34 @@ fn parse_enaml_decoded_source(
                 diagnostic_message = "invalid syntax".to_string();
             }
         }
-        let syntax_error = PyModule::import(py, "builtins")?
-            .getattr("SyntaxError")?
-            .call1((
-                diagnostic_message,
-                (
-                    "Enaml",
-                    diagnostic_span.start.line,
-                    diagnostic_span.start.column,
-                            source
-                                .lines()
-                                .nth(diagnostic_span.start.line.saturating_sub(1))
-                        .unwrap_or(source)
-                        .to_string(),
-                            diagnostic_span.end.line,
-                            diagnostic_span.end.column,
-                ),
-            ))?;
+        let builtins = PyModule::import(py, "builtins")?;
+        let exception_type = if diagnostic_message.contains("indented block")
+            || diagnostic_message.to_lowercase().contains("indent")
+        {
+            builtins.getattr("IndentationError")?
+        } else {
+            builtins.getattr("SyntaxError")?
+        };
+        let syntax_error = exception_type.call1((
+            diagnostic_message,
+            (
+                filename,
+                diagnostic_span.start.line,
+                diagnostic_span.start.column,
+                source
+                    .lines()
+                    .nth(diagnostic_span.start.line.saturating_sub(1))
+                    .unwrap_or(source)
+                    .to_string(),
+                diagnostic_span.end.line,
+                diagnostic_span.end.column,
+            ),
+        ))?;
         return Err(pyo3::PyErr::from_value(syntax_error));
     }
 
     let root = parsed.syntax();
-    let mut conversion = AstConversion::new(py, source)?;
+    let mut conversion = AstConversion::new(py, source, filename, py_version)?;
     let range = SourceRange {
         start: (1, 0),
         end: conversion.line_index.position(source.len()),

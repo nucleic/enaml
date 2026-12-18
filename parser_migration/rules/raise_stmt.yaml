@@ -42,7 +42,7 @@ migration:
       - "RAISE_STMT"
     trivia_contract_reviewed: true
     first_tokens:
-      - "RAISE"
+      - "KEYWORD"
     follow_tokens:
       - "NEWLINE"
       - "SEMICOLON"
@@ -57,7 +57,7 @@ migration:
       - "tests/core/parser/valid/python/statements/raise_statement.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/statements/invalid_keyword_operands/yield_then_raise.py"
+      - "tests/core/parser/invalid/python/statements/invalid_keyword_operands/raise_then_def.py"
     round_trip: true
     precedence: false
     version_gate: false

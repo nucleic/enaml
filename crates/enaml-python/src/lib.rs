@@ -40,12 +40,7 @@ fn parse_enaml_source(
     filename: Option<&str>,
     py_version: Option<(u8, u8)>,
 ) -> PyResult<Py<PyAny>> {
-    enaml_ast::parse_enaml_source(
-        py,
-        source,
-        filename.unwrap_or("Enaml"),
-        py_version,
-    )
+    enaml_ast::parse_enaml_source(py, source, filename.unwrap_or("Enaml"), py_version)
 }
 
 #[pyfunction]

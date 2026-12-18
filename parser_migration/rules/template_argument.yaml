@@ -27,31 +27,41 @@ evidence:
     - "PythonExpression"
   version_gates: []
 migration:
-  status: "needs-review"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
-    confirmed: null
+    confirmed: "recursive-descent"
   parser:
-    entry: null
+    entry: "parse_template_inst"
     strategy: "recursive-descent"
     binding_power: null
     associativity: null
     expression_context: null
   syntax:
-    nodes: []
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    nodes:
+      - "TEMPLATE_ARG"
+      - "TEMPLATE_ARG_LIST"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+    follow_tokens:
+      - "COMMA"
+      - "RPAREN"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
     route: "direct-python-ast"
-    reviewed: false
+    reviewed: true
   tests:
-    valid_fixtures: []
-    invalid_fixtures: []
-    round_trip: false
+    valid_fixtures:
+      - "tests/core/parser/valid/enaml/template_instantiations/named_instance.enaml"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/enaml/instantiations/missing_star_name.enaml"
+    round_trip: true
     precedence: false
     version_gate: false
   review:

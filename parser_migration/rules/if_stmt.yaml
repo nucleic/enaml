@@ -31,7 +31,7 @@ evidence:
     - "If"
   version_gates: []
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -46,7 +46,7 @@ migration:
       - "IF_STMT"
     trivia_contract_reviewed: true
     first_tokens:
-      - "IF"
+      - "KEYWORD"
     follow_tokens:
       - "NEWLINE"
       - "EOF"
@@ -59,7 +59,8 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/python/statements/if_statement.py"
-    invalid_fixtures: []
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/statements/invalid_keyword_operands/raise_inside_if.py"
     round_trip: true
     precedence: false
     version_gate: false

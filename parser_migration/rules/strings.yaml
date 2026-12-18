@@ -47,8 +47,11 @@ migration:
       - "FSTRING_START"
       - "TSTRING_START"
     follow_tokens:
-      - "POSTFIX"
-      - "BINARY_OPERATOR"
+      - "DOT"
+      - "LPAREN"
+      - "LBRACKET"
+      - "PLUS"
+      - "MINUS"
   recovery:
     sync_tokens: []
     diagnostic: null
@@ -57,14 +60,15 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/fstrings"
-      - "tests/core/parser/valid/python/tstrings"
+      - "tests/core/parser/valid/python/fstrings/simple_replacement.py"
+      - "tests/core/parser/valid/python/tstrings/simple_replacement.py"
+      - "tests/core/parser/valid/python/assignment/string_literals.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/fstrings"
-      - "tests/core/parser/invalid/python/tstrings"
+      - "tests/core/parser/invalid/python/fstrings/diagnostics/invalid_conversion_character.py"
+      - "tests/core/parser/invalid/python/tstrings/replacement_fields/malformed_replacement_expression.py"
     round_trip: true
     precedence: false
-    version_gate: false
+    version_gate: true
   review:
     owner: null
     notes: []

@@ -23,31 +23,38 @@ evidence:
   ast_references: []
   version_gates: []
 migration:
-  status: "needs-review"
+  status: "implemented"
   classification:
     suggested: "list"
-    confirmed: null
+    confirmed: "list"
   parser:
-    entry: null
+    entry: "parse_statement"
     strategy: "list"
     binding_power: null
     associativity: null
     expression_context: null
   syntax:
-    nodes: []
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    nodes:
+      - "SUITE"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "KEYWORD"
+      - "NAME"
+    follow_tokens:
+      - "EOF"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
     route: "no-ast"
-    reviewed: false
+    reviewed: true
   tests:
-    valid_fixtures: []
-    invalid_fixtures: []
-    round_trip: false
+    valid_fixtures:
+      - "tests/core/parser/valid/python/statements/nested_compound_statements.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/try/regressions/no_except_or_finally_block.py"
+    round_trip: true
     precedence: false
     version_gate: false
   review:

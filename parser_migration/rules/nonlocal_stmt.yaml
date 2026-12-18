@@ -41,7 +41,7 @@ migration:
       - "NONLOCAL_STMT"
     trivia_contract_reviewed: true
     first_tokens:
-      - "NONLOCAL"
+      - "KEYWORD"
     follow_tokens:
       - "NEWLINE"
       - "SEMICOLON"

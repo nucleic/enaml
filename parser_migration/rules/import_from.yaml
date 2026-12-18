@@ -47,11 +47,10 @@ migration:
     expression_context: null
   syntax:
     nodes:
-      - "FROM_IMPORT_STMT"
+      - "IMPORT_STMT"
     trivia_contract_reviewed: true
     first_tokens:
-      - "FROM"
-      - "LAZY"
+      - "KEYWORD"
     follow_tokens:
       - "NEWLINE"
   recovery:

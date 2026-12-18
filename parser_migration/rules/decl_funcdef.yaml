@@ -29,7 +29,7 @@ evidence:
   version_gates:
     - "3.12"
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -41,12 +41,10 @@ migration:
     expression_context: null
   syntax:
     nodes:
-      - "ASYNC_FUNCTION_DEF"
       - "DECL_FUNC"
     trivia_contract_reviewed: true
     first_tokens:
-      - "ASYNC"
-      - "FUNC"
+      - "KEYWORD"
     follow_tokens:
       - "NEWLINE"
       - "DEDENT"
@@ -60,10 +58,11 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/enaml/functions/basic_function.enaml"
-    invalid_fixtures: []
+    invalid_fixtures:
+      - "tests/core/parser/invalid/enaml/declarations/alias_missing_target.enaml"
     round_trip: true
     precedence: false
-    version_gate: false
+    version_gate: true
   review:
     owner: null
     notes: []

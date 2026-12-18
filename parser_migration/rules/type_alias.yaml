@@ -32,7 +32,7 @@ evidence:
   version_gates:
     - "3.12"
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -49,7 +49,7 @@ migration:
       - "TYPE_PARAM"
     trivia_contract_reviewed: true
     first_tokens:
-      - "TYPE"
+      - "KEYWORD"
     follow_tokens:
       - "NEWLINE"
       - "EOF"
@@ -62,10 +62,13 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/python/type_params/type_alias.py"
-    invalid_fixtures: []
+      - "tests/core/parser/valid/python/type_params/generic_type_alias.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/version_gates/python_312/type_statement/type_alias_before_python_312.py"
     round_trip: true
     precedence: false
-    version_gate: false
+    version_gate: true
   review:
     owner: null
     notes: []

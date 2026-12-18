@@ -28,7 +28,7 @@ evidence:
     - "AliasExpr"
   version_gates: []
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -43,7 +43,7 @@ migration:
       - "ALIAS_EXPR"
     trivia_contract_reviewed: true
     first_tokens:
-      - "ALIAS"
+      - "KEYWORD"
     follow_tokens:
       - "NEWLINE"
       - "EOF"
@@ -56,7 +56,8 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/enaml/enamldef/alias.enaml"
-    invalid_fixtures: []
+    invalid_fixtures:
+      - "tests/core/parser/invalid/enaml/blocks/enamldef_missing_indented_block.enaml"
     round_trip: true
     precedence: false
     version_gate: false

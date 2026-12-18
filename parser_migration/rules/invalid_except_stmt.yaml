@@ -30,33 +30,61 @@ evidence:
   version_gates:
     - "3.14"
 migration:
-  status: "needs-review"
+  status: "implemented"
   classification:
     suggested: "recovery"
-    confirmed: null
+    confirmed: "recovery"
   parser:
-    entry: null
+    entry: "parse_expression"
     strategy: "recovery"
     binding_power: null
     associativity: null
     expression_context: null
   syntax:
     nodes: []
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "KEYWORD"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+      - "STAR"
+      - "STARSTAR"
+    follow_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "DEDENT"
+      - "COMMA"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
   recovery:
-    sync_tokens: []
-    diagnostic: null
+    sync_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "DEDENT"
+      - "COMMA"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+    diagnostic: "UnexpectedToken"
   pyo3_conversion:
     route: "no-ast"
-    reviewed: false
+    reviewed: true
   tests:
     valid_fixtures: []
-    invalid_fixtures: []
-    round_trip: false
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/try/regressions/unparenthesized_exception_types.py"
+      - "tests/core/parser/invalid/python/try/except_clauses/unparenthesized_exception_types.py"
+      - "tests/core/parser/invalid/python/try/except_clauses/unparenthesized_exception_types_with_colon.py"
+      - "tests/core/parser/invalid/python/try/except_clauses/unparenthesized_exception_types_with_trailing_comma.py"
+      - "tests/core/parser/invalid/python/try/except_clauses/unparenthesized_except_star_exception_types.py"
+    round_trip: true
     precedence: false
-    version_gate: false
+    version_gate: true
   review:
     owner: null
-    notes: []
+    notes:
+      - "Recovery pass: unparenthesized exception-type fixtures pass exact Rust/Python diagnostics."
+      - "Rust recovery is shared across normal except and except-star parsing."

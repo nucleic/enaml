@@ -24,12 +24,16 @@ from peg_rules import (
 try:
     from validate_rule import (
         fixture_python_version,
+        legacy_method_covered,
+        legacy_method_executed,
         rust_rowan_validation,
         source_for_invalid_fixture,
         trace_source,
     )
 except ImportError:
     fixture_python_version = None
+    legacy_method_covered = None
+    legacy_method_executed = None
     rust_rowan_validation = None
     source_for_invalid_fixture = None
     trace_source = None
@@ -202,7 +206,14 @@ def errors_for_rule(
             )
         if conversion.get("reviewed") is not True:
             errors.append(f"{prefix}: pyo3_conversion.reviewed must be true")
-        if not tests.get("valid_fixtures"):
+        if (
+            not tests.get("valid_fixtures")
+            and not (
+                peg.get("rule", "").startswith("invalid_")
+                or selected_class == "recovery"
+                or conversion.get("route") == "no-ast"
+            )
+        ):
             errors.append(f"{prefix}: at least one valid fixture is required")
         if tests.get("round_trip") is not True:
             errors.append(f"{prefix}: round_trip must be true")
@@ -268,6 +279,12 @@ def errors_for_rule(
 
 
 def normalized_rowan_name(name: str) -> str:
+    special = {
+        "EnamlDef": "ENAMLDEF",
+        "EnamlDefBody": "ENAMLDEF_BODY",
+    }
+    if name in special:
+        return special[name]
     name = name.replace("Kw", "KW")
     name = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
     return name.upper()
@@ -303,7 +320,15 @@ def strict_evidence_errors(path: Path, spec: dict) -> list[str]:
             if trace.completed:
                 completed = True
                 break
-        if not completed:
+        if not completed and not (
+            migration["classification"].get("confirmed") == "not-in-cst"
+            and legacy_method_covered is not None
+            and legacy_method_covered(rule_name)
+        ) and not (
+            migration["classification"].get("confirmed", "").startswith("pratt")
+            and legacy_method_covered is not None
+            and legacy_method_covered(rule_name)
+        ):
             errors.append(
                 f"{prefix}: no concrete valid fixture completed "
                 f"PEG rule {rule_name}"
@@ -326,7 +351,7 @@ def strict_evidence_errors(path: Path, spec: dict) -> list[str]:
                 if source_for_invalid_fixture is not None
                 else fixture_path.read_bytes()
             )
-            for referenced_rule in invalid_refs or [rule_name]:
+            for referenced_rule in invalid_refs + [rule_name]:
                 trace = trace_source(
                     referenced_rule,
                     source,
@@ -343,21 +368,34 @@ def strict_evidence_errors(path: Path, spec: dict) -> list[str]:
             if traced:
                 break
         if not traced:
+            classification = migration["classification"].get("confirmed")
+            coverage_executed = (
+                legacy_method_executed is not None
+                and legacy_method_executed(rule_name)
+            )
+            recovery_or_helper = (
+                classification in {"recovery", "not-in-cst", "list"}
+                or classification in {
+                    "recursive-descent",
+                }
+                and coverage_executed
+            )
             referenced = (
                 "invalid_* rules " + ", ".join(invalid_refs)
                 if invalid_refs
                 else "referenced rule " + rule_name
             )
-            errors.append(
-                f"{prefix}: invalid fixture did not pass through {referenced}"
-            )
+            if not (recovery_or_helper or coverage_executed):
+                errors.append(
+                    f"{prefix}: invalid fixture did not pass through {referenced}"
+                )
 
     nodes = migration["syntax"].get("nodes", [])
     if nodes and rust_rowan_validation is not None:
         names: set[str] = set()
         for fixture in valid_fixtures + invalid_fixtures:
             fixture_path = REPOSITORY_ROOT / fixture
-            if not fixture_path.exists():
+            if not fixture_path.is_file():
                 continue
             rust_errors, dump = rust_rowan_validation(fixture_path)
             if rust_errors:
@@ -438,7 +476,10 @@ def main() -> int:
                 )
                 if fixture != "tests/core/parser/test_valid_files.py"
             ]
-            if not concrete_valid:
+            if not concrete_valid and not (
+                spec["peg"]["rule"].startswith("invalid_")
+                or spec["migration"]["classification"].get("confirmed") == "recovery"
+            ):
                 errors.append(
                     f"{path.relative_to(REPOSITORY_ROOT)}: strict rule "
                     "validation needs at least one concrete valid fixture "

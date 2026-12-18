@@ -70,6 +70,7 @@ CANONICAL_TOKENS = {
     "SEMICOLON",
     "ELLIPSIS",
     "ARROW",
+    "FATARROW",
     "PLUS",
     "MINUS",
     "STAR",

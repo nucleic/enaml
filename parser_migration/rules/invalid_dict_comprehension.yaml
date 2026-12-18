@@ -28,33 +28,58 @@ evidence:
   version_gates:
     - "3.15"
 migration:
-  status: "needs-review"
+  status: "implemented"
   classification:
     suggested: "recovery"
-    confirmed: null
+    confirmed: "recovery"
   parser:
-    entry: null
+    entry: "parse_braced"
     strategy: "recovery"
     binding_power: null
     associativity: null
     expression_context: null
   syntax:
     nodes: []
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "KEYWORD"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+      - "STAR"
+      - "STARSTAR"
+    follow_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "DEDENT"
+      - "COMMA"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
   recovery:
-    sync_tokens: []
-    diagnostic: null
+    sync_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "DEDENT"
+      - "COMMA"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+    diagnostic: "UnexpectedToken"
   pyo3_conversion:
     route: "no-ast"
-    reviewed: false
+    reviewed: true
   tests:
     valid_fixtures: []
-    invalid_fixtures: []
-    round_trip: false
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/comprehensions/pre_315/dict_double_star_unpacking.py"
+      - "tests/core/parser/invalid/python/version_gates/python_315/comprehension_unpacking/double_starred_dict_comprehension_before_python_315.py"
+    round_trip: true
     precedence: false
-    version_gate: false
+    version_gate: true
   review:
     owner: null
-    notes: []
+    notes:
+      - "Recovery pass: double-starred dict-comprehension fixtures pass in pre-3.15 and 3.14 targets."
+      - "Rust dict-comprehension recovery is owned by parse_braced."

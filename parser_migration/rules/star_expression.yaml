@@ -45,7 +45,7 @@ migration:
       - "STAR"
     follow_tokens:
       - "COMMA"
-      - "R_PAREN"
+      - "RPAREN"
   recovery:
     sync_tokens: []
     diagnostic: null

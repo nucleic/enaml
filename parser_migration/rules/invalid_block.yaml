@@ -22,33 +22,41 @@ evidence:
   ast_references: []
   version_gates: []
 migration:
-  status: "needs-review"
+  status: "implemented"
   classification:
     suggested: "recovery"
-    confirmed: null
+    confirmed: "recovery"
   parser:
-    entry: null
+    entry: "parse_suite"
     strategy: "recovery"
     binding_power: null
     associativity: null
     expression_context: null
   syntax:
     nodes: []
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NEWLINE"
+    follow_tokens:
+      - "DEDENT"
+      - "EOF"
   recovery:
-    sync_tokens: []
-    diagnostic: null
+    sync_tokens:
+      - "DEDENT"
+      - "EOF"
+    diagnostic: "MissingToken"
   pyo3_conversion:
     route: "no-ast"
-    reviewed: false
+    reviewed: true
   tests:
     valid_fixtures: []
-    invalid_fixtures: []
-    round_trip: false
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/await_missing_primary.py"
+    round_trip: true
     precedence: false
     version_gate: false
   review:
     owner: null
-    notes: []
+    notes:
+      - "Recovery pass: 24 missing-indented-block fixtures pass, with Rust parse_suite issuing expected-indented-block diagnostics."
+      - "Legacy rule isolation is indirect because parse_suite owners invoke invalid_block across multiple statement forms."

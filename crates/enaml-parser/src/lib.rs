@@ -325,13 +325,13 @@ impl<'a> Parser<'a> {
         let mut in_except = false;
 
         for (index, token) in self.lex.tokens.iter().enumerate() {
-            if matches!(token.kind, TokenKind::Identifier("except") | TokenKind::Keyword("except")) {
+            if matches!(
+                token.kind,
+                TokenKind::Identifier("except") | TokenKind::Keyword("except")
+            ) {
                 in_except = true;
             }
-            if in_except
-                && matches!(token.kind, TokenKind::Punctuation(":"))
-                && round_depth == 0
-            {
+            if in_except && matches!(token.kind, TokenKind::Punctuation(":")) && round_depth == 0 {
                 in_except = false;
             }
             if in_except
@@ -357,14 +357,19 @@ impl<'a> Parser<'a> {
             }
 
             if token.text == "except"
-                && self.lex.tokens.get(index + 1).is_some_and(|next| next.text == "*")
+                && self
+                    .lex
+                    .tokens
+                    .get(index + 1)
+                    .is_some_and(|next| next.text == "*")
             {
                 let span = token.span;
                 let minimum_version = (3, 11);
                 if self.options.target_version < minimum_version {
                     self.diagnostics.push(ParserDiagnostic {
                         kind: ParserDiagnosticKind::TargetVersion,
-                        message: "Exception groups are not supported before Python 3.11".to_string(),
+                        message: "Exception groups are not supported before Python 3.11"
+                            .to_string(),
                         span,
                         offending: "except*".to_string(),
                     });
@@ -372,9 +377,12 @@ impl<'a> Parser<'a> {
             }
 
             if matches!(token.kind, TokenKind::Punctuation("["))
-                && self.lex.tokens[..index].iter().rev().take(12).any(|prior| {
-                    matches!(prior.text, "def" | "class" | "type")
-                })
+                && index >= 2
+                && matches!(
+                    self.lex.tokens[index - 1].kind,
+                    TokenKind::Identifier(_) | TokenKind::Keyword(_)
+                )
+                && matches!(self.lex.tokens[index - 2].text, "def" | "class" | "type")
                 && self.options.target_version < (3, 12)
             {
                 self.diagnostics.push(ParserDiagnostic {
@@ -386,8 +394,9 @@ impl<'a> Parser<'a> {
             }
 
             let (kind, minimum_version) = match token.kind {
-                TokenKind::Identifier("lazy") | TokenKind::Keyword("lazy") =>
-                    (FeatureKind::LazyImports, (3, 15)),
+                TokenKind::Identifier("lazy") | TokenKind::Keyword("lazy") => {
+                    (FeatureKind::LazyImports, (3, 15))
+                }
                 TokenKind::Identifier("match" | "case") => (FeatureKind::PatternMatching, (3, 10)),
                 TokenKind::Identifier("type") => (FeatureKind::TypeAliases, (3, 12)),
                 TokenKind::TStringStart(_) => (FeatureKind::TString, (3, 14)),
@@ -1105,8 +1114,10 @@ impl<'a> Parser<'a> {
                 Some(SyntaxKind::Star | SyntaxKind::StarStar)
             ) {
                 if matches!(self.current_kind(), Some(SyntaxKind::Star))
-                    && matches!(self.lex.tokens.get(self.index + 1).map(|token| token.kind),
-                        Some(TokenKind::Punctuation(")") | TokenKind::Punctuation(",")))
+                    && matches!(
+                        self.lex.tokens.get(self.index + 1).map(|token| token.kind),
+                        Some(TokenKind::Punctuation(")") | TokenKind::Punctuation(","))
+                    )
                 {
                     let span = current_span(self.current());
                     self.error("Invalid star expression", span, "*".to_string());
@@ -1120,9 +1131,15 @@ impl<'a> Parser<'a> {
                     } else {
                         "iterable"
                     };
-                    let has_assignment = self.lex.tokens[self.index..].iter().take_while(|token| {
-                        !matches!(token.kind, TokenKind::Punctuation(")") | TokenKind::Punctuation(","))
-                    }).any(|token| matches!(token.kind, TokenKind::Punctuation("=")));
+                    let has_assignment = self.lex.tokens[self.index..]
+                        .iter()
+                        .take_while(|token| {
+                            !matches!(
+                                token.kind,
+                                TokenKind::Punctuation(")") | TokenKind::Punctuation(",")
+                            )
+                        })
+                        .any(|token| matches!(token.kind, TokenKind::Punctuation("=")));
                     if has_assignment {
                         let span = current_span(self.current());
                         let message = if unpack_kind == "keyword" {
@@ -1606,7 +1623,10 @@ impl<'a> Parser<'a> {
         let mut span = current_span(self.current());
         let mut offending = current_text(self.current());
         if kind == SyntaxKind::Colon
-            && matches!(self.current_kind(), Some(SyntaxKind::Newline | SyntaxKind::Nl))
+            && matches!(
+                self.current_kind(),
+                Some(SyntaxKind::Newline | SyntaxKind::Nl)
+            )
         {
             span = Span {
                 start: span.start,

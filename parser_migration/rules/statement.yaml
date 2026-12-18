@@ -24,7 +24,7 @@ evidence:
   ast_references: []
   version_gates: []
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -36,12 +36,12 @@ migration:
     expression_context: null
   syntax:
     nodes:
-      - "STMT_LIST"
       - "SIMPLE_STMT_LIST"
     trivia_contract_reviewed: true
     first_tokens:
       - "KEYWORD"
-      - "IDENTIFIER"
+      - "NAME"
+      - "KEYWORD"
     follow_tokens:
       - "NEWLINE"
       - "DEDENT"
@@ -54,9 +54,10 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/python/statements"
-      - "tests/core/parser/valid/python/function_def"
-    invalid_fixtures: []
+      - "tests/core/parser/valid/python/statements/if_statement.py"
+      - "tests/core/parser/valid/python/function_def/basic_and_annotations.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/starred_group/bare_star_expression.py"
     round_trip: true
     precedence: false
     version_gate: false

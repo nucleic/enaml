@@ -37,7 +37,7 @@ evidence:
   version_gates:
     - "3.5"
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -53,8 +53,7 @@ migration:
       - "ASYNC_FOR_STMT"
     trivia_contract_reviewed: true
     first_tokens:
-      - "FOR"
-      - "ASYNC"
+      - "KEYWORD"
     follow_tokens:
       - "NEWLINE"
       - "EOF"
@@ -67,10 +66,12 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/python/statements/for_statement.py"
-    invalid_fixtures: []
+      - "tests/core/parser/valid/python/statements/async_for_statement.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/await_missing_primary.py"
     round_trip: true
     precedence: false
-    version_gate: false
+    version_gate: true
   review:
     owner: null
     notes: []

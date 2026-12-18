@@ -61,12 +61,13 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/python/comprehensions/generator_expression.py"
+      - "tests/core/parser/valid/python/comprehensions_unpacking/generator.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/comprehensions"
+      - "tests/core/parser/invalid/python/comprehensions/grammar/generator_raise_iterable.py"
     round_trip: true
     precedence: true
-    version_gate: false
+    version_gate: true
   review:
     owner: null
     notes: []

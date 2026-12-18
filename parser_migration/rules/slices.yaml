@@ -33,34 +33,41 @@ evidence:
   version_gates:
     - "3.9"
 migration:
-  status: "needs-review"
+  status: "implemented"
   classification:
     suggested: "list"
-    confirmed: null
+    confirmed: "not-in-cst"
   parser:
-    entry: null
-    strategy: "list"
+    entry: "parse_postfix"
+    strategy: "not-in-cst"
     binding_power: null
     associativity: null
     expression_context: null
   syntax:
-    nodes:
-      - "TUPLE_EXPR"
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "COLON"
+      - "NAME"
+      - "NUMBER"
+    follow_tokens:
+      - "RBRACKET"
+      - "COMMA"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
     route: "direct-python-ast"
-    reviewed: false
+    reviewed: true
   tests:
-    valid_fixtures: []
-    invalid_fixtures: []
-    round_trip: false
+    valid_fixtures:
+      - "tests/core/parser/valid/python/expressions/slices.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+    round_trip: true
     precedence: false
-    version_gate: false
+    version_gate: true
   review:
     owner: null
     notes: []

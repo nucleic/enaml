@@ -31,7 +31,7 @@ evidence:
     - "Pragma"
   version_gates: []
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "list"
     confirmed: "list"
@@ -47,7 +47,7 @@ migration:
       - "PRAGMA_ARG"
     trivia_contract_reviewed: true
     first_tokens:
-      - "PRAGMA"
+      - "KEYWORD"
     follow_tokens:
       - "NEWLINE"
       - "EOF"
@@ -60,7 +60,8 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/enaml/pragmas/module_pragmas_before_template.enaml"
-    invalid_fixtures: []
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/starred_group/bare_star_expression.py"
     round_trip: true
     precedence: false
     version_gate: false

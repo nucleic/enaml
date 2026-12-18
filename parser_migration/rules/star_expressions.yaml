@@ -41,11 +41,13 @@ migration:
       - "TUPLE_EXPR"
     trivia_contract_reviewed: true
     first_tokens:
-      - "STARRED_EXPR"
-      - "EXPRESSION"
+      - "STAR"
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
     follow_tokens:
       - "EOF"
-      - "R_PAREN"
+      - "RPAREN"
   recovery:
     sync_tokens: []
     diagnostic: null

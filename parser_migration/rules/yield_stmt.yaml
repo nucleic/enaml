@@ -37,10 +37,10 @@ migration:
     expression_context: null
   syntax:
     nodes:
-      - "EXPR_STMT"
+      - "YIELD_STMT"
     trivia_contract_reviewed: true
     first_tokens:
-      - "YIELD"
+      - "KEYWORD"
     follow_tokens:
       - "NEWLINE"
       - "SEMICOLON"

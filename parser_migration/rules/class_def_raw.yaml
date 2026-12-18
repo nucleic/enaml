@@ -33,7 +33,7 @@ evidence:
   version_gates:
     - "3.12"
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -48,7 +48,7 @@ migration:
       - "CLASS_DEF"
     trivia_contract_reviewed: true
     first_tokens:
-      - "CLASS"
+      - "KEYWORD"
     follow_tokens:
       - "NEWLINE"
       - "EOF"
@@ -61,10 +61,12 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/python/classes/single_base_class.py"
-    invalid_fixtures: []
+      - "tests/core/parser/valid/python/type_params/generic_class_with_local_alias.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/version_gates/python_312/type_parameters/generic_class_before_python_312.py"
     round_trip: true
     precedence: false
-    version_gate: false
+    version_gate: true
   review:
     owner: null
     notes: []

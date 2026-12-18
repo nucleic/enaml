@@ -50,8 +50,11 @@ migration:
       - "PLUS"
       - "MINUS"
     follow_tokens:
-      - "TERM"
-      - "PRIMARY"
+      - "STAR"
+      - "SLASH"
+      - "SLASHSLASH"
+      - "PERCENT"
+      - "MATMUL"
   recovery:
     sync_tokens: []
     diagnostic: null

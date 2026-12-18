@@ -34,34 +34,54 @@ evidence:
     - "MatchValue"
   version_gates: []
 migration:
-  status: "needs-review"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
-    confirmed: null
+    confirmed: "recursive-descent"
   parser:
-    entry: null
+    entry: "parse_expression"
     strategy: "recursive-descent"
     binding_power: null
     associativity: null
     expression_context: null
   syntax:
-    nodes:
-      - "VALUE_PATTERN"
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+      - "KEYWORD"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+      - "STAR"
+      - "PLUS"
+      - "MINUS"
+    follow_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "COMMA"
+      - "COLON"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
     route: "direct-python-ast"
-    reviewed: false
+    reviewed: true
   tests:
-    valid_fixtures: []
-    invalid_fixtures: []
-    round_trip: false
+    valid_fixtures:
+      - "tests/core/parser/valid/python/pattern_matching/capture_scope_syntax.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/version_sensitive/underscore_as_pattern_target.py"
+    round_trip: true
     precedence: false
     version_gate: false
   review:
     owner: null
-    notes: []
+    notes:
+      - "Mechanical ready-rule review; consolidated fixture tracing and shared Rust ownership."

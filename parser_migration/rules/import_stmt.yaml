@@ -41,12 +41,10 @@ migration:
       - "IMPORT_STMT"
     trivia_contract_reviewed: true
     first_tokens:
-      - "IMPORT"
-      - "FROM"
-      - "LAZY"
+      - "KEYWORD"
     follow_tokens:
       - "NEWLINE"
-      - "SEMicolon"
+      - "SEMICOLON"
   recovery:
     sync_tokens: []
     diagnostic: null

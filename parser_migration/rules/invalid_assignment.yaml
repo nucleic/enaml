@@ -33,31 +33,37 @@ evidence:
   ast_references: []
   version_gates: []
 migration:
-  status: "needs-review"
+  status: "implemented"
   classification:
     suggested: "recovery"
-    confirmed: null
+    confirmed: "recovery"
   parser:
-    entry: null
+    entry: "parse_assignment_or_expression"
     strategy: "recovery"
     binding_power: null
     associativity: null
     expression_context: null
   syntax:
     nodes: []
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+    follow_tokens:
+      - "NEWLINE"
+      - "EOF"
   recovery:
-    sync_tokens: []
-    diagnostic: null
+    sync_tokens:
+      - "NEWLINE"
+      - "EOF"
+    diagnostic: "UnexpectedToken"
   pyo3_conversion:
     route: "no-ast"
-    reviewed: false
+    reviewed: true
   tests:
     valid_fixtures: []
-    invalid_fixtures: []
-    round_trip: false
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/assignments/targets/yield_expression_target.py"
+    round_trip: true
     precedence: false
     version_gate: false
   review:

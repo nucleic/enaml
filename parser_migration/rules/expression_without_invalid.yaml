@@ -30,32 +30,39 @@ evidence:
     - "IfExp"
   version_gates: []
 migration:
-  status: "needs-review"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
-    confirmed: null
+    confirmed: "not-in-cst"
   parser:
-    entry: null
-    strategy: "recursive-descent"
+    entry: "parse_expression"
+    strategy: "not-in-cst"
     binding_power: null
     associativity: null
     expression_context: null
   syntax:
-    nodes:
-      - "COND_EXPR"
-    trivia_contract_reviewed: false
-    first_tokens: []
-    follow_tokens: []
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+    follow_tokens:
+      - "EOF"
+      - "COMMA"
   recovery:
     sync_tokens: []
     diagnostic: null
   pyo3_conversion:
-    route: "direct-python-ast"
-    reviewed: false
+    route: "no-ast"
+    reviewed: true
   tests:
-    valid_fixtures: []
-    invalid_fixtures: []
-    round_trip: false
+    valid_fixtures:
+      - "tests/core/parser/valid/python/expressions/binary_operators.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/general/assignment_expression_in_tuple.py"
+    round_trip: true
     precedence: false
     version_gate: false
   review:

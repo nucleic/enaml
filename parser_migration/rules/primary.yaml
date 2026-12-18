@@ -55,7 +55,12 @@ migration:
       - "INDEX_EXPR"
     trivia_contract_reviewed: true
     first_tokens:
-      - "ATOM"
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+      - "TRUE"
+      - "FALSE"
+      - "NONE"
       - "LPAREN"
       - "DOT"
       - "LBRACKET"
@@ -63,7 +68,8 @@ migration:
       - "DOT"
       - "LPAREN"
       - "LBRACKET"
-      - "BINARY_OPERATOR"
+      - "PLUS"
+      - "MINUS"
   recovery:
     sync_tokens: []
     diagnostic: null
@@ -74,6 +80,7 @@ migration:
     valid_fixtures:
       - "tests/core/parser/valid/python/call.py"
       - "tests/core/parser/valid/python/expressions/slices.py"
+      - "tests/core/parser/valid/python/assignment/assignment_targets.py"
     invalid_fixtures:
       - "tests/core/parser/invalid/python/expressions/malformed/missing_comma_after_first_expression.py"
     round_trip: true

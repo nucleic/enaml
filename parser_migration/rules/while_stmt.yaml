@@ -30,7 +30,7 @@ evidence:
     - "While"
   version_gates: []
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -45,7 +45,7 @@ migration:
       - "WHILE_STMT"
     trivia_contract_reviewed: true
     first_tokens:
-      - "WHILE"
+      - "KEYWORD"
     follow_tokens:
       - "NEWLINE"
       - "EOF"
@@ -58,7 +58,8 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/python/statements/while_statement.py"
-    invalid_fixtures: []
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/indentation/while_missing_indented_block.py"
     round_trip: true
     precedence: false
     version_gate: false

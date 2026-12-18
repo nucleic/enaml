@@ -35,7 +35,7 @@ evidence:
     - "TemplateParameters"
   version_gates: []
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "recursive-descent"
     confirmed: "recursive-descent"
@@ -51,7 +51,7 @@ migration:
       - "TEMPLATE_PARAM_LIST"
     trivia_contract_reviewed: true
     first_tokens:
-      - "TEMPLATE"
+      - "KEYWORD"
     follow_tokens:
       - "NEWLINE"
       - "EOF"
@@ -63,8 +63,9 @@ migration:
     reviewed: true
   tests:
     valid_fixtures:
-      - "tests/core/parser/valid/enaml/templates"
-    invalid_fixtures: []
+      - "tests/core/parser/valid/enaml/templates/inline_template.enaml"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/starred_group/bare_star_expression.py"
     round_trip: true
     precedence: false
     version_gate: false

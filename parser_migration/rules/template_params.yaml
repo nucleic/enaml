@@ -27,7 +27,7 @@ evidence:
     - "TemplateParameters"
   version_gates: []
 migration:
-  status: "confirmed"
+  status: "implemented"
   classification:
     suggested: "list"
     confirmed: "list"
@@ -55,7 +55,8 @@ migration:
   tests:
     valid_fixtures:
       - "tests/core/parser/valid/enaml/templates/default_parameter.enaml"
-    invalid_fixtures: []
+    invalid_fixtures:
+      - "tests/core/parser/invalid/enaml/templates/template_malformed_parameter.enaml"
     round_trip: true
     precedence: false
     version_gate: false

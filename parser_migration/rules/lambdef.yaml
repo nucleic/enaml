@@ -43,11 +43,11 @@ migration:
       - "LAMBDA_EXPR"
     trivia_contract_reviewed: true
     first_tokens:
-      - "LAMBDA"
+      - "KEYWORD"
     follow_tokens:
       - "EOF"
       - "COMMA"
-      - "R_PAREN"
+      - "RPAREN"
   recovery:
     sync_tokens: []
     diagnostic: null
@@ -59,7 +59,7 @@ migration:
       - "tests/core/parser/valid/python/lambdas.py"
       - "tests/core/parser/test_valid_files.py"
     invalid_fixtures:
-      - "tests/core/parser/invalid/python/parameters/lambda"
+      - "tests/core/parser/invalid/python/parameters/lambda/parameter_after_default.py"
     round_trip: true
     precedence: true
     version_gate: false

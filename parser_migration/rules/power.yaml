@@ -46,8 +46,7 @@ migration:
     first_tokens:
       - "STARSTAR"
     follow_tokens:
-      - "FACTOR"
-      - "PRIMARY"
+      - "STAR"
   recovery:
     sync_tokens: []
     diagnostic: null

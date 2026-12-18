@@ -63,8 +63,8 @@ migration:
       - "PERCENT"
       - "MATMUL"
     follow_tokens:
-      - "FACTOR"
-      - "PRIMARY"
+      - "PLUS"
+      - "MINUS"
   recovery:
     sync_tokens: []
     diagnostic: null
@@ -78,7 +78,7 @@ migration:
       - "tests/core/parser/invalid/python/expressions/malformed/missing_comma_after_first_expression.py"
     round_trip: true
     precedence: true
-    version_gate: false
+    version_gate: true
   review:
     owner: null
     notes: []
