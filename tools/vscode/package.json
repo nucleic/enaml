@@ -94,7 +94,6 @@
     "test:extension-host": "node tests/run_extension_host.js"
   },
   "devDependencies": {
-    "@vscode/test-electron": "^2.5.2",
-    "mocha": "^11.7.5"
+    "@vscode/test-electron": "^2.5.2"
   }
 }
