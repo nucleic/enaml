@@ -1,0 +1,5 @@
+enamldef MainWindow(Window):
+    attr title: str
+    Label:
+        text :=
+    HGroup:

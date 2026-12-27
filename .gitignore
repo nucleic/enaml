@@ -30,3 +30,5 @@ parsetab*.py
 version.py
 
 /target
+/tools/vscode/.vscode-test
+/tools/vscode/node_modules

@@ -1,0 +1,4 @@
+enamldef MainWindow(Window):
+    attr title: str
+    Label: label_id:
+        text << title

@@ -1,0 +1,138 @@
+{
+  "name": "enaml",
+  "displayName": "Enaml",
+  "description": "VS Code support for Enaml source files",
+  "version": "0.0.1",
+  "publisher": "nucleic",
+  "license": "BSD-3-Clause",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:enaml"
+  ],
+  "main": "./extension.js",
+  "dependencies": {
+    "vscode-languageclient": "^9.0.0",
+    "vscode-languageserver-protocol": "^3.18.7"
+  },
+  "contributes": {
+    "configuration": {
+      "title": "Enaml",
+      "properties": {
+        "enaml-lsp.path": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the enaml-lsp executable. An empty value uses the bundled executable or PATH."
+        },
+        "enaml-lsp.trace": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "messages",
+          "description": "Controls Enaml LSP trace output."
+        },
+        "enaml-lsp.extraEnvironment": {
+          "type": "object",
+          "default": {},
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Additional environment variables passed to enaml-lsp."
+        },
+        "enaml-lsp.diagnosticsMode": {
+          "type": "string",
+          "enum": [
+            "normal",
+            "strict"
+          ],
+          "default": "normal",
+          "description": "Controls optional conservative dynamic-name hints."
+        },
+        "enaml-lsp.inlayHints": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable static type and parent-provider inlay hints."
+        },
+        "enaml-lsp.typeInlayHints": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable static type inlay hints independently."
+        },
+        "enaml-lsp.parentProviderHints": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable ancestor-provider inlay hints independently."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "enaml-lsp.restart",
+        "title": "Enaml: Restart Language Server"
+      },
+      {
+        "command": "enaml-lsp.openLog",
+        "title": "Enaml: Open Language Server Log"
+      }
+    ],
+    "languages": [
+      {
+        "id": "enaml",
+        "aliases": [
+          "Enaml",
+          "enaml"
+        ],
+        "extensions": [
+          ".enaml"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "enaml",
+        "scopeName": "source.enaml",
+        "path": "./syntaxes/enaml.tmLanguage.json"
+      }
+    ],
+    "semanticTokenScopes": [
+      {
+        "language": "enaml",
+        "scopes": {
+          "enamlKeyword": ["keyword.control.enaml"],
+          "pythonKeyword": ["keyword.control.python.enaml"],
+          "componentClass": ["entity.name.type.class.enaml"],
+          "childIdentifier": ["entity.name.tag.child.id.enaml"],
+          "attributeDeclaration": ["variable.other.member.declaration.enaml"],
+          "attributeUse": ["variable.other.member.enaml"],
+          "event": ["variable.other.event.enaml"],
+          "alias": ["variable.other.alias.enaml"],
+          "template": ["entity.name.function.enaml"],
+          "declarativeFunction": ["entity.name.function.enaml"],
+          "bindingOperator": ["keyword.operator.binding.enaml"],
+          "ancestorProvided": ["variable.other.member.enaml"],
+          "ancestorRequirement": ["variable.other.dynamic.enaml"],
+          "unknownDynamic": ["variable.other.dynamic.enaml"],
+          "unresolvedName": ["variable.other.enaml"],
+          "ambiguousRequirement": ["variable.other.dynamic.enaml"],
+          "implicitSelf": ["variable.language.self.enaml"]
+        }
+      }
+    ]
+  },
+  "scripts": {
+    "test": "python -m pytest tests",
+    "test:launcher": "node tests/launcher.test.js && node tests/lifecycle.test.js",
+    "test:extension-host": "node tests/run_extension_host.js"
+  },
+  "devDependencies": {
+    "@vscode/test-electron": "^2.5.2"
+  }
+}

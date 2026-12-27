@@ -1,0 +1,20 @@
+[package]
+name = "enaml-lsp"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+enaml-lexer = { path = "../enaml-lexer" }
+enaml-parser = { path = "../enaml-parser" }
+enaml-syntax = { path = "../enaml-syntax" }
+enaml-source = { path = "../enaml-source" }
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+rowan = "0.16.1"
+tower-lsp = "0.20.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "sync", "time"] }
+tower = "0.4.13"
+url = "2"
+futures = "0.3"
+salsa = "0.29.0"
