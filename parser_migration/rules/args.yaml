@@ -1,0 +1,90 @@
+schema_version: 1
+peg:
+  rule: "args"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1630
+  end_line: 1640
+  ownership: "python"
+  return_type: "Tuple[list, list]"
+  memoized: false
+  body_sha256: "3f2bceace307350060e59175c2592ded400cf03923d2cfbb285ea484fac72a94"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 2
+  left_recursive: false
+  references:
+    - "assignment_expression"
+    - "expression"
+    - "kwargs"
+    - "starred_expression"
+  literals:
+    - ","
+    - ":="
+    - "="
+  soft_keywords: []
+  ast_targets: []
+  ast_references:
+    - "Starred"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "list"
+    confirmed: "list"
+  parser:
+    entry: "parse_expression"
+    strategy: "list"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+      - "KEYWORD"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+    follow_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "COMMA"
+      - "COLON"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/classes/single_base_class.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+    invalid_evidence:
+      mode: "rust-owner"
+      rust_owner: "parse_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+      diagnostics:
+        - "MissingToken"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes:
+      - "Low/medium first-pass review: concrete PEG trace and existing Rust owner."

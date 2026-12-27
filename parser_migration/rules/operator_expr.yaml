@@ -1,0 +1,84 @@
+schema_version: 1
+peg:
+  rule: "operator_expr"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 183
+  end_line: 219
+  ownership: "enaml"
+  return_type: null
+  memoized: false
+  body_sha256: "d56d4ead43e5149e62356543b1f7840d935f71669e7c76794e71c8cd42e99c8c"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 4
+  left_recursive: false
+  references:
+    - "block"
+    - "py_expr"
+  literals:
+    - ":"
+    - ":="
+    - "<<"
+    - "="
+    - ">>"
+  soft_keywords: []
+  ast_targets:
+    - "OperatorExpr"
+  ast_references:
+    - "OperatorExpr"
+    - "body"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_operator_expr"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "OPERATOR_EXPR"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "EQUAL"
+      - "LSHIFT"
+      - "RSHIFT"
+      - "WALRUS"
+      - "COLONCOLON"
+      - "ARROW"
+    follow_tokens:
+      - "NEWLINE"
+      - "DEDENT"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/enaml/operators/assignment.enaml"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/enaml/blocks/child_missing_indented_block.enaml"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "enamldef"
+      owner_rule: "enamldef"
+      fixtures:
+        - "tests/core/parser/invalid/enaml/blocks/child_missing_indented_block.enaml"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

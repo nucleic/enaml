@@ -1,0 +1,75 @@
+schema_version: 1
+peg:
+  rule: "import_stmt"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 580
+  end_line: 587
+  ownership: "python"
+  return_type: "ast.Import"
+  memoized: false
+  body_sha256: "65a1c5fa31c2cb8a5e59b58991acadb7515d21c17e61b7431c3157710ed64bd3"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 3
+  left_recursive: false
+  references:
+    - "import_from"
+    - "import_name"
+    - "invalid_import"
+  literals: []
+  soft_keywords: []
+  ast_targets: []
+  ast_references:
+    - "Import"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_import_stmt"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "IMPORT_STMT"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "KEYWORD"
+    follow_tokens:
+      - "NEWLINE"
+      - "SEMICOLON"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/enaml/events/imports.enaml"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_evidence:
+      mode: "rust-owner"
+      rust_owner: "parse_import_stmt"
+      owner_rule: "invalid_try_stmt"
+      fixtures:
+        - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+      diagnostics:
+        - "MissingToken"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

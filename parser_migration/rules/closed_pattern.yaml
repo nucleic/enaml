@@ -1,0 +1,90 @@
+schema_version: 1
+peg:
+  rule: "closed_pattern"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 967
+  end_line: 977
+  ownership: "python"
+  return_type: null
+  memoized: false
+  body_sha256: "83316a9c662d0b366f002bb7ea1fce76ce654bbc4817ff88b977460eac2ccd02"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 8
+  left_recursive: false
+  references:
+    - "capture_pattern"
+    - "class_pattern"
+    - "group_pattern"
+    - "literal_pattern"
+    - "mapping_pattern"
+    - "sequence_pattern"
+    - "value_pattern"
+    - "wildcard_pattern"
+  literals: []
+  soft_keywords: []
+  ast_targets: []
+  ast_references: []
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_match_stmt"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+      - "KEYWORD"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+    follow_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "COMMA"
+      - "COLON"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/pattern_matching/capture_scope_syntax.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/version_sensitive/underscore_as_pattern_target.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_as_pattern"
+      owner_rule: "invalid_as_pattern"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/version_sensitive/underscore_as_pattern_target.py"
+    valid_evidence:
+      mode: "direct"
+      fixtures:
+        - "tests/core/parser/valid/python/pattern_matching/capture_scope_syntax.py"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes:
+      - "Low/medium cycle pass: shared Rust owner and concrete traced fixture."

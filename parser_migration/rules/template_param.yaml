@@ -1,0 +1,82 @@
+schema_version: 1
+peg:
+  rule: "template_param"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 353
+  end_line: 377
+  ownership: "enaml"
+  return_type: null
+  memoized: false
+  body_sha256: "d4cd8f66e48d91cabc255290a4a94d8d242f51dc6c662fb80f6986ef5b3b49ab"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 3
+  left_recursive: false
+  references:
+    - "expression"
+  literals:
+    - ":"
+    - "="
+  soft_keywords: []
+  ast_targets:
+    - "Expression"
+    - "KeywordParameter"
+    - "PositionalParameter"
+    - "PythonExpression"
+  ast_references:
+    - "Expression"
+    - "KeywordParameter"
+    - "PositionalParameter"
+    - "PythonExpression"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_template"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "TEMPLATE_PARAM"
+      - "TEMPLATE_PARAM_LIST"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "STAR"
+    follow_tokens:
+      - "COMMA"
+      - "RPAREN"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/enaml/templates/inline_template.enaml"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/enaml/blocks/template_missing_indented_block.enaml"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "template"
+      owner_rule: "template"
+      fixtures:
+        - "tests/core/parser/invalid/enaml/blocks/template_missing_indented_block.enaml"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

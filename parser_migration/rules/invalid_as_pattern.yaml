@@ -1,0 +1,91 @@
+schema_version: 1
+peg:
+  rule: "invalid_as_pattern"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 2175
+  end_line: 2184
+  ownership: "python-recovery"
+  return_type: "NoReturn"
+  memoized: false
+  body_sha256: "17c4402c039c5e0a1998f78f959f648b29ce7c40aee9140059731f87ed84c8e9"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 2
+  left_recursive: false
+  references:
+    - "expression"
+    - "or_pattern"
+  literals:
+    - "_"
+    - "as"
+  soft_keywords:
+    - "_"
+  ast_targets: []
+  ast_references: []
+  version_gates:
+    - "3.14"
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recovery"
+    confirmed: "recovery"
+  parser:
+    entry: "parse_match_stmt"
+    strategy: "recovery"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "KEYWORD"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+      - "STAR"
+      - "STARSTAR"
+    follow_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "DEDENT"
+      - "COMMA"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+  recovery:
+    sync_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "DEDENT"
+      - "COMMA"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+    diagnostic: "UnexpectedToken"
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures: []
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/pattern_matching/patterns/underscore_as_capture_target.py"
+      - "tests/core/parser/invalid/python/pattern_matching/patterns/expression_as_capture_target.py"
+      - "tests/core/parser/invalid/python/expressions/version_sensitive/underscore_as_pattern_target.py"
+    invalid_evidence:
+      mode: "direct"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_as_pattern"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes:
+      - "Recovery pass: underscore and expression-as-capture fixtures pass the Rust and legacy parsers."
+      - "Rust pattern recovery is owned by parse_match_stmt; the rule is retained as a recovery mapping."

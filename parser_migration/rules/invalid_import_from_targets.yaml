@@ -1,0 +1,67 @@
+schema_version: 1
+peg:
+  rule: "invalid_import_from_targets"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 2068
+  end_line: 2072
+  ownership: "python-recovery"
+  return_type: "NoReturn"
+  memoized: false
+  body_sha256: "e692ede4633d87403f0800e26def917909382a0b1ce751e6218bc825881566f9"
+  previous_body_sha256: "3ca41f58fda022752b71075e0dd7e587ab6316a8d1b1c0243f847b5f0a15592b"
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 1
+  left_recursive: false
+  references:
+    - "import_from_as_names"
+  literals:
+    - ","
+  soft_keywords: []
+  ast_targets: []
+  ast_references: []
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recovery"
+    confirmed: "recovery"
+  parser:
+    entry: "parse_import_stmt"
+    strategy: "recovery"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "COMMA"
+    follow_tokens:
+      - "NEWLINE"
+      - "EOF"
+  recovery:
+    sync_tokens:
+      - "NEWLINE"
+      - "EOF"
+    diagnostic: "UnexpectedToken"
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures: []
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/imports/from_import/trailing_comma.py"
+    invalid_evidence:
+      mode: "direct"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_import_from_targets"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

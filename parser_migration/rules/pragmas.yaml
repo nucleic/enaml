@@ -1,0 +1,72 @@
+schema_version: 1
+peg:
+  rule: "pragmas"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 84
+  end_line: 85
+  ownership: "enaml"
+  return_type: "List[enaml_ast.Pragma]"
+  memoized: false
+  body_sha256: "78c4af0cf80ffe0cc1aa645f155a2d733aeb0fb30ebb48114f8432173417c7f2"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 1
+  left_recursive: false
+  references:
+    - "pragma"
+  literals: []
+  soft_keywords: []
+  ast_targets: []
+  ast_references:
+    - "Pragma"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "list"
+    confirmed: "list"
+  parser:
+    entry: "parse_pragma"
+    strategy: "list"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "PRAGMA"
+      - "PRAGMA_ARG"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "KEYWORD"
+    follow_tokens:
+      - "NEWLINE"
+      - "EOF"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/enaml/pragmas/module_pragmas_before_template.enaml"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/enaml/blocks/enamldef_missing_indented_block.enaml"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "enamldef"
+      owner_rule: "enamldef"
+      fixtures:
+        - "tests/core/parser/invalid/enaml/blocks/enamldef_missing_indented_block.enaml"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

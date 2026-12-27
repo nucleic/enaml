@@ -1,0 +1,104 @@
+schema_version: 1
+peg:
+  rule: "invalid_comprehension"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1916
+  end_line: 1931
+  ownership: "python-recovery"
+  return_type: "NoReturn"
+  memoized: false
+  body_sha256: "40918475d791e211a62ca5d9037b27d0039b6f66dcd598b499006bb6bff5416f"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 3
+  left_recursive: false
+  references:
+    - "for_if_clauses"
+    - "star_named_expression"
+    - "star_named_expressions"
+    - "starred_expression"
+  literals:
+    - "("
+    - ","
+    - "["
+    - "{"
+  soft_keywords: []
+  ast_targets: []
+  ast_references: []
+  version_gates:
+    - "3.15"
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recovery"
+    confirmed: "recovery"
+  parser:
+    entry: "parse_expression"
+    strategy: "recovery"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "KEYWORD"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+      - "STAR"
+      - "STARSTAR"
+    follow_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "DEDENT"
+      - "COMMA"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+  recovery:
+    sync_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "DEDENT"
+      - "COMMA"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+    diagnostic: "UnexpectedToken"
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures: []
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/comprehensions/pre_315/list_star_unpacking.py"
+      - "tests/core/parser/invalid/python/comprehensions/pre_315/set_star_unpacking.py"
+      - "tests/core/parser/invalid/python/comprehensions/pre_315/generator_star_unpacking.py"
+      - "tests/core/parser/invalid/python/comprehensions/grammar/missing_target_parentheses.py"
+      - "tests/core/parser/invalid/python/comprehensions/grammar/empty_comprehension_target.py"
+      - "tests/core/parser/invalid/python/version_gates/python_315/comprehension_unpacking/starred_generator_comprehension_before_python_315.py"
+    invalid_evidence:
+      mode: "direct"
+      fixtures:
+        - "tests/core/parser/invalid/python/comprehensions/pre_315/list_star_unpacking.py"
+        - "tests/core/parser/invalid/python/comprehensions/pre_315/set_star_unpacking.py"
+        - "tests/core/parser/invalid/python/comprehensions/pre_315/generator_star_unpacking.py"
+        - "tests/core/parser/invalid/python/comprehensions/grammar/missing_target_parentheses.py"
+        - "tests/core/parser/invalid/python/comprehensions/grammar/empty_comprehension_target.py"
+        - "tests/core/parser/invalid/python/version_gates/python_315/comprehension_unpacking/starred_generator_comprehension_before_python_315.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_comprehension"
+    round_trip: true
+    precedence: false
+    version_gate: true
+  review:
+    owner: null
+    notes:
+      - "Recovery pass: starred-comprehension and missing-parentheses fixtures pass exact Rust/Python diagnostics."
+      - "Rust comprehension recovery is owned by parse_expression/parse_bracket/parse_braced."

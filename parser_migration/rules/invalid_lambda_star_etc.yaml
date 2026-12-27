@@ -1,0 +1,78 @@
+schema_version: 1
+peg:
+  rule: "invalid_lambda_star_etc"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 2015
+  end_line: 2024
+  ownership: "python-recovery"
+  return_type: "NoReturn"
+  memoized: false
+  body_sha256: "d4d74798c6bb4dcef92df1c0a9cbef045785876018be9402c483f085be8d0a4b"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 3
+  left_recursive: false
+  references:
+    - "lambda_param"
+    - "lambda_param_maybe_default"
+    - "lambda_param_no_default"
+  literals:
+    - "*"
+    - "**"
+    - ","
+    - ":"
+    - "="
+  soft_keywords: []
+  ast_targets: []
+  ast_references: []
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recovery"
+    confirmed: "recovery"
+  parser:
+    entry: "parse_expression"
+    strategy: "recovery"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "STAR"
+      - "STARSTAR"
+    follow_tokens:
+      - "COLON"
+      - "COMMA"
+      - "EOF"
+  recovery:
+    sync_tokens:
+      - "COLON"
+      - "COMMA"
+      - "EOF"
+    diagnostic: "UnexpectedToken"
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures: []
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/parameters/bare_star/lambda_bare_star_after_positional_parameter.py"
+    invalid_evidence:
+      mode: "direct"
+      fixtures:
+        - "tests/core/parser/invalid/python/parameters/bare_star/lambda_bare_star_after_positional_parameter.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_lambda_star_etc"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

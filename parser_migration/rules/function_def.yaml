@@ -1,0 +1,86 @@
+schema_version: 1
+peg:
+  rule: "function_def"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 691
+  end_line: 694
+  ownership: "python"
+  return_type: "Union[ast.FunctionDef, ast.AsyncFunctionDef]"
+  memoized: false
+  body_sha256: "bb2a4b42869a36159c38e1c2b089ca9c30d778dda7d97f93b0d114f9322d17d6"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 2
+  left_recursive: false
+  references:
+    - "decorators"
+    - "function_def_raw"
+  literals: []
+  soft_keywords: []
+  ast_targets: []
+  ast_references:
+    - "AsyncFunctionDef"
+    - "FunctionDef"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_function_def"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+      - "KEYWORD"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+    follow_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "COMMA"
+      - "COLON"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/simple_decorators/name_decorator.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+    invalid_evidence:
+      mode: "rust-owner"
+      rust_owner: "parse_function_def"
+      owner_rule: "invalid_try_stmt"
+      fixtures:
+        - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+      diagnostics:
+        - "MissingToken"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes:
+      - "Low/medium first-pass review: concrete PEG trace and existing Rust owner."

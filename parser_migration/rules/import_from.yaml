@@ -1,0 +1,78 @@
+schema_version: 1
+peg:
+  rule: "import_from"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 597
+  end_line: 614
+  ownership: "python"
+  return_type: "ast.ImportFrom"
+  memoized: false
+  body_sha256: "3c51e1086a9e5a04917cb4a1e4df0d28e3fac17f46bcc1f05ad40f9593653ff8"
+  previous_body_sha256: "d51e3ed3b163cf2d970ae4c634d68db6e14ef2dd0b005561ab3152736d087dba"
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 3
+  left_recursive: false
+  references:
+    - "dotted_name"
+    - "import_from_targets"
+    - "invalid_import_from"
+  literals:
+    - "."
+    - "..."
+    - "from"
+    - "import"
+    - "lazy"
+  soft_keywords:
+    - "lazy"
+  ast_targets:
+    - "ImportFrom"
+  ast_references:
+    - "ImportFrom"
+  version_gates:
+    - "3.15"
+migration:
+  status: "needs-rereview"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_import_stmt"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "IMPORT_STMT"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "KEYWORD"
+    follow_tokens:
+      - "NEWLINE"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/enaml/events/imports.enaml"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_evidence:
+      mode: "direct"
+      fixtures:
+        - "tests/core/parser/invalid/python/version_gates/python_315/lazy_imports/lazy_from_import_before_python_315.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/version_gates/python_315/lazy_imports/lazy_from_import_before_python_315.py"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: false
+    version_gate: true
+  review:
+    owner: null
+    notes: []

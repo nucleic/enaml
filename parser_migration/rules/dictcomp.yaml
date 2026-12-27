@@ -1,0 +1,79 @@
+schema_version: 1
+peg:
+  rule: "dictcomp"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1614
+  end_line: 1625
+  ownership: "python"
+  return_type: "ast.DictComp"
+  memoized: false
+  body_sha256: "d00498bc893ae29316078d213ee8c63ab051c00d7ad4908ba201b9ca2c2b3c2b"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 3
+  left_recursive: false
+  references:
+    - "bitwise_or"
+    - "for_if_clauses"
+    - "invalid_dict_comprehension"
+    - "kvpair"
+  literals:
+    - "**"
+    - "{"
+    - "}"
+  soft_keywords: []
+  ast_targets:
+    - "DictComp"
+  ast_references:
+    - "DictComp"
+  version_gates:
+    - "3.15"
+migration:
+  status: "implemented"
+  classification:
+    suggested: "pratt-special"
+    confirmed: "pratt-special"
+  parser:
+    entry: "parse_braced"
+    strategy: "pratt-special"
+    binding_power: 17
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "DICT_COMP"
+      - "FOR_IF_CLAUSE"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "LBRACE"
+    follow_tokens:
+      - "RBRACE"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/comprehensions/set_and_dict_comprehensions.py"
+      - "tests/core/parser/test_valid_files.py"
+    valid_evidence:
+      mode: "direct"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_missing_colon.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_missing_colon.py"
+    round_trip: true
+    precedence: true
+    version_gate: false
+  review:
+    owner: null
+    notes: []

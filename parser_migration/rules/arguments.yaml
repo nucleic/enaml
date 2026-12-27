@@ -1,0 +1,86 @@
+schema_version: 1
+peg:
+  rule: "arguments"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1626
+  end_line: 1629
+  ownership: "python"
+  return_type: "Tuple[list, list]"
+  memoized: true
+  body_sha256: "38542741fbc3e6e2d36412d2bc1cf589185ea3ec4e49f0c2567f51388db2ab8a"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 2
+  left_recursive: false
+  references:
+    - "args"
+    - "invalid_arguments"
+  literals:
+    - ")"
+    - ","
+  soft_keywords: []
+  ast_targets: []
+  ast_references: []
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "list"
+    confirmed: "list"
+  parser:
+    entry: "parse_expression"
+    strategy: "list"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+      - "KEYWORD"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+    follow_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "COMMA"
+      - "COLON"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/classes/single_base_class.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+    invalid_evidence:
+      mode: "rust-owner"
+      rust_owner: "parse_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+      diagnostics:
+        - "MissingToken"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes:
+      - "Low/medium first-pass review: concrete PEG trace and existing Rust owner."

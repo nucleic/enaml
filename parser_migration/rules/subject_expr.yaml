@@ -1,0 +1,89 @@
+schema_version: 1
+peg:
+  rule: "subject_expr"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 932
+  end_line: 937
+  ownership: "python"
+  return_type: null
+  memoized: false
+  body_sha256: "245b9648ef0ea5dbcd2a028900b0afdc795e0e6930322220b729bde00d11b26d"
+  previous_body_sha256: "a7f0c65dc88abfcabc3584b527be3c886e7868717ed479dc8978fb5386c1a79f"
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 2
+  left_recursive: false
+  references:
+    - "named_expression"
+    - "star_named_expression"
+    - "star_named_expressions"
+  literals:
+    - ","
+  soft_keywords: []
+  ast_targets:
+    - "Tuple"
+  ast_references:
+    - "Tuple"
+  version_gates: []
+migration:
+  status: "needs-rereview"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_match_stmt"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "SUBJECT_EXPR"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+      - "KEYWORD"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+    follow_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "COMMA"
+      - "COLON"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/pattern_matching/capture_scope_syntax.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/pattern_matching/match_statement/missing_colon.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_match_stmt"
+      owner_rule: "invalid_match_stmt"
+      fixtures:
+        - "tests/core/parser/invalid/python/pattern_matching/match_statement/missing_colon.py"
+    valid_evidence:
+      mode: "direct"
+      fixtures:
+        - "tests/core/parser/valid/python/pattern_matching/capture_scope_syntax.py"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes:
+      - "Low/medium first-pass review: concrete PEG trace and existing Rust owner."

@@ -1,0 +1,79 @@
+schema_version: 1
+peg:
+  rule: "expression_without_invalid"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1823
+  end_line: 1828
+  ownership: "python"
+  return_type: "ast.AST"
+  memoized: false
+  body_sha256: "87547a24dc8622b18f4c9d4e8f1515f0a565dc7d8ddc900cdf44972c130d5598"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 3
+  left_recursive: false
+  references:
+    - "disjunction"
+    - "expression"
+    - "lambdef"
+  literals:
+    - "else"
+    - "if"
+  soft_keywords: []
+  ast_targets:
+    - "IfExp"
+  ast_references:
+    - "AST"
+    - "IfExp"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "not-in-cst"
+  parser:
+    entry: "parse_expression"
+    strategy: "not-in-cst"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+    follow_tokens:
+      - "EOF"
+      - "COMMA"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/expressions/binary_operators.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "expression_without_invalid"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

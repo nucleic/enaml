@@ -1,0 +1,72 @@
+schema_version: 1
+peg:
+  rule: "fstring_full_format_spec"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1501
+  end_line: 1507
+  ownership: "python"
+  return_type: null
+  memoized: false
+  body_sha256: "07bd83425ccbe63b1d54bdbd168aa5864ccf3346bc70eec8151f593fdd044465"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 1
+  left_recursive: false
+  references:
+    - "fstring_format_spec"
+  literals:
+    - ":"
+  soft_keywords: []
+  ast_targets:
+    - "JoinedStr"
+  ast_references:
+    - "JoinedStr"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "not-in-cst"
+  parser:
+    entry: "parse_formatted_string"
+    strategy: "not-in-cst"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "COLON"
+    follow_tokens:
+      - "RBRACE"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/fstrings/simple_replacement.py"
+      - "tests/core/parser/test_valid_files.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "fstring_full_format_spec"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/fstrings/diagnostics/invalid_assignment_expression.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_replacement_field"
+      owner_rule: "invalid_replacement_field"
+      fixtures:
+        - "tests/core/parser/invalid/python/fstrings/diagnostics/invalid_assignment_expression.py"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

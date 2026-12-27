@@ -1,0 +1,126 @@
+schema_version: 1
+peg:
+  rule: "atom"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1406
+  end_line: 1417
+  ownership: "python"
+  return_type: null
+  memoized: false
+  body_sha256: "5deeb15305f95a469866f0335877a672e38d7a5ddfcda5fe592650658eacfaea"
+  previous_body_sha256: "0f291b478b9b869395ea22940a1daffed63ae3b54d2b5abb25ec569948a8ec08"
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 10
+  left_recursive: false
+  references:
+    - "dict"
+    - "dictcomp"
+    - "genexp"
+    - "group"
+    - "list"
+    - "listcomp"
+    - "set"
+    - "setcomp"
+    - "strings"
+    - "tuple"
+  literals:
+    - "("
+    - "..."
+    - "False"
+    - "None"
+    - "True"
+    - "["
+    - "{"
+  soft_keywords: []
+  ast_targets:
+    - "Constant"
+    - "Name"
+    - "literal_eval"
+  ast_references:
+    - "Constant"
+    - "Name"
+    - "literal_eval"
+  version_gates: []
+migration:
+  status: "needs-rereview"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_primary"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: "python-expression"
+  syntax:
+    nodes:
+      - "NAME_EXPR"
+      - "LITERAL_EXPR"
+      - "STRING_EXPR"
+      - "GROUP_EXPR"
+      - "TUPLE_EXPR"
+      - "LIST_EXPR"
+      - "DICT_EXPR"
+      - "SET_EXPR"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+      - "ELLIPSIS"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+      - "TRUE"
+      - "FALSE"
+      - "NONE"
+    follow_tokens:
+      - "DOT"
+      - "LBRACKET"
+      - "LPAREN"
+      - "PLUS"
+      - "MINUS"
+      - "STAR"
+      - "SLASH"
+      - "SLASHSLASH"
+      - "PERCENT"
+      - "MATMUL"
+      - "LSHIFT"
+      - "RSHIFT"
+      - "AMP"
+      - "PIPE"
+      - "CARET"
+      - "COMMA"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/expressions/binary_operators.py"
+      - "tests/core/parser/test_valid_files.py"
+      - "tests/core/parser/valid/python/expressions/grouping_and_yield.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: true
+    version_gate: false
+  review:
+    owner: null
+    notes: []

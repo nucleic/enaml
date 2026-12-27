@@ -1,0 +1,86 @@
+schema_version: 1
+peg:
+  rule: "function_def_raw"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 695
+  end_line: 732
+  ownership: "python"
+  return_type: "Union[ast.FunctionDef, ast.AsyncFunctionDef]"
+  memoized: false
+  body_sha256: "777226bbf1ab2e02a55231bd1a15549663b827fedbe4c0ca7f364df1caf1c9fc"
+  previous_body_sha256: "c74c6c0f3c6dd972a23cc620c193ab52c50677a45e4628c85599e87de87aa8bf"
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 3
+  left_recursive: false
+  references:
+    - "block"
+    - "expression"
+    - "func_type_comment"
+    - "invalid_def_raw"
+    - "params"
+    - "type_params"
+  literals:
+    - "("
+    - ")"
+    - "->"
+    - ":"
+    - "async"
+    - "def"
+  soft_keywords: []
+  ast_targets:
+    - "AsyncFunctionDef"
+    - "FunctionDef"
+  ast_references:
+    - "AsyncFunctionDef"
+    - "FunctionDef"
+  version_gates:
+    - "3.12"
+migration:
+  status: "needs-rereview"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_function_def"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "ASYNC_FUNCTION_DEF"
+      - "FUNCTION_DEF"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "KEYWORD"
+    follow_tokens:
+      - "NEWLINE"
+      - "EOF"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/function_def/basic_and_annotations.py"
+      - "tests/core/parser/test_valid_files.py"
+      - "tests/core/parser/valid/python/function_def/async_basic_and_annotations.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/parameters/function/missing_colon.py"
+    invalid_evidence:
+      mode: "direct"
+      fixtures:
+        - "tests/core/parser/invalid/python/parameters/function/missing_colon.py"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

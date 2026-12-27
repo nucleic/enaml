@@ -1,0 +1,88 @@
+schema_version: 1
+peg:
+  rule: "with_stmt"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 846
+  end_line: 861
+  ownership: "python"
+  return_type: "Union[ast.With, ast.AsyncWith]"
+  memoized: false
+  body_sha256: "b2ebeb585916d6e7ff3291d02913e8620932ba6d0993887df0a0f520a6b165d1"
+  previous_body_sha256: "b798241102b2dde0ddaca782d634dd168e2a80fc42aa65b414fc4d22ca64682b"
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 6
+  left_recursive: false
+  references:
+    - "block"
+    - "invalid_with_stmt"
+    - "invalid_with_stmt_indent"
+    - "with_item"
+  literals:
+    - "("
+    - ")"
+    - ","
+    - ":"
+    - "async"
+    - "with"
+  soft_keywords: []
+  ast_targets:
+    - "AsyncWith"
+    - "With"
+  ast_references:
+    - "AsyncWith"
+    - "With"
+  version_gates: []
+migration:
+  status: "needs-rereview"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_with_stmt"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "ASYNC_WITH_STMT"
+      - "WITH_STMT"
+      - "WITH_ITEM"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "KEYWORD"
+    follow_tokens:
+      - "NEWLINE"
+      - "EOF"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/type_comment/with_statement.py"
+      - "tests/core/parser/test_valid_files.py"
+      - "tests/core/parser/valid/python/statements/async_with_statement.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+    invalid_evidence:
+      mode: "rust-owner"
+      rust_owner: "parse_with_stmt"
+      owner_rule: "invalid_try_stmt"
+      fixtures:
+        - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+      diagnostics:
+        - "MissingToken"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

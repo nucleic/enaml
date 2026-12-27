@@ -336,7 +336,7 @@ class TemplateIdentifiers(ASTNode):
     #: The capturing star name.
     starname = Str()
 
-    _fields = ("name", "starname")
+    _fields = ("names", "starname")
 
 
 class TemplateInst(ASTNode):

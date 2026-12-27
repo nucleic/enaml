@@ -1,0 +1,91 @@
+schema_version: 1
+peg:
+  rule: "compare_op_bitwise_or_pair"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1298
+  end_line: 1309
+  ownership: "python"
+  return_type: null
+  memoized: false
+  body_sha256: "adfcd3b4208c3ac13ab55a7acf6f61ac525993c7715405e9cea641450bcdb35d"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 10
+  left_recursive: false
+  references:
+    - "eq_bitwise_or"
+    - "gt_bitwise_or"
+    - "gte_bitwise_or"
+    - "in_bitwise_or"
+    - "is_bitwise_or"
+    - "isnot_bitwise_or"
+    - "lt_bitwise_or"
+    - "lte_bitwise_or"
+    - "noteq_bitwise_or"
+    - "notin_bitwise_or"
+  literals: []
+  soft_keywords: []
+  ast_targets: []
+  ast_references: []
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_expression"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "COMPARE_OP"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+      - "KEYWORD"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+    follow_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "COMMA"
+      - "COLON"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/comprehensions/list_comprehension.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes:
+      - "Low/medium cycle pass: shared Rust owner and concrete traced fixture."

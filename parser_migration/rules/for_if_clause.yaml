@@ -1,0 +1,82 @@
+schema_version: 1
+peg:
+  rule: "for_if_clause"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1581
+  end_line: 1588
+  ownership: "python"
+  return_type: "ast.comprehension"
+  memoized: false
+  body_sha256: "39f3629bd722e6f881793a523b6205a9e0577d53974b24162af0ac2d1249a92d"
+  previous_body_sha256: "4a00986b43a6742f8edaa88b141730bbc8e15e573695b3a3ec626815a5952583"
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 3
+  left_recursive: false
+  references:
+    - "disjunction"
+    - "invalid_for_target"
+    - "star_targets"
+  literals:
+    - "async"
+    - "for"
+    - "if"
+    - "in"
+  soft_keywords: []
+  ast_targets:
+    - "comprehension"
+  ast_references:
+    - "comprehension"
+  version_gates: []
+migration:
+  status: "needs-rereview"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_comprehension_clauses"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "FOR_IF_CLAUSE"
+      - "COMP_IF"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "KEYWORD"
+    follow_tokens:
+      - "KEYWORD"
+      - "RBRACKET"
+      - "RBRACE"
+      - "RPAREN"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/comprehensions/set_and_dict_comprehensions.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/version_gates/python_315/comprehension_unpacking/starred_generator_comprehension_before_python_315.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_comprehension"
+      owner_rule: "invalid_comprehension"
+      fixtures:
+        - "tests/core/parser/invalid/python/version_gates/python_315/comprehension_unpacking/starred_generator_comprehension_before_python_315.py"
+    valid_evidence:
+      mode: "direct"
+      fixtures:
+        - "tests/core/parser/valid/python/comprehensions/set_and_dict_comprehensions.py"
+    round_trip: true
+    precedence: true
+    version_gate: false
+  review:
+    owner: null
+    notes: []

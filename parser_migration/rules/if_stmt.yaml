@@ -1,0 +1,80 @@
+schema_version: 1
+peg:
+  rule: "if_stmt"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 810
+  end_line: 813
+  ownership: "python"
+  return_type: "ast.If"
+  memoized: false
+  body_sha256: "b64d8ef3df7991cfa1c0b95bc0c912a594647e524f180fa27bb4fe33e01202a6"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 3
+  left_recursive: false
+  references:
+    - "block"
+    - "elif_stmt"
+    - "else_block"
+    - "invalid_if_stmt"
+    - "named_expression"
+  literals:
+    - ":"
+    - "if"
+  soft_keywords: []
+  ast_targets:
+    - "If"
+  ast_references:
+    - "If"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_if_stmt"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "IF_STMT"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "KEYWORD"
+    follow_tokens:
+      - "NEWLINE"
+      - "EOF"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/no_newline_at_end_of_file.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_evidence:
+      mode: "rust-owner"
+      rust_owner: "parse_if_stmt"
+      owner_rule: "invalid_try_stmt"
+      fixtures:
+        - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+      diagnostics:
+        - "MissingToken"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

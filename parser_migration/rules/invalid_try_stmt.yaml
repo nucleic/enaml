@@ -1,0 +1,76 @@
+schema_version: 1
+peg:
+  rule: "invalid_try_stmt"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 2088
+  end_line: 2106
+  ownership: "python-recovery"
+  return_type: "NoReturn"
+  memoized: false
+  body_sha256: "6f4caefe593032d6b465655ba2014577b9159ea03c83669bf0316da35fe02451"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 4
+  left_recursive: false
+  references:
+    - "block"
+    - "except_block"
+    - "except_star_block"
+    - "expression"
+  literals:
+    - "*"
+    - ":"
+    - "as"
+    - "except"
+    - "finally"
+    - "try"
+  soft_keywords: []
+  ast_targets: []
+  ast_references: []
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recovery"
+    confirmed: "recovery"
+  parser:
+    entry: "parse_try_stmt"
+    strategy: "recovery"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "KEYWORD"
+    follow_tokens:
+      - "DEDENT"
+      - "EOF"
+  recovery:
+    sync_tokens:
+      - "DEDENT"
+      - "NEWLINE"
+      - "EOF"
+    diagnostic: "UnexpectedToken"
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures: []
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/try/statements/try_missing_except_or_finally.py"
+    invalid_evidence:
+      mode: "direct"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_try_stmt"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

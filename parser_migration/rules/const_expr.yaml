@@ -1,0 +1,77 @@
+schema_version: 1
+peg:
+  rule: "const_expr"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 112
+  end_line: 117
+  ownership: "enaml"
+  return_type: "enaml_ast.ConstExpr"
+  memoized: false
+  body_sha256: "30091e820d8ffcc4d830e90e9613d6812d23c84205dd46d495211307f42ca32c"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 1
+  left_recursive: false
+  references:
+    - "dec_primary"
+    - "operator_expr"
+  literals:
+    - ":"
+    - "="
+    - "const"
+  soft_keywords:
+    - "const"
+  ast_targets:
+    - "ConstExpr"
+  ast_references:
+    - "ConstExpr"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_const_expr"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "CONST_EXPR"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "KEYWORD"
+    follow_tokens:
+      - "NEWLINE"
+      - "EOF"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/enaml/templates/inline_template.enaml"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/enaml/blocks/enamldef_missing_indented_block.enaml"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "enamldef"
+      owner_rule: "enamldef"
+      fixtures:
+        - "tests/core/parser/invalid/enaml/blocks/enamldef_missing_indented_block.enaml"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

@@ -1,0 +1,93 @@
+schema_version: 1
+peg:
+  rule: "invalid_dict_comprehension"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1932
+  end_line: 1937
+  ownership: "python-recovery"
+  return_type: "NoReturn"
+  memoized: false
+  body_sha256: "f63f56e98cf62a67a6a5a655ead9bec13d5c2f093bf0bc531935e122071fb2d3"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 1
+  left_recursive: false
+  references:
+    - "bitwise_or"
+    - "for_if_clauses"
+  literals:
+    - "**"
+    - "{"
+    - "}"
+  soft_keywords: []
+  ast_targets: []
+  ast_references: []
+  version_gates:
+    - "3.15"
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recovery"
+    confirmed: "recovery"
+  parser:
+    entry: "parse_braced"
+    strategy: "recovery"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "KEYWORD"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+      - "STAR"
+      - "STARSTAR"
+    follow_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "DEDENT"
+      - "COMMA"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+  recovery:
+    sync_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "DEDENT"
+      - "COMMA"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+    diagnostic: "UnexpectedToken"
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures: []
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/comprehensions/pre_315/dict_double_star_unpacking.py"
+      - "tests/core/parser/invalid/python/version_gates/python_315/comprehension_unpacking/double_starred_dict_comprehension_before_python_315.py"
+    invalid_evidence:
+      mode: "direct"
+      fixtures:
+        - "tests/core/parser/invalid/python/comprehensions/pre_315/dict_double_star_unpacking.py"
+        - "tests/core/parser/invalid/python/version_gates/python_315/comprehension_unpacking/double_starred_dict_comprehension_before_python_315.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_dict_comprehension"
+    round_trip: true
+    precedence: false
+    version_gate: true
+  review:
+    owner: null
+    notes:
+      - "Recovery pass: double-starred dict-comprehension fixtures pass in pre-3.15 and 3.14 targets."
+      - "Rust dict-comprehension recovery is owned by parse_braced."

@@ -1,0 +1,78 @@
+schema_version: 1
+peg:
+  rule: "star_expressions"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1239
+  end_line: 1244
+  ownership: "python"
+  return_type: null
+  memoized: false
+  body_sha256: "3b84fa03795f95be3c501ab6af9b36c87314825d999857076d50b05a33147997"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 3
+  left_recursive: false
+  references:
+    - "star_expression"
+  literals:
+    - ","
+  soft_keywords: []
+  ast_targets:
+    - "Tuple"
+  ast_references:
+    - "Tuple"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "pratt-special"
+    confirmed: "pratt-special"
+  parser:
+    entry: "parse_expression"
+    strategy: "pratt-special"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "TUPLE_EXPR"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "STAR"
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+    follow_tokens:
+      - "EOF"
+      - "RPAREN"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/assignment/walrus_expression.py"
+      - "tests/core/parser/test_valid_files.py"
+      - "tests/core/parser/valid/python/assignment/starred_expressions.py"
+      - "tests/core/parser/valid/python/assignment/tuple_literals.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

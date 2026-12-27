@@ -1,0 +1,123 @@
+schema_version: 1
+peg:
+  rule: "augassign"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 540
+  end_line: 554
+  ownership: "python"
+  return_type: null
+  memoized: false
+  body_sha256: "78e5f5115ee36c8c8ab494bf16278035cab672e1f795f1ff5a32a88240b24326"
+  previous_body_sha256: "25a860c3dd5e9b9de4bcec0828e041ed409d882eb8662766f2c6ca2234c3e9ae"
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 13
+  left_recursive: false
+  references: []
+  literals:
+    - "%="
+    - "&="
+    - "**="
+    - "*="
+    - "+="
+    - "-="
+    - "//="
+    - "/="
+    - "<<="
+    - ">>="
+    - "@="
+    - "^="
+    - "|="
+  soft_keywords: []
+  ast_targets:
+    - "Add"
+    - "BitAnd"
+    - "BitOr"
+    - "BitXor"
+    - "Div"
+    - "FloorDiv"
+    - "LShift"
+    - "MatMult"
+    - "Mod"
+    - "Mult"
+    - "Pow"
+    - "RShift"
+    - "Sub"
+  ast_references:
+    - "Add"
+    - "BitAnd"
+    - "BitOr"
+    - "BitXor"
+    - "Div"
+    - "FloorDiv"
+    - "LShift"
+    - "MatMult"
+    - "Mod"
+    - "Mult"
+    - "Pow"
+    - "RShift"
+    - "Sub"
+  version_gates: []
+migration:
+  status: "needs-rereview"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_assignment_or_expression"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "AUG_ASSIGN_STMT"
+      - "TARGET"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "PLUSEQUAL"
+      - "MINUSEQUAL"
+      - "STAREQUAL"
+      - "MATMULEQUAL"
+      - "SLASHEQUAL"
+      - "PERCENTEQUAL"
+      - "AMPEQUAL"
+      - "PIPEEQUAL"
+      - "CARETEQUAL"
+      - "LSHIFTEQUAL"
+      - "RSHIFTEQUAL"
+      - "STARSTAREQUAL"
+      - "SLASHSLASHEQUAL"
+    follow_tokens:
+      - "NEWLINE"
+      - "SEMICOLON"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/assignment/augmented_assignment_targets.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+    invalid_evidence:
+      mode: "rust-owner"
+      rust_owner: "parse_assignment_or_expression"
+      owner_rule: "invalid_try_stmt"
+      fixtures:
+        - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+      diagnostics:
+        - "MissingToken"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: true
+    version_gate: false
+  review:
+    owner: null
+    notes: []

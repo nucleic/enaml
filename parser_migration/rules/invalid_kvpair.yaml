@@ -1,0 +1,95 @@
+schema_version: 1
+peg:
+  rule: "invalid_kvpair"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 2249
+  end_line: 2267
+  ownership: "python-recovery"
+  return_type: "None"
+  memoized: false
+  body_sha256: "9e5c5c2ef4ed79b62c180100a06c36d2571e5785d5c06c71d0f1f5529efddba1"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 4
+  left_recursive: false
+  references:
+    - "bitwise_or"
+    - "expression"
+  literals:
+    - "*"
+    - ","
+    - ":"
+    - "}"
+  soft_keywords: []
+  ast_targets: []
+  ast_references: []
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recovery"
+    confirmed: "recovery"
+  parser:
+    entry: "parse_braced"
+    strategy: "recovery"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "KEYWORD"
+      - "NUMBER"
+      - "STRING"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+      - "STAR"
+      - "STARSTAR"
+    follow_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "DEDENT"
+      - "COMMA"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+  recovery:
+    sync_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "DEDENT"
+      - "COMMA"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+    diagnostic: "UnexpectedToken"
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures: []
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_missing_third_entry_colon.py"
+      - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_starred_third_entry.py"
+    invalid_evidence:
+      mode: "direct"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_missing_third_entry_colon.py"
+        - "tests/core/parser/invalid/python/expressions/starred_group/dictionary_starred_third_entry.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "annotated_rhs"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes:
+      - "Recovery pass: four concrete dictionary invalid fixtures pass exact Rust/Python diagnostics."
+      - "Legacy isolation gap: invalid_kvpair is recovered through parse_braced and is not directly traceable by name."

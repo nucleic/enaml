@@ -1,0 +1,78 @@
+schema_version: 1
+peg:
+  rule: "enamldef"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 51
+  end_line: 64
+  ownership: "enaml"
+  return_type: "enaml_ast.EnamlDef"
+  memoized: false
+  body_sha256: "3fbb79323998d1539e56f647280455a788e14611b62f656a013a839dff5a7f7f"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 1
+  left_recursive: false
+  references:
+    - "enamldef_body"
+    - "pragma"
+  literals:
+    - "("
+    - ")"
+    - ":"
+    - "enamldef"
+  soft_keywords:
+    - "enamldef"
+  ast_targets:
+    - "EnamlDef"
+  ast_references:
+    - "EnamlDef"
+    - "Pass"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_enamldef"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "ENAMLDEF"
+      - "ENAMLDEF_BODY"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "KEYWORD"
+    follow_tokens:
+      - "NEWLINE"
+      - "EOF"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/enaml/enamldef/empty_body.enaml"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_evidence:
+      mode: "direct"
+      fixtures:
+        - "tests/core/parser/invalid/enaml/declarations/malformed_enamldef.enaml"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/enaml/declarations/malformed_enamldef.enaml"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

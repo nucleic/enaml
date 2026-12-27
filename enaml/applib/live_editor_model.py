@@ -14,7 +14,7 @@ from atom.api import Atom, Str, Typed, observe
 import enaml
 from enaml.core.object import Object
 from enaml.core.enaml_compiler import EnamlCompiler
-from enaml.core.parser import parse
+from enaml.core.parser import parse_bytes
 from enaml.widgets.widget import Widget
 
 try:
@@ -213,7 +213,7 @@ class LiveEditorModel(Atom):
                 self.compiled_view = None
                 self._view_module = None
             else:
-                ast = parse(text, filename=filename)
+                ast = parse_bytes(text.encode("utf-8"), filename=filename)
                 code = EnamlCompiler.compile(ast, filename)
                 module = ModuleType('__main__')
                 module.__file__ = filename

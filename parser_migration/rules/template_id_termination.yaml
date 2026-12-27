@@ -1,0 +1,71 @@
+schema_version: 1
+peg:
+  rule: "template_id_termination"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 438
+  end_line: 440
+  ownership: "enaml"
+  return_type: null
+  memoized: false
+  body_sha256: "ea59ce67c9a0e5ba5fe2124ef739e9e387d9b76b79d81fe344107cdf9da11af6"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 2
+  left_recursive: false
+  references: []
+  literals:
+    - ":"
+  soft_keywords: []
+  ast_targets: []
+  ast_references: []
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "not-in-cst"
+    confirmed: "not-in-cst"
+  parser:
+    entry: "parse_template_inst"
+    strategy: "not-in-cst"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "COLON"
+      - "NEWLINE"
+    follow_tokens:
+      - "EOF"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/enaml/template_instantiations/named_instance.enaml"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/enaml/blocks/template_instantiation_missing_indented_block.enaml"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "template_inst"
+      owner_rule: "template_inst"
+      fixtures:
+        - "tests/core/parser/invalid/enaml/blocks/template_instantiation_missing_indented_block.enaml"
+    valid_evidence:
+      mode: "direct"
+      fixtures:
+        - "tests/core/parser/valid/enaml/template_instantiations/named_instance.enaml"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

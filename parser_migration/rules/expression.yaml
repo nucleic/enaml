@@ -1,0 +1,89 @@
+schema_version: 1
+peg:
+  rule: "expression"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1226
+  end_line: 1234
+  ownership: "python"
+  return_type: null
+  memoized: true
+  body_sha256: "1a3524cc1aadfbaae2f6acff98d2c43a51f287455ea864c9034fc4c7250f2931"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 5
+  left_recursive: false
+  references:
+    - "disjunction"
+    - "expression"
+    - "invalid_expression"
+    - "invalid_legacy_expression"
+    - "lambdef"
+  literals:
+    - "else"
+    - "if"
+  soft_keywords: []
+  ast_targets:
+    - "IfExp"
+  ast_references:
+    - "IfExp"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "pratt-special"
+    confirmed: "pratt-special"
+  parser:
+    entry: "parse_expression"
+    strategy: "pratt-special"
+    binding_power: 2
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "COND_EXPR"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+      - "MINUS"
+      - "PLUS"
+      - "TILDE"
+    follow_tokens:
+      - "KEYWORD"
+      - "EOF"
+      - "COMMA"
+      - "RPAREN"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/assignment/walrus_expression.py"
+      - "tests/core/parser/test_valid_files.py"
+      - "tests/core/parser/valid/python/expressions/boolean_and_conditional.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: true
+    version_gate: false
+  review:
+    owner: null
+    notes: []

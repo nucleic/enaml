@@ -1,0 +1,97 @@
+schema_version: 1
+peg:
+  rule: "compound_stmt"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 489
+  end_line: 502
+  ownership: "python"
+  return_type: null
+  memoized: false
+  body_sha256: "728dae5625818a1525a6057efcd09bea3d2cfbcabfbae1770f0167575cc93a9e"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 8
+  left_recursive: false
+  references:
+    - "class_def"
+    - "for_stmt"
+    - "function_def"
+    - "if_stmt"
+    - "match_stmt"
+    - "try_stmt"
+    - "while_stmt"
+    - "with_stmt"
+  literals:
+    - "@"
+    - "async"
+    - "class"
+    - "def"
+    - "for"
+    - "if"
+    - "try"
+    - "while"
+    - "with"
+  soft_keywords: []
+  ast_targets: []
+  ast_references: []
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_statement"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+      - "KEYWORD"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+    follow_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "COMMA"
+      - "COLON"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/no_newline_at_end_of_file.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_try_stmt"
+      owner_rule: "invalid_try_stmt"
+      fixtures:
+        - "tests/core/parser/invalid/python/try/regressions/no_except_or_finally_block.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/try/regressions/no_except_or_finally_block.py"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes:
+      - "Low/medium cycle pass: shared Rust owner and concrete traced fixture."

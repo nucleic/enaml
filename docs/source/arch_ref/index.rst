@@ -15,3 +15,4 @@ and exposes the ``enaml._rust`` extension module to the Python package.
    :maxdepth: 2
 
    core/index
+   parser/index

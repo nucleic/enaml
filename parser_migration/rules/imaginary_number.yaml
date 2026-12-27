@@ -1,0 +1,66 @@
+schema_version: 1
+peg:
+  rule: "imaginary_number"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1026
+  end_line: 1028
+  ownership: "python"
+  return_type: "ast.Constant"
+  memoized: false
+  body_sha256: "a569e74ca690becabc89746d5f942b94d32aaa24513313a1606ca9452a747a4b"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 1
+  left_recursive: false
+  references: []
+  literals: []
+  soft_keywords: []
+  ast_targets:
+    - "Constant"
+  ast_references:
+    - "Constant"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "not-in-cst"
+    confirmed: "not-in-cst"
+  parser:
+    entry: "parse_primary"
+    strategy: "not-in-cst"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NUMBER"
+    follow_tokens:
+      - "EOF"
+      - "COMMA"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/pattern_matching/signed_and_complex_literals.py"
+      - "tests/core/parser/test_valid_files.py"
+    valid_evidence:
+      mode: "direct"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/pattern_matching/patterns/complex_literal_imaginary_number_required.py"
+    invalid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

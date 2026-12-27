@@ -1,0 +1,75 @@
+schema_version: 1
+peg:
+  rule: "block"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 638
+  end_line: 642
+  ownership: "python"
+  return_type: "list"
+  memoized: true
+  body_sha256: "800c688e73e9f039e35f927d53709cdcafefea0e1235dcb65bf9c2632efb75fe"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 3
+  left_recursive: false
+  references:
+    - "invalid_block"
+    - "simple_stmts"
+    - "statements"
+  literals: []
+  soft_keywords: []
+  ast_targets: []
+  ast_references: []
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_suite"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "SUITE"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NEWLINE"
+      - "NAME"
+      - "KEYWORD"
+    follow_tokens:
+      - "DEDENT"
+      - "EOF"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/statements/if_statement.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/try/regressions/no_except_or_finally_block.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_try_stmt"
+      owner_rule: "invalid_try_stmt"
+      fixtures:
+        - "tests/core/parser/invalid/python/try/regressions/no_except_or_finally_block.py"
+    valid_evidence:
+      mode: "direct"
+      fixtures:
+        - "tests/core/parser/valid/python/statements/if_statement.py"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

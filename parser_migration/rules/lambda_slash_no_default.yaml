@@ -1,0 +1,74 @@
+schema_version: 1
+peg:
+  rule: "lambda_slash_no_default"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1454
+  end_line: 1457
+  ownership: "python"
+  return_type: "List[Tuple[ast.arg, None]]"
+  memoized: false
+  body_sha256: "63927e8339a1b7ad5f044cc9cec00736a52623f99221432b8773072e4dc89ccd"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 2
+  left_recursive: false
+  references:
+    - "lambda_param_no_default"
+  literals:
+    - ","
+    - "/"
+    - ":"
+  soft_keywords: []
+  ast_targets: []
+  ast_references:
+    - "arg"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "not-in-cst"
+  parser:
+    entry: "parse_expression"
+    strategy: "not-in-cst"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+    follow_tokens:
+      - "SLASH"
+      - "COMMA"
+      - "COLON"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/lambdas.py"
+      - "tests/core/parser/test_valid_files.py"
+    valid_evidence:
+      mode: "direct"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/fstrings/lambda_expression/lambda_expression_without_parentheses.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/fstrings/lambda_expression/lambda_expression_without_parentheses.py"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

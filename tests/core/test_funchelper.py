@@ -58,8 +58,12 @@ def test_handling_wrong_arguments():
 
     with pytest.raises(TypeError) as excinfo:
         call_func(func, (), {}, 1)
-    assert "Mapping" in excinfo.exconly()
+    assert "mapping" in excinfo.exconly().lower()
 
     with pytest.raises(TypeError) as excinfo:
         call_func(func, ())
-    assert "missing 1 required positional argument" in excinfo.exconly()
+    message = excinfo.exconly().lower()
+    assert (
+        "missing 1 required positional argument" in message
+        or "must have 3 or 4 arguments" in message
+    )

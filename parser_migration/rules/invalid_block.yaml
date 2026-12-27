@@ -1,0 +1,67 @@
+schema_version: 1
+peg:
+  rule: "invalid_block"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1914
+  end_line: 1915
+  ownership: "python-recovery"
+  return_type: "NoReturn"
+  memoized: false
+  body_sha256: "a569c9391e6bd339328977395750aabf571c9bdc8b8189cee18ce2c73e846793"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 1
+  left_recursive: false
+  references: []
+  literals: []
+  soft_keywords: []
+  ast_targets: []
+  ast_references: []
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recovery"
+    confirmed: "recovery"
+  parser:
+    entry: "parse_suite"
+    strategy: "recovery"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NEWLINE"
+    follow_tokens:
+      - "DEDENT"
+      - "EOF"
+  recovery:
+    sync_tokens:
+      - "DEDENT"
+      - "EOF"
+    diagnostic: "MissingToken"
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures: []
+    invalid_fixtures:
+      - "tests/core/parser/invalid/enaml/blocks/enamldef_missing_indented_block.enaml"
+    invalid_evidence:
+      mode: "direct"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_block"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes:
+      - "Recovery pass: 24 missing-indented-block fixtures pass, with Rust parse_suite issuing expected-indented-block diagnostics."
+      - "Legacy rule isolation is indirect because parse_suite owners invoke invalid_block across multiple statement forms."

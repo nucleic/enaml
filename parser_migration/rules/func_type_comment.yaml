@@ -1,0 +1,85 @@
+schema_version: 1
+peg:
+  rule: "func_type_comment"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1746
+  end_line: 1757
+  ownership: "python"
+  return_type: null
+  memoized: false
+  body_sha256: "b89b48cf58f9570654b4139539cebab4e6613bd440892eb4e589c8370dc415b7"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 3
+  left_recursive: false
+  references:
+    - "invalid_double_type_comments"
+  literals: []
+  soft_keywords: []
+  ast_targets: []
+  ast_references: []
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "not-in-cst"
+    confirmed: "not-in-cst"
+  parser:
+    entry: "parse_expression"
+    strategy: "not-in-cst"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+      - "KEYWORD"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+    follow_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "COMMA"
+      - "COLON"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/type_comment/function_signature.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/parameters/function/missing_colon.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "function_def_raw"
+      owner_rule: "function_def_raw"
+      fixtures:
+        - "tests/core/parser/invalid/python/parameters/function/missing_colon.py"
+    valid_evidence:
+      mode: "owner"
+      enclosing_rule: "function_def_raw"
+      owner_rule: "function_def_raw"
+      fixtures:
+        - "tests/core/parser/valid/python/type_comment/function_signature.py"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes:
+      - "Low/medium first-pass review: concrete PEG trace and existing Rust owner."

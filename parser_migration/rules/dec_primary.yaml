@@ -1,0 +1,88 @@
+schema_version: 1
+peg:
+  rule: "dec_primary"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 652
+  end_line: 658
+  ownership: "python"
+  return_type: null
+  memoized: false
+  body_sha256: "858b9376359332edb6b75c146802e851e2eb27c04e851dc86ab2b49d1ad4807e"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 2
+  left_recursive: true
+  references:
+    - "dec_primary"
+  literals:
+    - "."
+  soft_keywords: []
+  ast_targets:
+    - "Attribute"
+    - "Name"
+  ast_references:
+    - "Attribute"
+    - "Name"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "pratt-postfix"
+    confirmed: "pratt-postfix"
+  parser:
+    entry: "parse_primary"
+    strategy: "pratt-postfix"
+    binding_power: 16
+    associativity: "left"
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+      - "KEYWORD"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+    follow_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "COMMA"
+      - "COLON"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/simple_decorators/class_decorator.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+    invalid_evidence:
+      mode: "rust-owner"
+      rust_owner: "parse_primary"
+      owner_rule: "invalid_try_stmt"
+      fixtures:
+        - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+      diagnostics:
+        - "MissingToken"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: true
+    version_gate: false
+  review:
+    owner: null
+    notes:
+      - "Hard Pratt pass: shared Rust binding power and associativity."

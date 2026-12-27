@@ -1,0 +1,80 @@
+schema_version: 1
+peg:
+  rule: "listcomp"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1589
+  end_line: 1596
+  ownership: "python"
+  return_type: "ast.ListComp"
+  memoized: false
+  body_sha256: "77d79792bf913635167418241972f80e6f4007c38055ffa5a76dd7d4f2128a60"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 3
+  left_recursive: false
+  references:
+    - "for_if_clauses"
+    - "invalid_comprehension"
+    - "named_expression"
+    - "starred_expression"
+  literals:
+    - "["
+    - "]"
+  soft_keywords: []
+  ast_targets:
+    - "ListComp"
+  ast_references:
+    - "ListComp"
+  version_gates:
+    - "3.15"
+migration:
+  status: "implemented"
+  classification:
+    suggested: "pratt-special"
+    confirmed: "pratt-special"
+  parser:
+    entry: "parse_list"
+    strategy: "pratt-special"
+    binding_power: 17
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "LIST_COMP"
+      - "FOR_IF_CLAUSE"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "LBRACKET"
+    follow_tokens:
+      - "RBRACKET"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/comprehensions/list_comprehension.py"
+      - "tests/core/parser/test_valid_files.py"
+    valid_evidence:
+      mode: "direct"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+    invalid_evidence:
+      mode: "rust-owner"
+      rust_owner: "parse_list"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+      diagnostics:
+        - "MissingToken"
+    round_trip: true
+    precedence: true
+    version_gate: false
+  review:
+    owner: null
+    notes: []

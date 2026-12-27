@@ -18,8 +18,8 @@ from importlib.machinery import ModuleSpec
 from importlib.util import MAGIC_NUMBER
 
 from .enaml_compiler import EnamlCompiler, COMPILER_VERSION
-from .parser import parse
-from ..compat import read_source, detect_encoding, update_code_co_filename
+from .parser import parse_bytes
+from ..compat import update_code_co_filename
 
 
 # The magic number as symbols for the current Python interpreter. These
@@ -334,11 +334,12 @@ class EnamlImporter(AbstractEnamlImporter):
 
         Returns
         -------
-        result : string or bytes
+        result : bytes
             The source code to be passed to the parser.
 
         """
-        return read_source(self.file_info.src_path)
+        with open(self.file_info.src_path, "rb") as f:
+            return f.read()
 
     def get_source_modified_time(self):
         """ Get the last modified time of the source for the Enaml module.
@@ -360,7 +361,7 @@ class EnamlImporter(AbstractEnamlImporter):
         """
         file_info = self.file_info
         src_mod_time = self.get_source_modified_time()
-        ast = parse(self.read_source(), file_info.src_path)
+        ast = parse_bytes(self.read_source(), file_info.src_path)
         code = EnamlCompiler.compile(ast, file_info.src_path)
         self._write_cache(code, src_mod_time, file_info)
         return (code, file_info.src_path)
@@ -541,13 +542,7 @@ class EnamlZipImporter(EnamlImporter):
 
         """
         with self.archive.open(self.code_path) as f:
-            enc, _ = detect_encoding(f.readline)
-
-        # Required to work with universal newlines
-        with self.archive.open(self.code_path) as f:
-            src = io.TextIOWrapper(f, enc).read()
-
-        return src
+            return f.read()
 
     def _write_cache(self, code, ts, file_info):
         """ Overridden to because cache files cannot be written into

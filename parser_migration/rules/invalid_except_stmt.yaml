@@ -1,0 +1,103 @@
+schema_version: 1
+peg:
+  rule: "invalid_except_stmt"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 2107
+  end_line: 2135
+  ownership: "python-recovery"
+  return_type: "None"
+  memoized: false
+  body_sha256: "248b04da3541015e3798fea32602d0da0bafffafd0d6b53bee00e3f708190fd7"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 6
+  left_recursive: false
+  references:
+    - "expression"
+    - "expressions"
+  literals:
+    - "*"
+    - ","
+    - ":"
+    - "as"
+    - "except"
+  soft_keywords: []
+  ast_targets: []
+  ast_references: []
+  version_gates:
+    - "3.14"
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recovery"
+    confirmed: "recovery"
+  parser:
+    entry: "parse_expression"
+    strategy: "recovery"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "KEYWORD"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+      - "STAR"
+      - "STARSTAR"
+    follow_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "DEDENT"
+      - "COMMA"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+  recovery:
+    sync_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "DEDENT"
+      - "COMMA"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+    diagnostic: "UnexpectedToken"
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures: []
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/try/regressions/unparenthesized_exception_types.py"
+      - "tests/core/parser/invalid/python/try/except_clauses/unparenthesized_exception_types.py"
+      - "tests/core/parser/invalid/python/try/except_clauses/unparenthesized_exception_types_with_colon.py"
+      - "tests/core/parser/invalid/python/try/except_clauses/unparenthesized_exception_types_with_trailing_comma.py"
+      - "tests/core/parser/invalid/python/try/except_clauses/unparenthesized_except_star_exception_types.py"
+      - "tests/core/parser/invalid/python/try/regressions/except_star_missing_types.py"
+    invalid_evidence:
+      mode: "direct"
+      fixtures:
+        - "tests/core/parser/invalid/python/try/regressions/unparenthesized_exception_types.py"
+        - "tests/core/parser/invalid/python/try/except_clauses/unparenthesized_exception_types.py"
+        - "tests/core/parser/invalid/python/try/except_clauses/unparenthesized_exception_types_with_colon.py"
+        - "tests/core/parser/invalid/python/try/except_clauses/unparenthesized_exception_types_with_trailing_comma.py"
+        - "tests/core/parser/invalid/python/try/except_clauses/unparenthesized_except_star_exception_types.py"
+        - "tests/core/parser/invalid/python/try/regressions/except_star_missing_types.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_except_stmt"
+    round_trip: true
+    precedence: false
+    version_gate: true
+  review:
+    owner: null
+    notes:
+      - "Recovery pass: unparenthesized exception-type fixtures pass exact Rust/Python diagnostics."
+      - "Rust recovery is shared across normal except and except-star parsing."

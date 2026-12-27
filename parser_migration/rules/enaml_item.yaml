@@ -1,0 +1,77 @@
+schema_version: 1
+peg:
+  rule: "enaml_item"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 44
+  end_line: 50
+  ownership: "enaml"
+  return_type: "List[ast.AST]"
+  memoized: false
+  body_sha256: "81d003903c316d45dec89f3373856d09b4834589dd7e841a63e85546654b80be"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 3
+  left_recursive: false
+  references:
+    - "enamldef"
+    - "statement"
+    - "template"
+  literals: []
+  soft_keywords: []
+  ast_targets: []
+  ast_references:
+    - "AST"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_module_item"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "MODULE_ITEM_LIST"
+      - "ENAMLDEF"
+      - "TEMPLATE"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "KEYWORD"
+      - "NAME"
+    follow_tokens:
+      - "NEWLINE"
+      - "EOF"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/enaml/enamldef/empty_body.enaml"
+      - "tests/core/parser/valid/enaml/templates/inline_template.enaml"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/enaml/blocks/enamldef_missing_indented_block.enaml"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "enaml_item"
+      owner_rule: "invalid_block"
+      fixtures:
+        - "tests/core/parser/invalid/enaml/blocks/enamldef_missing_indented_block.enaml"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

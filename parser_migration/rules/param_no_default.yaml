@@ -1,0 +1,87 @@
+schema_version: 1
+peg:
+  rule: "param_no_default"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 787
+  end_line: 789
+  ownership: "python"
+  return_type: "ast.arg"
+  memoized: false
+  body_sha256: "32d83329e5fa771e59b879fdfc9cec3e84b50eb4ab564a10539cb710bcc653aa"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 2
+  left_recursive: false
+  references:
+    - "param"
+  literals:
+    - ")"
+    - ","
+  soft_keywords: []
+  ast_targets: []
+  ast_references:
+    - "arg"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_call_parameters"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+      - "KEYWORD"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+      - "STAR"
+      - "PLUS"
+      - "MINUS"
+    follow_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "COMMA"
+      - "COLON"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/type_comment/function_signature.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/parameters/bare_star/bare_star_after_positional_parameter.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_star_etc"
+      owner_rule: "invalid_star_etc"
+      fixtures:
+        - "tests/core/parser/invalid/python/parameters/bare_star/bare_star_after_positional_parameter.py"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes:
+      - "Mechanical ready-rule review; consolidated fixture tracing and shared Rust ownership."

@@ -1,0 +1,92 @@
+schema_version: 1
+peg:
+  rule: "term"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1351
+  end_line: 1358
+  ownership: "python"
+  return_type: null
+  memoized: false
+  body_sha256: "1a515d7f0198fe7750c0c5f07c08569f4a98d8efc13cf1cc2e1385d1eb881b1b"
+  previous_body_sha256: "0f71a1ad6c3bfba5496b677bc74e18989637dfc1d2f6c05cd53e5e017ffdd62e"
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 6
+  left_recursive: true
+  references:
+    - "factor"
+    - "term"
+  literals:
+    - "%"
+    - "*"
+    - "/"
+    - "//"
+    - "@"
+  soft_keywords: []
+  ast_targets:
+    - "BinOp"
+    - "Div"
+    - "FloorDiv"
+    - "MatMult"
+    - "Mod"
+    - "Mult"
+  ast_references:
+    - "BinOp"
+    - "Div"
+    - "FloorDiv"
+    - "MatMult"
+    - "Mod"
+    - "Mult"
+  version_gates: []
+migration:
+  status: "needs-rereview"
+  classification:
+    suggested: "pratt-infix"
+    confirmed: "pratt-infix"
+  parser:
+    entry: "parse_expression"
+    strategy: "pratt-infix"
+    binding_power: 12
+    associativity: "left"
+    expression_context: "python-expression"
+  syntax:
+    nodes:
+      - "BINARY_EXPR"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "STAR"
+      - "SLASH"
+      - "SLASHSLASH"
+      - "PERCENT"
+      - "MATMUL"
+    follow_tokens:
+      - "PLUS"
+      - "MINUS"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/expressions/binary_operators.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "term"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+    round_trip: true
+    precedence: true
+    version_gate: false
+  review:
+    owner: null
+    notes: []

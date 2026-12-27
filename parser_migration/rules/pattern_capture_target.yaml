@@ -1,0 +1,75 @@
+schema_version: 1
+peg:
+  rule: "pattern_capture_target"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1034
+  end_line: 1036
+  ownership: "python"
+  return_type: "str"
+  memoized: false
+  body_sha256: "d17fa3b221ef89273f229ffcfa05b416d186425f8a2421ec17077390c4a972af"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 1
+  left_recursive: false
+  references: []
+  literals:
+    - "("
+    - "."
+    - "="
+    - "_"
+  soft_keywords:
+    - "_"
+  ast_targets: []
+  ast_references: []
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "not-in-cst"
+    confirmed: "not-in-cst"
+  parser:
+    entry: "parse_match_stmt"
+    strategy: "not-in-cst"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+    follow_tokens:
+      - "COLON"
+      - "PIPE"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/pattern_matching/capture_and_wildcard_guards.py"
+      - "tests/core/parser/test_valid_files.py"
+    valid_evidence:
+      mode: "direct"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+    invalid_evidence:
+      mode: "rust-owner"
+      rust_owner: "parse_match_stmt"
+      owner_rule: "invalid_try_stmt"
+      fixtures:
+        - "tests/core/parser/invalid/python/indentation/try/try_missing_indented_block.py"
+      diagnostics:
+        - "MissingToken"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

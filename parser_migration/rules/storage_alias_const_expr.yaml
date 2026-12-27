@@ -1,0 +1,80 @@
+schema_version: 1
+peg:
+  rule: "storage_alias_const_expr"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 98
+  end_line: 102
+  ownership: "enaml"
+  return_type: null
+  memoized: false
+  body_sha256: "ab5dcfd71c95054c44a8ad4c33ef76f13836bfcaaffa4b45f6bcdcf4c0d8423a"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 3
+  left_recursive: false
+  references:
+    - "alias_expr"
+    - "const_expr"
+    - "storage_expr"
+  literals: []
+  soft_keywords: []
+  ast_targets: []
+  ast_references: []
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_storage_expr"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "STORAGE_EXPR"
+      - "CONST_EXPR"
+      - "ALIAS_EXPR"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "KEYWORD"
+    follow_tokens:
+      - "NEWLINE"
+      - "EOF"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/enaml/enamldef/alias.enaml"
+      - "tests/core/parser/valid/enaml/enamldef/const.enaml"
+      - "tests/core/parser/valid/enaml/enamldef/typed_attribute.enaml"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/enaml/blocks/enamldef_missing_indented_block.enaml"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "enamldef"
+      owner_rule: "invalid_block"
+      fixtures:
+        - "tests/core/parser/invalid/enaml/blocks/enamldef_missing_indented_block.enaml"
+    valid_evidence:
+      mode: "direct"
+      fixtures:
+        - "tests/core/parser/valid/enaml/enamldef/alias.enaml"
+        - "tests/core/parser/valid/enaml/enamldef/const.enaml"
+        - "tests/core/parser/valid/enaml/enamldef/typed_attribute.enaml"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

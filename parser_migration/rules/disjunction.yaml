@@ -1,0 +1,85 @@
+schema_version: 1
+peg:
+  rule: "disjunction"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1276
+  end_line: 1279
+  ownership: "python"
+  return_type: null
+  memoized: true
+  body_sha256: "58442fef5d699b28862fc0d7ef04aaddc286e6cfccee9835be367a7eebe2f15c"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 2
+  left_recursive: false
+  references:
+    - "conjunction"
+  literals:
+    - "or"
+  soft_keywords: []
+  ast_targets:
+    - "BoolOp"
+    - "Or"
+  ast_references:
+    - "BoolOp"
+    - "Or"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "pratt-special"
+    confirmed: "pratt-special"
+  parser:
+    entry: "parse_expression"
+    strategy: "pratt-special"
+    binding_power: 3
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "BOOL_EXPR"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+      - "MINUS"
+      - "PLUS"
+      - "TILDE"
+    follow_tokens:
+      - "KEYWORD"
+      - "EOF"
+      - "COMMA"
+      - "RPAREN"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/expressions/boolean_and_conditional.py"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "disjunction"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+    round_trip: true
+    precedence: true
+    version_gate: false
+  review:
+    owner: null
+    notes: []

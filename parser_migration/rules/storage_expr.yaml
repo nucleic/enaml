@@ -1,0 +1,79 @@
+schema_version: 1
+peg:
+  rule: "storage_expr"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 118
+  end_line: 131
+  ownership: "enaml"
+  return_type: "enaml_ast.StorageExpr"
+  memoized: false
+  body_sha256: "1590e7c3353712d62eca1f034d0e52713aa3f2962c6a2c04b6124d60fb976c5b"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 2
+  left_recursive: false
+  references:
+    - "dec_primary"
+    - "operator_expr"
+  literals:
+    - ":"
+    - "attr"
+    - "event"
+  soft_keywords:
+    - "attr"
+    - "event"
+  ast_targets:
+    - "StorageExpr"
+  ast_references:
+    - "StorageExpr"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_storage_expr"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "STORAGE_EXPR"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "KEYWORD"
+    follow_tokens:
+      - "NEWLINE"
+      - "EOF"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/enaml/enamldef/typed_attribute_default.enaml"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/enaml/blocks/enamldef_missing_indented_block.enaml"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "enamldef"
+      owner_rule: "invalid_block"
+      fixtures:
+        - "tests/core/parser/invalid/enaml/blocks/enamldef_missing_indented_block.enaml"
+    valid_evidence:
+      mode: "direct"
+      fixtures:
+        - "tests/core/parser/valid/enaml/enamldef/typed_attribute_default.enaml"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

@@ -1,0 +1,75 @@
+schema_version: 1
+peg:
+  rule: "param"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 799
+  end_line: 799
+  ownership: "python"
+  return_type: null
+  memoized: false
+  body_sha256: "8486a6c86e065a36d655f48fc73bb4c1d168d7708cbab94477c480f858e299d0"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 0
+  left_recursive: false
+  references:
+    - "annotation"
+  literals: []
+  soft_keywords: []
+  ast_targets:
+    - "arg"
+  ast_references:
+    - "arg"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recursive-descent"
+    confirmed: "recursive-descent"
+  parser:
+    entry: "parse_call_parameters"
+    strategy: "recursive-descent"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "PARAM"
+      - "PARAM_LIST"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "STAR"
+      - "STARSTAR"
+    follow_tokens:
+      - "COMMA"
+      - "RPAREN"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/type_comment/function_signature.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/parameters/bare_star/bare_star_after_positional_parameter.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_star_etc"
+      owner_rule: "invalid_star_etc"
+      fixtures:
+        - "tests/core/parser/invalid/python/parameters/bare_star/bare_star_after_positional_parameter.py"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

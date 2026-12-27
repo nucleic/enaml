@@ -1,0 +1,88 @@
+schema_version: 1
+peg:
+  rule: "invalid_match_stmt"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 2159
+  end_line: 2167
+  ownership: "python-recovery"
+  return_type: "NoReturn"
+  memoized: false
+  body_sha256: "446746365ca035accc3e624442acbd029d54d8ea22a348f87409853563c7f072"
+  previous_body_sha256: "70e5bef90f74046211dc31b6caa97997b4433c04f7f79eb6e91c71ee22304e6a"
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 2
+  left_recursive: false
+  references:
+    - "subject_expr"
+  literals:
+    - ":"
+    - "match"
+  soft_keywords:
+    - "match"
+  ast_targets: []
+  ast_references: []
+  version_gates: []
+migration:
+  status: "needs-rereview"
+  classification:
+    suggested: "recovery"
+    confirmed: "recovery"
+  parser:
+    entry: "parse_match_stmt"
+    strategy: "recovery"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "KEYWORD"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+      - "STAR"
+      - "STARSTAR"
+    follow_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "DEDENT"
+      - "COMMA"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+  recovery:
+    sync_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "DEDENT"
+      - "COMMA"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+    diagnostic: "UnexpectedToken"
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures: []
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/pattern_matching/match_statement/missing_colon.py"
+      - "tests/core/parser/invalid/python/indentation/pattern_matching/match_missing_indented_block.py"
+    invalid_evidence:
+      mode: "direct"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_match_stmt"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes:
+      - "Recovery pass: missing-colon and missing-indented-block fixtures pass exact Rust/Python diagnostics."
+      - "Rust match recovery is owned by parse_match_stmt."

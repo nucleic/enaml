@@ -1,0 +1,92 @@
+schema_version: 1
+peg:
+  rule: "shift_expr"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1338
+  end_line: 1345
+  ownership: "python"
+  return_type: null
+  memoized: false
+  body_sha256: "350e5a2b6507880624d0298178811078b2965020206c33b19ddc8f82361073d5"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 3
+  left_recursive: true
+  references:
+    - "shift_expr"
+    - "sum"
+  literals:
+    - "<<"
+    - ">>"
+  soft_keywords: []
+  ast_targets:
+    - "BinOp"
+    - "LShift"
+    - "RShift"
+  ast_references:
+    - "BinOp"
+    - "LShift"
+    - "RShift"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "pratt-infix"
+    confirmed: "pratt-infix"
+  parser:
+    entry: "parse_expression"
+    strategy: "pratt-infix"
+    binding_power: 10
+    associativity: "left"
+    expression_context: null
+  syntax:
+    nodes:
+      - "BINARY_EXPR"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+      - "KEYWORD"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+    follow_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "COMMA"
+      - "COLON"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/assignment/walrus_expression.py"
+      - "tests/core/parser/test_valid_files.py"
+      - "tests/core/parser/valid/python/expressions/binary_operators.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/expressions/subscripts/empty_subscript.py"
+    valid_evidence:
+      mode: "direct"
+    round_trip: true
+    precedence: true
+    version_gate: false
+  review:
+    owner: null
+    notes:
+      - "Hard Pratt pass: shared Rust binding power and associativity."

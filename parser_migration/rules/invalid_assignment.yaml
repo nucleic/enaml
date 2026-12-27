@@ -1,0 +1,76 @@
+schema_version: 1
+peg:
+  rule: "invalid_assignment"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1885
+  end_line: 1905
+  ownership: "python-recovery"
+  return_type: "NoReturn"
+  memoized: false
+  body_sha256: "f5b4c4801e52d9e0e67baf374862dac126e3bcf5196f8228a454aa08afe30875"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 6
+  left_recursive: false
+  references:
+    - "augassign"
+    - "expression"
+    - "invalid_ann_assign_target"
+    - "star_expressions"
+    - "star_named_expression"
+    - "star_named_expressions"
+    - "star_targets"
+    - "yield_expr"
+  literals:
+    - ","
+    - ":"
+    - "="
+  soft_keywords: []
+  ast_targets: []
+  ast_references: []
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "recovery"
+    confirmed: "recovery"
+  parser:
+    entry: "parse_assignment_or_expression"
+    strategy: "recovery"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes: []
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+    follow_tokens:
+      - "NEWLINE"
+      - "EOF"
+  recovery:
+    sync_tokens:
+      - "NEWLINE"
+      - "EOF"
+    diagnostic: "UnexpectedToken"
+  pyo3_conversion:
+    route: "no-ast"
+    reviewed: true
+  tests:
+    valid_fixtures: []
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/assignments/targets/yield_expression_target.py"
+    invalid_evidence:
+      mode: "direct"
+    valid_evidence:
+      mode: "legacy-coverage"
+      rule: "invalid_assignment"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes: []

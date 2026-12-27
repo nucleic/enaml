@@ -1,0 +1,13 @@
+[package]
+name = "enaml-lexer"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+encoding_rs = "0.8.35"
+logos = "0.16.1"
+
+[lib]
+name = "enaml_lexer"
+path = "src/lib.rs"

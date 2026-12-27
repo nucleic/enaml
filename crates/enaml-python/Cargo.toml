@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 pyo3 = { version = "0.30", features = ["extension-module"] }
+enaml-ast = { path = "../enaml-ast" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }

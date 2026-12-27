@@ -1,0 +1,89 @@
+schema_version: 1
+peg:
+  rule: "lambda_parameters"
+  file: "enaml/core/parser/enaml.gram"
+  start_line: 1439
+  end_line: 1453
+  ownership: "python"
+  return_type: "ast.arguments"
+  memoized: false
+  body_sha256: "ff0052046d43105457a84af267f39904d80c8e93e20e5d8ebfd8211b0db5bcaf"
+  previous_body_sha256: null
+grammar:
+  sha256: "197e582c68cea69c0fb6b4ad10f49281b1b5245d011a56e4b2a19350191f568c"
+  rule_count: 285
+evidence:
+  alternatives: 5
+  left_recursive: false
+  references:
+    - "lambda_param_no_default"
+    - "lambda_param_with_default"
+    - "lambda_slash_no_default"
+    - "lambda_slash_with_default"
+    - "lambda_star_etc"
+  literals: []
+  soft_keywords: []
+  ast_targets: []
+  ast_references:
+    - "arguments"
+  version_gates: []
+migration:
+  status: "implemented"
+  classification:
+    suggested: "list"
+    confirmed: "list"
+  parser:
+    entry: "parse_expression"
+    strategy: "list"
+    binding_power: null
+    associativity: null
+    expression_context: null
+  syntax:
+    nodes:
+      - "PARAM_LIST"
+    trivia_contract_reviewed: true
+    first_tokens:
+      - "NAME"
+      - "NUMBER"
+      - "STRING"
+      - "KEYWORD"
+      - "LPAREN"
+      - "LBRACKET"
+      - "LBRACE"
+    follow_tokens:
+      - "EOF"
+      - "NEWLINE"
+      - "COMMA"
+      - "COLON"
+      - "RPAREN"
+      - "RBRACKET"
+      - "RBRACE"
+  recovery:
+    sync_tokens: []
+    diagnostic: null
+  pyo3_conversion:
+    route: "direct-python-ast"
+    reviewed: true
+  tests:
+    valid_fixtures:
+      - "tests/core/parser/valid/python/lambdas.py"
+      - "tests/core/parser/test_valid_files.py"
+    invalid_fixtures:
+      - "tests/core/parser/invalid/python/fstrings/lambda_expression/lambda_expression_without_parentheses.py"
+    invalid_evidence:
+      mode: "owner"
+      enclosing_rule: "invalid_expression"
+      owner_rule: "invalid_expression"
+      fixtures:
+        - "tests/core/parser/invalid/python/fstrings/lambda_expression/lambda_expression_without_parentheses.py"
+    valid_evidence:
+      mode: "direct"
+      fixtures:
+        - "tests/core/parser/valid/python/lambdas.py"
+    round_trip: true
+    precedence: false
+    version_gate: false
+  review:
+    owner: null
+    notes:
+      - "Low/medium cycle pass: shared Rust owner and concrete traced fixture."

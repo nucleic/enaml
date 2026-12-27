@@ -1,0 +1,3 @@
+enamldef Main(Window):
+    attr value: int = 0
+    text :: self.value = int(text)

@@ -27,7 +27,6 @@ A few highlights of the framework:
     Examples <examples/index>
     API Reference <api_ref/index>
     Command Reference <cmd_ref/index>
-    Developer Notes <developer_notes/index>
 
 
 :doc:`get_started/index`
@@ -81,9 +80,3 @@ to the most definitive Enaml documentation: the source.
 --------------------
 
 Enaml includes a few console scripts to assist in development.
-
-:doc:`developer_notes/index`
-----------------------------
-
-Notes regarding the development of Enaml such as coding conventions and C
-extensions writing.

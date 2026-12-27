@@ -721,7 +721,7 @@ def add_decl_function(node, func, is_override):
     klass = node.klass
     if is_override:
         current = getattr(klass, name, None)
-        if not getattr(current, "_d_func", False):
+        if not getattr(current, "_d_func", False) and not callable(current):
             raise TypeError("'%s' is not a declarative function" % name)
     elif hasattr(klass, name):
         _override_fail(klass, name)

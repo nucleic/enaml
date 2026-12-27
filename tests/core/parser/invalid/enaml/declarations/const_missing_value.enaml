@@ -1,0 +1,4 @@
+# messages = ["invalid syntax"]
+# --- source ---
+template Main():
+    const value
