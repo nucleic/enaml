@@ -1,0 +1,11 @@
+[package]
+name = "enaml-formatter"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+encoding_rs = "0.8.44"
+enaml-lexer = { path = "../enaml-lexer" }
+enaml-parser = { path = "../enaml-parser" }
+enaml-syntax = { path = "../enaml-syntax" }

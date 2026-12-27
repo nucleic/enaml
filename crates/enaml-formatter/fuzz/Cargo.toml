@@ -1,0 +1,23 @@
+[package]
+name = "enaml-formatter-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+enaml-formatter = { path = ".." }
+enaml-parser = { path = "../../enaml-parser" }
+libfuzzer-sys = "0.4"
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "format_arbitrary_utf8"
+path = "fuzz_targets/format_arbitrary_utf8.rs"
+test = false
+doc = false
+bench = false

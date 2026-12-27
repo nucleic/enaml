@@ -1,3 +1,4 @@
 pytest
 pytest-cov
 pytest-qt
+ruff==0.17.0
