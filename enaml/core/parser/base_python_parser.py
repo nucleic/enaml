@@ -1,4 +1,4 @@
-8# --------------------------------------------------------------------------------------
+8  # --------------------------------------------------------------------------------------
 # Copyright (c) 2021-2026, Nucleic Development Team.
 #
 # Distributed under the terms of the Modified BSD License.
@@ -614,6 +614,23 @@ class BasePythonParser(Parser):
             else:
                 flattened.append(value)
         return flattened
+
+    def _build_fstring_format_spec(self, spec):
+        """Build a format spec and preserve CPython's trailing empty constant."""
+        values = self._flatten_joinedstr_values(spec)
+        if values and isinstance(values[-1], ast.FormattedValue):
+            end_lineno = values[-1].end_lineno
+            end_col_offset = values[-1].end_col_offset
+            values.append(
+                ast.Constant(
+                    value="",
+                    lineno=end_lineno,
+                    col_offset=end_col_offset,
+                    end_lineno=end_lineno,
+                    end_col_offset=end_col_offset,
+                )
+            )
+        return values
 
     def concatenate_strings(self, parts):
         """Concatenate multiple tokens and template-like literal AST nodes."""

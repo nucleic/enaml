@@ -1501,7 +1501,7 @@ fstring_conversion[int]:
 fstring_full_format_spec:
     | ':' spec=fstring_format_spec* {
         ast.JoinedStr(
-            values=self._flatten_joinedstr_values(spec),
+            values=self._build_fstring_format_spec(spec),
             LOCATIONS,
         )
      }
