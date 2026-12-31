@@ -126,6 +126,11 @@ storage_expr[enaml_ast.StorageExpr]:
             name=b.string, kind=a.string, typename=c, expr=e, LOCATIONS
         )
      }
+    | a=("attr" | "event") b=NAME ':' c=dec_primary d=string {
+        self.raise_syntax_error_known_location(
+            "storage typename must be an identifier or dotted name", d
+        )
+     }
 
 # --- ChildDef -------------------------------------------------------------------------
 
@@ -146,6 +151,11 @@ child_def[enaml_ast.ChildDef]:
             identifier=b.string,
             body=[x for x in c if not isinstance(x, ast.Pass)],
             LOCATIONS
+        )
+     }
+    | a=NAME ':' b=NAME !':' NEWLINE {
+        self.raise_syntax_error_known_location(
+            "expected ':' after child identifier", b
         )
      }
 
@@ -309,7 +319,7 @@ sync_decl_fundef:
 # --- Template -------------------------------------------------------------------------
 
 template[enaml_ast.Template]:
-    | a=[pragmas] "template" b=NAME '(' c=[template_params] ')' &&':' d=template_body {
+    | a=[pragmas] "template" b=NAME &&'(' c=[template_params] ')' &&':' d=template_body {
         self.validate_template(
             enaml_ast.Template(
                 name=b.string,
@@ -336,10 +346,18 @@ template_item:
     | template_simple_item
     | child_def
     | template_inst
+    | a=storage_expr {
+        self.raise_syntax_error_known_location("invalid template item", a)
+     }
 template_simple_item:
     | const_expr
     | 'pass' NEWLINE { ast.Pass(LOCATIONS)}
 template_params:
+    | a=template_param b=NAME {
+        self.raise_syntax_error(
+            "expected ',' between template parameters"
+        )
+     }
     | a=','.template_param+ b=[',' '*' c=NAME { c }] {
         enaml_ast.TemplateParameters(
             **self.validate_template_paramlist(a, b.string if b else "")

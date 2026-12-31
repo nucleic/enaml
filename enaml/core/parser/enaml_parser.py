@@ -294,7 +294,7 @@ class EnamlParser(Parser):
 
     @memoize
     def storage_expr(self) -> Optional[enaml_ast.StorageExpr]:
-        # storage_expr: ("attr" | "event") NAME [':' dec_primary] NEWLINE | ("attr" | "event") NAME [':' dec_primary] operator_expr
+        # storage_expr: ("attr" | "event") NAME [':' dec_primary] NEWLINE | ("attr" | "event") NAME [':' dec_primary] operator_expr | ("attr" | "event") NAME ':' dec_primary string
         mark = self._mark()
         tok = self._tokenizer.peek()
         start_lineno, start_col_offset = tok.start
@@ -335,11 +335,22 @@ class EnamlParser(Parser):
                 end_col_offset=end_col_offset,
             )
         self._reset(mark)
+        if (
+            (a := self._tmp_12())
+            and (b := self.name())
+            and (self.expect(":"))
+            and (c := self.dec_primary())
+            and (d := self.string())
+        ):
+            self.raise_syntax_error_known_location(
+                "storage typename must be an identifier or dotted name", d
+            )
+        self._reset(mark)
         return None
 
     @memoize
     def child_def(self) -> Optional[enaml_ast.ChildDef]:
-        # child_def: NAME ':' child_def_body | NAME ':' NAME ':' child_def_body
+        # child_def: NAME ':' child_def_body | NAME ':' NAME ':' child_def_body | NAME ':' NAME !':' NEWLINE
         mark = self._mark()
         tok = self._tokenizer.peek()
         start_lineno, start_col_offset = tok.start
@@ -373,6 +384,17 @@ class EnamlParser(Parser):
                 col_offset=start_col_offset,
                 end_lineno=end_lineno,
                 end_col_offset=end_col_offset,
+            )
+        self._reset(mark)
+        if (
+            (a := self.name())
+            and (self.expect(":"))
+            and (b := self.name())
+            and self.negative_lookahead(self.expect, ":")
+            and (self.expect("NEWLINE"))
+        ):
+            self.raise_syntax_error_known_location(
+                "expected ':' after child identifier", b
             )
         self._reset(mark)
         return None
@@ -745,7 +767,7 @@ class EnamlParser(Parser):
             (a := self.pragmas(),)
             and (self.expect("template"))
             and (b := self.name())
-            and (self.expect("("))
+            and (self.expect_forced(self.expect("("), "'(' after template name"))
             and (c := self.template_params(),)
             and (self.expect(")"))
             and (self.expect_forced(self.expect(":"), "':'"))
@@ -806,7 +828,7 @@ class EnamlParser(Parser):
 
     @memoize
     def template_item(self) -> Optional[Any]:
-        # template_item: template_simple_item | child_def | template_inst
+        # template_item: template_simple_item | child_def | template_inst | storage_expr
         mark = self._mark()
         if template_simple_item := self.template_simple_item():
             return template_simple_item
@@ -816,6 +838,9 @@ class EnamlParser(Parser):
         self._reset(mark)
         if template_inst := self.template_inst():
             return template_inst
+        self._reset(mark)
+        if storage_expr := self.storage_expr():
+            self.raise_syntax_error_known_location("invalid template item", storage_expr)
         self._reset(mark)
         return None
 
@@ -842,8 +867,13 @@ class EnamlParser(Parser):
 
     @memoize
     def template_params(self) -> Optional[Any]:
-        # template_params: ','.template_param+ [',' '*' NAME] | '*' NAME
+        # template_params: template_param NAME | ','.template_param+ [',' '*' NAME] | '*' NAME
         mark = self._mark()
+        if (a := self.template_param()) and (b := self.name()):
+            self.raise_syntax_error(
+                "expected ',' between template parameters"
+            )
+        self._reset(mark)
         if (a := self._gather_23()) and (b := self._tmp_25(),):
             return enaml_ast.TemplateParameters(
                 **self.validate_template_paramlist(a, b.string if b else "")
