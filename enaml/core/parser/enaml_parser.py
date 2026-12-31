@@ -5499,7 +5499,7 @@ class EnamlParser(Parser):
             tok = self._tokenizer.get_last_non_whitespace_token()
             end_lineno, end_col_offset = tok.end
             return ast.JoinedStr(
-                values=self._build_fstring_format_spec(spec),
+                values=self._flatten_joinedstr_values(spec),
                 lineno=start_lineno,
                 col_offset=start_col_offset,
                 end_lineno=end_lineno,
