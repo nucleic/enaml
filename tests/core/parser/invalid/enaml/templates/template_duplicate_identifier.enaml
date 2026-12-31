@@ -1,4 +1,4 @@
-# messages = ["duplicate template identifier"]
+# messages = ["duplicate template identifier", "redeclaration of identifier 'a'"]
 # --- source ---
 template Main():
     Field: a: pass

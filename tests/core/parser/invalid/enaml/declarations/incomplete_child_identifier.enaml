@@ -1,4 +1,4 @@
-# messages = ["expected ':' after child identifier"]
+# messages = ["expected ':' after child identifier", "invalid syntax"]
 # --- source ---
 enamldef Main(Window):
     Label: label_

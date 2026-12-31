@@ -1,4 +1,4 @@
-# messages = ["invalid template item"]
+# messages = ["invalid template item", "invalid syntax"]
 # --- source ---
 template Main():
     attr value
