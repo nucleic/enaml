@@ -853,6 +853,14 @@ class BasePythonParser(Parser):
             tok.end if sys.version_info >= (3, 12) or tok.type != 4 else tok.start,
         )
 
+    def raise_syntax_error_at_eof(self, message: str) -> NoReturn:
+        """Raise a syntax error at the physical end of an EOF source."""
+        tok = self._tokenizer.diagnose()
+        end = tok.end
+        if sys.version_info >= (3, 12):
+            end = (tok.end[0], tok.end[1] + 1)
+        raise self._build_syntax_error(message, tok.start, end)
+
     def raise_syntax_error_known_location(
         self, message: str, node: Union[ast.AST, tokenize.TokenInfo]
     ) -> NoReturn:

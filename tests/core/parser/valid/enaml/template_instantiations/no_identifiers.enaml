@@ -1,0 +1,9 @@
+template CommonStyles():
+    Style:
+        pass
+
+template Main():
+    CommonStyles():
+        pass
+    Style:
+        pass

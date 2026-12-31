@@ -8,6 +8,8 @@
 import io
 import os
 import tokenize
+import warnings
+from pathlib import Path
 from typing import Callable, Iterator, Optional, TextIO
 
 from pegen.tokenizer import Tokenizer
@@ -42,6 +44,33 @@ def _parse(
     return parser.parse("start")
 
 
+def _utf8_token_stream(
+    readline: Callable[[], str],
+) -> Iterator[tokenize.TokenInfo]:
+    lines = {}
+
+    def cached_readline():
+        line = readline()
+        if line:
+            lines[len(lines) + 1] = line
+        return line
+
+    def utf8_column(line_number: int, column: int) -> int:
+        line = lines.get(line_number, "")
+        return len(line[:column].encode("utf-8"))
+
+    for token in tokenize.generate_tokens(cached_readline):
+        start_line, start_column = token.start
+        end_line, end_column = token.end
+        yield tokenize.TokenInfo(
+            token.type,
+            token.string,
+            (start_line, utf8_column(start_line, start_column)),
+            (end_line, utf8_column(end_line, end_column)),
+            token.line,
+        )
+
+
 # filename is named so for backward compatibility
 def parse(
     source: str,
@@ -58,6 +87,50 @@ def parse(
     for sources existing in a file.
 
     """
+    warnings.warn(
+        "parse(source: str, ...) is deprecated; use parse_file(path, ...) "
+        "or parse_bytes(bytes, ...) instead",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     return _parse(
-        io.StringIO(source), filename, py_version, token_stream_factory, verbose
+        io.StringIO(source),
+        filename,
+        py_version,
+        token_stream_factory or _utf8_token_stream,
+        verbose,
+    )
+
+
+def parse_bytes(
+    source: bytes,
+    filename: str = "Enaml",
+    py_version: Optional[tuple] = None,
+    verbose: bool = False,
+) -> Module:
+    """Parse Enaml source from a byte string."""
+    encoding, _ = tokenize.detect_encoding(io.BytesIO(source).readline)
+    text = source.decode(encoding)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return _parse(
+        io.StringIO(text),
+        filename,
+        py_version,
+        _utf8_token_stream,
+        verbose,
+    )
+
+
+def parse_file(
+    path,
+    py_version: Optional[tuple] = None,
+    verbose: bool = False,
+) -> Module:
+    """Parse an Enaml source file through the lexer encoding boundary."""
+    path = Path(path)
+    return parse_bytes(
+        path.read_bytes(),
+        filename=str(path),
+        py_version=py_version,
+        verbose=verbose,
     )

@@ -4,7 +4,7 @@ import tokenize
 
 import pytest
 
-from enaml.core.parser import parse
+from enaml.core.parser import parse_bytes
 
 
 def test_invalid_fixtures_raise_matching_syntax_error(invalid_fixture):
@@ -14,8 +14,8 @@ def test_invalid_fixtures_raise_matching_syntax_error(invalid_fixture):
     )
 
     with pytest.raises(SyntaxError) as exc:
-        parse(
-            invalid_fixture.source,
+        parse_bytes(
+            invalid_fixture.source.encode("utf-8"),
             py_version=expectation.parser_version,
         )
 

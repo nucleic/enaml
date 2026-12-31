@@ -1,0 +1,4 @@
+# messages = ["invalid template item"]
+# --- source ---
+template Main():
+    attr value

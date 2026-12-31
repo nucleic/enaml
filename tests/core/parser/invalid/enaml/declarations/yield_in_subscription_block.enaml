@@ -1,0 +1,6 @@
+# messages = ["yield is not allowed"]
+# --- source ---
+enamldef Main(Window):
+    text <<
+        for i in range(10):
+            yield i
