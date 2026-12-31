@@ -1,4 +1,4 @@
-# messages = ["invalid syntax", "operator expression requires a value"]
+# messages = ["operator expression requires a value"]
 # --- source ---
 enamldef Main(Window):
     text =
