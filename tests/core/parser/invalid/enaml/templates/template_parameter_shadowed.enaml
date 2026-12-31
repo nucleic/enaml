@@ -1,0 +1,4 @@
+# messages = ["declaration of 'const Arg' shadows a parameter"]
+# --- source ---
+template Main(Arg):
+    const Arg = 12

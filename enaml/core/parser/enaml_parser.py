@@ -294,7 +294,7 @@ class EnamlParser(Parser):
 
     @memoize
     def storage_expr(self) -> Optional[enaml_ast.StorageExpr]:
-        # storage_expr: ("attr" | "event") NAME [':' dec_primary] NEWLINE | ("attr" | "event") NAME [':' dec_primary] operator_expr
+        # storage_expr: ("attr" | "event") NAME [':' dec_primary] NEWLINE | ("attr" | "event") NAME [':' dec_primary] operator_expr | ("attr" | "event") NAME ':' dec_primary string
         mark = self._mark()
         tok = self._tokenizer.peek()
         start_lineno, start_col_offset = tok.start
@@ -335,11 +335,22 @@ class EnamlParser(Parser):
                 end_col_offset=end_col_offset,
             )
         self._reset(mark)
+        if (
+            (a := self._tmp_12())
+            and (b := self.name())
+            and (self.expect(":"))
+            and (c := self.dec_primary())
+            and (d := self.string())
+        ):
+            self.raise_syntax_error_known_location(
+                "storage typename must be an identifier or dotted name", d
+            )
+        self._reset(mark)
         return None
 
     @memoize
     def child_def(self) -> Optional[enaml_ast.ChildDef]:
-        # child_def: NAME ':' child_def_body | NAME ':' NAME ':' child_def_body
+        # child_def: NAME ':' child_def_body | NAME ':' NAME ':' child_def_body | NAME ':' NAME !':' NEWLINE
         mark = self._mark()
         tok = self._tokenizer.peek()
         start_lineno, start_col_offset = tok.start
@@ -360,7 +371,7 @@ class EnamlParser(Parser):
             (a := self.name())
             and (self.expect(":"))
             and (b := self.name())
-            and (self.expect(":"))
+            and (self.expect_forced(self.expect(":"), "':'"))
             and (c := self.child_def_body())
         ):
             tok = self._tokenizer.get_last_non_whitespace_token()
@@ -745,7 +756,7 @@ class EnamlParser(Parser):
             (a := self.pragmas(),)
             and (self.expect("template"))
             and (b := self.name())
-            and (self.expect("("))
+            and (self.expect_forced(self.expect("("), "'(' after template name"))
             and (c := self.template_params(),)
             and (self.expect(")"))
             and (self.expect_forced(self.expect(":"), "':'"))
@@ -806,7 +817,7 @@ class EnamlParser(Parser):
 
     @memoize
     def template_item(self) -> Optional[Any]:
-        # template_item: template_simple_item | child_def | template_inst
+        # template_item: template_simple_item | child_def | template_inst | storage_expr
         mark = self._mark()
         if template_simple_item := self.template_simple_item():
             return template_simple_item
@@ -816,6 +827,11 @@ class EnamlParser(Parser):
         self._reset(mark)
         if template_inst := self.template_inst():
             return template_inst
+        self._reset(mark)
+        if storage_expr := self.storage_expr():
+            self.raise_syntax_error_known_location(
+                "invalid template item", storage_expr
+            )
         self._reset(mark)
         return None
 
@@ -842,8 +858,11 @@ class EnamlParser(Parser):
 
     @memoize
     def template_params(self) -> Optional[Any]:
-        # template_params: ','.template_param+ [',' '*' NAME] | '*' NAME
+        # template_params: template_param NAME | ','.template_param+ [',' '*' NAME] | '*' NAME
         mark = self._mark()
+        if (a := self.template_param()) and (b := self.name()):
+            self.raise_syntax_error("expected ',' between template parameters")
+        self._reset(mark)
         if (a := self._gather_23()) and (b := self._tmp_25(),):
             return enaml_ast.TemplateParameters(
                 **self.validate_template_paramlist(a, b.string if b else "")
@@ -1315,26 +1334,22 @@ class EnamlParser(Parser):
         ):
             tok = self._tokenizer.get_last_non_whitespace_token()
             end_lineno, end_col_offset = tok.end
-            return self.check_version(
-                (3, 6),
-                "Variable annotation syntax is",
-                ast.AnnAssign(
-                    target=ast.Name(
-                        id=a.string,
-                        ctx=Store,
-                        lineno=a.start[0],
-                        col_offset=a.start[1],
-                        end_lineno=a.end[0],
-                        end_col_offset=a.end[1],
-                    ),
-                    annotation=b,
-                    value=c,
-                    simple=1,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
+            return ast.AnnAssign(
+                target=ast.Name(
+                    id=a.string,
+                    ctx=Store,
+                    lineno=a.start[0],
+                    col_offset=a.start[1],
+                    end_lineno=a.end[0],
+                    end_col_offset=a.end[1],
                 ),
+                annotation=b,
+                value=c,
+                simple=1,
+                lineno=start_lineno,
+                col_offset=start_col_offset,
+                end_lineno=end_lineno,
+                end_col_offset=end_col_offset,
             )
         self._reset(mark)
         if (
@@ -1345,19 +1360,15 @@ class EnamlParser(Parser):
         ):
             tok = self._tokenizer.get_last_non_whitespace_token()
             end_lineno, end_col_offset = tok.end
-            return self.check_version(
-                (3, 6),
-                "Variable annotation syntax is",
-                ast.AnnAssign(
-                    target=a,
-                    annotation=b,
-                    value=c,
-                    simple=0,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                ),
+            return ast.AnnAssign(
+                target=a,
+                annotation=b,
+                value=c,
+                simple=0,
+                lineno=start_lineno,
+                col_offset=start_col_offset,
+                end_lineno=end_lineno,
+                end_col_offset=end_col_offset,
             )
         self._reset(mark)
         if (
@@ -1430,7 +1441,7 @@ class EnamlParser(Parser):
             return ast.Mult()
         self._reset(mark)
         if self.expect("@="):
-            return self.check_version((3, 5), "The '@' operator is", ast.MatMult())
+            return ast.MatMult()
         self._reset(mark)
         if self.expect("/="):
             return ast.Div()
@@ -1785,16 +1796,6 @@ class EnamlParser(Parser):
                     end_lineno=end_lineno,
                     end_col_offset=end_col_offset,
                 )
-                if self.py_version >= (3, 9)
-                else ast.ImportFrom(
-                    module=None,
-                    names=b,
-                    level=self.extract_import_level(a),
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                )
             )
         self._reset(mark)
         return None
@@ -1944,7 +1945,7 @@ class EnamlParser(Parser):
             return a
         self._reset(mark)
         if a := self._tmp_66():
-            return self.check_version((3, 9), "Generic decorator are", a)
+            return a
         self._reset(mark)
         return None
 
@@ -2149,39 +2150,17 @@ class EnamlParser(Parser):
         ):
             tok = self._tokenizer.get_last_non_whitespace_token()
             end_lineno, end_col_offset = tok.end
-            return (
-                self.check_version(
-                    (3, 5),
-                    "Async functions are",
-                    ast.AsyncFunctionDef(
-                        name=n.string,
-                        args=params or self.make_arguments(None, [], None, [], None),
-                        returns=a,
-                        body=b,
-                        type_comment=tc,
-                        type_params=t or [],
-                        lineno=start_lineno,
-                        col_offset=start_col_offset,
-                        end_lineno=end_lineno,
-                        end_col_offset=end_col_offset,
-                    ),
-                )
-                if sys.version_info >= (3, 12)
-                else self.check_version(
-                    (3, 5),
-                    "Async functions are",
-                    ast.AsyncFunctionDef(
-                        name=n.string,
-                        args=params or self.make_arguments(None, [], None, [], None),
-                        returns=a,
-                        body=b,
-                        type_comment=tc,
-                        lineno=start_lineno,
-                        col_offset=start_col_offset,
-                        end_lineno=end_lineno,
-                        end_col_offset=end_col_offset,
-                    ),
-                )
+            return ast.AsyncFunctionDef(
+                name=n.string,
+                args=params or self.make_arguments(None, [], None, [], None),
+                returns=a,
+                body=b,
+                type_comment=tc,
+                type_params=t or [],
+                lineno=start_lineno,
+                col_offset=start_col_offset,
+                end_lineno=end_lineno,
+                end_col_offset=end_col_offset,
             )
         self._reset(mark)
         return None
@@ -2208,22 +2187,14 @@ class EnamlParser(Parser):
             and (c := self._loop0_71(),)
             and (d := self.star_etc(),)
         ):
-            return self.check_version(
-                (3, 8),
-                "Positional only arguments are",
-                self.make_arguments(a, [], b, c, d),
-            )
+            return self.make_arguments(a, [], b, c, d)
         self._reset(mark)
         if (
             (a := self.slash_with_default())
             and (b := self._loop0_72(),)
             and (c := self.star_etc(),)
         ):
-            return self.check_version(
-                (3, 8),
-                "Positional only arguments are",
-                self.make_arguments(None, a, None, b, c),
-            )
+            return self.make_arguments(None, a, None, b, c)
         self._reset(mark)
         if (
             (a := self._loop1_73())
@@ -2680,20 +2651,16 @@ class EnamlParser(Parser):
         ):
             tok = self._tokenizer.get_last_non_whitespace_token()
             end_lineno, end_col_offset = tok.end
-            return self.check_version(
-                (3, 5),
-                "Async for loops are",
-                ast.AsyncFor(
-                    target=t,
-                    iter=ex,
-                    body=b,
-                    orelse=el or [],
-                    type_comment=tc,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                ),
+            return ast.AsyncFor(
+                target=t,
+                iter=ex,
+                body=b,
+                orelse=el or [],
+                type_comment=tc,
+                lineno=start_lineno,
+                col_offset=start_col_offset,
+                end_lineno=end_lineno,
+                end_col_offset=end_col_offset,
             )
         self._reset(mark)
         if cut:
@@ -2723,17 +2690,13 @@ class EnamlParser(Parser):
         ):
             tok = self._tokenizer.get_last_non_whitespace_token()
             end_lineno, end_col_offset = tok.end
-            return self.check_version(
-                (3, 9),
-                "Parenthesized with items",
-                ast.With(
-                    items=a,
-                    body=b,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                ),
+            return ast.With(
+                items=a,
+                body=b,
+                lineno=start_lineno,
+                col_offset=start_col_offset,
+                end_lineno=end_lineno,
+                end_col_offset=end_col_offset,
             )
         self._reset(mark)
         if (
@@ -2767,17 +2730,13 @@ class EnamlParser(Parser):
         ):
             tok = self._tokenizer.get_last_non_whitespace_token()
             end_lineno, end_col_offset = tok.end
-            return self.check_version(
-                (3, 9),
-                "Parenthesized with items",
-                ast.AsyncWith(
-                    items=a,
-                    body=b,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                ),
+            return ast.AsyncWith(
+                items=a,
+                body=b,
+                lineno=start_lineno,
+                col_offset=start_col_offset,
+                end_lineno=end_lineno,
+                end_col_offset=end_col_offset,
             )
         self._reset(mark)
         if (
@@ -2790,18 +2749,14 @@ class EnamlParser(Parser):
         ):
             tok = self._tokenizer.get_last_non_whitespace_token()
             end_lineno, end_col_offset = tok.end
-            return self.check_version(
-                (3, 5),
-                "Async with statements are",
-                ast.AsyncWith(
-                    items=a,
-                    body=b,
-                    type_comment=tc,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                ),
+            return ast.AsyncWith(
+                items=a,
+                body=b,
+                type_comment=tc,
+                lineno=start_lineno,
+                col_offset=start_col_offset,
+                end_lineno=end_lineno,
+                end_col_offset=end_col_offset,
             )
         self._reset(mark)
         if self.call_invalid_rules and (self.invalid_with_stmt()):
@@ -3098,21 +3053,17 @@ class EnamlParser(Parser):
         ):
             tok = self._tokenizer.get_last_non_whitespace_token()
             end_lineno, end_col_offset = tok.end
-            return self.check_version(
-                (3, 10),
-                "Pattern matching is",
-                ast.Tuple(
-                    elts=[value] + (values or []),
-                    ctx=Load,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                ),
+            return ast.Tuple(
+                elts=[value] + (values or []),
+                ctx=Load,
+                lineno=start_lineno,
+                col_offset=start_col_offset,
+                end_lineno=end_lineno,
+                end_col_offset=end_col_offset,
             )
         self._reset(mark)
         if e := self.named_expression():
-            return self.check_version((3, 10), "Pattern matching is", e)
+            return e
         self._reset(mark)
         return None
 
@@ -4360,24 +4311,20 @@ class EnamlParser(Parser):
         ):
             tok = self._tokenizer.get_last_non_whitespace_token()
             end_lineno, end_col_offset = tok.end
-            return self.check_version(
-                (3, 8),
-                "The ':=' operator is",
-                ast.NamedExpr(
-                    target=ast.Name(
-                        id=a.string,
-                        ctx=Store,
-                        lineno=a.start[0],
-                        col_offset=a.start[1],
-                        end_lineno=a.end[0],
-                        end_col_offset=a.end[1],
-                    ),
-                    value=b,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
+            return ast.NamedExpr(
+                target=ast.Name(
+                    id=a.string,
+                    ctx=Store,
+                    lineno=a.start[0],
+                    col_offset=a.start[1],
+                    end_lineno=a.end[0],
+                    end_col_offset=a.end[1],
                 ),
+                value=b,
+                lineno=start_lineno,
+                col_offset=start_col_offset,
+                end_lineno=end_lineno,
+                end_col_offset=end_col_offset,
             )
         self._reset(mark)
         if cut:
@@ -4837,18 +4784,14 @@ class EnamlParser(Parser):
         if (a := self.term()) and (self.expect("@")) and (b := self.factor()):
             tok = self._tokenizer.get_last_non_whitespace_token()
             end_lineno, end_col_offset = tok.end
-            return self.check_version(
-                (3, 5),
-                "The '@' operator is",
-                ast.BinOp(
-                    left=a,
-                    op=ast.MatMult(),
-                    right=b,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                ),
+            return ast.BinOp(
+                left=a,
+                op=ast.MatMult(),
+                right=b,
+                lineno=start_lineno,
+                col_offset=start_col_offset,
+                end_lineno=end_lineno,
+                end_col_offset=end_col_offset,
             )
         self._reset(mark)
         if factor := self.factor():
@@ -4936,16 +4879,12 @@ class EnamlParser(Parser):
         if (self.expect("await")) and (a := self.primary()):
             tok = self._tokenizer.get_last_non_whitespace_token()
             end_lineno, end_col_offset = tok.end
-            return self.check_version(
-                (3, 5),
-                "Await expressions are",
-                ast.Await(
-                    a,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                ),
+            return ast.Await(
+                a,
+                lineno=start_lineno,
+                col_offset=start_col_offset,
+                end_lineno=end_lineno,
+                end_col_offset=end_col_offset,
             )
         self._reset(mark)
         if primary := self.primary():
@@ -5038,40 +4977,13 @@ class EnamlParser(Parser):
         if (a := self._gather_123()) and (self.expect(","),):
             tok = self._tokenizer.get_last_non_whitespace_token()
             end_lineno, end_col_offset = tok.end
-            return (
-                ast.Tuple(
-                    elts=a,
-                    ctx=Load,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                )
-                if sys.version_info >= (3, 9)
-                else (
-                    ast.ExtSlice(
-                        dims=a,
-                        lineno=start_lineno,
-                        col_offset=start_col_offset,
-                        end_lineno=end_lineno,
-                        end_col_offset=end_col_offset,
-                    )
-                    if any(isinstance(e, ast.Slice) for e in a)
-                    else ast.Index(
-                        value=ast.Tuple(
-                            elts=[e.value for e in a],
-                            ctx=Load,
-                            lineno=start_lineno,
-                            col_offset=start_col_offset,
-                            end_lineno=end_lineno,
-                            end_col_offset=end_col_offset,
-                        ),
-                        lineno=start_lineno,
-                        col_offset=start_col_offset,
-                        end_lineno=end_lineno,
-                        end_col_offset=end_col_offset,
-                    )
-                )
+            return ast.Tuple(
+                elts=a,
+                ctx=Load,
+                lineno=start_lineno,
+                col_offset=start_col_offset,
+                end_lineno=end_lineno,
+                end_col_offset=end_col_offset,
             )
         self._reset(mark)
         return None
@@ -5101,17 +5013,7 @@ class EnamlParser(Parser):
             )
         self._reset(mark)
         if a := self.named_expression():
-            return (
-                a
-                if sys.version_info >= (3, 9) or isinstance(a, ast.Slice)
-                else ast.Index(
-                    value=a,
-                    lineno=a.lineno,
-                    col_offset=a.col_offset,
-                    end_lineno=a.end_lineno,
-                    end_col_offset=a.end_col_offset,
-                )
-            )
+            return a
         self._reset(mark)
         return None
 
@@ -5136,67 +5038,34 @@ class EnamlParser(Parser):
         if self.expect("True"):
             tok = self._tokenizer.get_last_non_whitespace_token()
             end_lineno, end_col_offset = tok.end
-            return (
-                ast.Constant(
-                    value=True,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                )
-                if sys.version_info >= (3, 9)
-                else ast.Constant(
-                    value=True,
-                    kind=None,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                )
+            return ast.Constant(
+                value=True,
+                lineno=start_lineno,
+                col_offset=start_col_offset,
+                end_lineno=end_lineno,
+                end_col_offset=end_col_offset,
             )
         self._reset(mark)
         if self.expect("False"):
             tok = self._tokenizer.get_last_non_whitespace_token()
             end_lineno, end_col_offset = tok.end
-            return (
-                ast.Constant(
-                    value=False,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                )
-                if sys.version_info >= (3, 9)
-                else ast.Constant(
-                    value=False,
-                    kind=None,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                )
+            return ast.Constant(
+                value=False,
+                lineno=start_lineno,
+                col_offset=start_col_offset,
+                end_lineno=end_lineno,
+                end_col_offset=end_col_offset,
             )
         self._reset(mark)
         if self.expect("None"):
             tok = self._tokenizer.get_last_non_whitespace_token()
             end_lineno, end_col_offset = tok.end
-            return (
-                ast.Constant(
-                    value=None,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                )
-                if sys.version_info >= (3, 9)
-                else ast.Constant(
-                    value=None,
-                    kind=None,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                )
+            return ast.Constant(
+                value=None,
+                lineno=start_lineno,
+                col_offset=start_col_offset,
+                end_lineno=end_lineno,
+                end_col_offset=end_col_offset,
             )
         self._reset(mark)
         if (
@@ -5209,23 +5078,12 @@ class EnamlParser(Parser):
         if a := self.number():
             tok = self._tokenizer.get_last_non_whitespace_token()
             end_lineno, end_col_offset = tok.end
-            return (
-                ast.Constant(
-                    value=ast.literal_eval(a.string),
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                )
-                if sys.version_info >= (3, 9)
-                else ast.Constant(
-                    value=ast.literal_eval(a.string),
-                    kind=None,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                )
+            return ast.Constant(
+                value=ast.literal_eval(a.string),
+                lineno=start_lineno,
+                col_offset=start_col_offset,
+                end_lineno=end_lineno,
+                end_col_offset=end_col_offset,
             )
         self._reset(mark)
         if (self.positive_lookahead(self.expect, "(")) and (
@@ -5246,23 +5104,12 @@ class EnamlParser(Parser):
         if self.expect("..."):
             tok = self._tokenizer.get_last_non_whitespace_token()
             end_lineno, end_col_offset = tok.end
-            return (
-                ast.Constant(
-                    value=Ellipsis,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                )
-                if sys.version_info >= (3, 9)
-                else ast.Constant(
-                    value=Ellipsis,
-                    kind=None,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                )
+            return ast.Constant(
+                value=Ellipsis,
+                lineno=start_lineno,
+                col_offset=start_col_offset,
+                end_lineno=end_lineno,
+                end_col_offset=end_col_offset,
             )
         self._reset(mark)
         return None
@@ -5485,25 +5332,13 @@ class EnamlParser(Parser):
         if a := self.name():
             tok = self._tokenizer.get_last_non_whitespace_token()
             end_lineno, end_col_offset = tok.end
-            return (
-                ast.arg(
-                    arg=a.string,
-                    annotation=None,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                )
-                if sys.version_info >= (3, 9)
-                else ast.arg(
-                    arg=a.string,
-                    annotation=None,
-                    type_comment=None,
-                    lineno=start_lineno,
-                    col_offset=start_col_offset,
-                    end_lineno=end_lineno,
-                    end_col_offset=end_col_offset,
-                )
+            return ast.arg(
+                arg=a.string,
+                annotation=None,
+                lineno=start_lineno,
+                col_offset=start_col_offset,
+                end_lineno=end_lineno,
+                end_col_offset=end_col_offset,
             )
         self._reset(mark)
         return None
@@ -5572,7 +5407,7 @@ class EnamlParser(Parser):
             tok = self._tokenizer.get_last_non_whitespace_token()
             end_lineno, end_col_offset = tok.end
             return ast.JoinedStr(
-                values=self._flatten_joinedstr_values(spec),
+                values=self._build_fstring_format_spec(spec),
                 lineno=start_lineno,
                 col_offset=start_col_offset,
                 end_lineno=end_lineno,
@@ -5914,11 +5749,7 @@ class EnamlParser(Parser):
             and (b := self.disjunction())
             and (c := self._loop0_155(),)
         ):
-            return self.check_version(
-                (3, 6),
-                "Async comprehensions are",
-                ast.comprehension(target=a, iter=b, ifs=c, is_async=1),
-            )
+            return ast.comprehension(target=a, iter=b, ifs=c, is_async=1)
         self._reset(mark)
         if cut:
             return None
@@ -7630,7 +7461,7 @@ class EnamlParser(Parser):
             and (self.expect(","))
             and (self.expect("NEWLINE"))
         ):
-            return self.raise_syntax_error(
+            return self.raise_syntax_error_at_eof(
                 "trailing comma not allowed without surrounding parentheses"
             )
         self._reset(mark)
@@ -7891,9 +7722,7 @@ class EnamlParser(Parser):
             and (self.subject_expr())
             and (self.negative_lookahead(self.expect, ":"))
         ):
-            return self.check_version(
-                (3, 10), "Pattern matching is", self.raise_syntax_error("expected ':'")
-            )
+            return self.raise_syntax_error("expected ':'")
         self._reset(mark)
         if (
             (a := self.expect("match"))
@@ -7902,12 +7731,8 @@ class EnamlParser(Parser):
             and (self.expect("NEWLINE"))
             and (self.negative_lookahead(self.expect, "INDENT"))
         ):
-            return self.check_version(
-                (3, 10),
-                "Pattern matching is",
-                self.raise_indentation_error(
-                    f"expected an indented block after 'match' statement on line {a.start[0]}"
-                ),
+            return self.raise_indentation_error(
+                f"expected an indented block after 'match' statement on line {a.start[0]}"
             )
         self._reset(mark)
         return None

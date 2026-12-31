@@ -1,0 +1,6 @@
+# messages = ["yield statement not allowed in a subscription block"]
+# --- source ---
+enamldef Main(Window):
+    text <<
+        for i in range(10):
+            yield i

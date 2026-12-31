@@ -1,0 +1,4 @@
+# messages = ["non-default argument follows default argument"]
+# --- source ---
+template Main(A=None, B):
+    pass

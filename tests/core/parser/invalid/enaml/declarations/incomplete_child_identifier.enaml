@@ -1,0 +1,4 @@
+# messages = ["expected ':'"]
+# --- source ---
+enamldef Main(Window):
+    Label: label_

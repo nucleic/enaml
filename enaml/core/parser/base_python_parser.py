@@ -1,4 +1,4 @@
-8# --------------------------------------------------------------------------------------
+# --------------------------------------------------------------------------------------
 # Copyright (c) 2021-2026, Nucleic Development Team.
 #
 # Distributed under the terms of the Modified BSD License.
@@ -615,6 +615,23 @@ class BasePythonParser(Parser):
                 flattened.append(value)
         return flattened
 
+    def _build_fstring_format_spec(self, spec):
+        """Build a format spec and preserve CPython's trailing empty constant."""
+        values = self._flatten_joinedstr_values(spec)
+        if values and isinstance(values[-1], ast.FormattedValue):
+            end_lineno = values[-1].end_lineno
+            end_col_offset = values[-1].end_col_offset
+            values.append(
+                ast.Constant(
+                    value="",
+                    lineno=end_lineno,
+                    col_offset=end_col_offset,
+                    end_lineno=end_lineno,
+                    end_col_offset=end_col_offset,
+                )
+            )
+        return values
+
     def concatenate_strings(self, parts):
         """Concatenate multiple tokens and template-like literal AST nodes."""
         start = end = None
@@ -852,6 +869,14 @@ class BasePythonParser(Parser):
             tok.start,
             tok.end if sys.version_info >= (3, 12) or tok.type != 4 else tok.start,
         )
+
+    def raise_syntax_error_at_eof(self, message: str) -> NoReturn:
+        """Raise a syntax error at the physical end of an EOF source."""
+        tok = self._tokenizer.diagnose()
+        end = tok.end
+        if sys.version_info >= (3, 12):
+            end = (tok.end[0], tok.end[1] + 1)
+        raise self._build_syntax_error(message, tok.start, end)
 
     def raise_syntax_error_known_location(
         self, message: str, node: Union[ast.AST, tokenize.TokenInfo]

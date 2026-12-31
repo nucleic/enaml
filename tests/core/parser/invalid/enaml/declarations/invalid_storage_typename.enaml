@@ -1,0 +1,7 @@
+# messages = ["storage typename must be"]
+# start = [2, 20]
+# end_line = 2
+# end_offset = 22
+# --- source ---
+enamldef Main(Window):
+    attr d: object ""

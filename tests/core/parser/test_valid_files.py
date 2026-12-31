@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from enaml.core.enaml_compiler import EnamlCompiler
-from enaml.core.parser import parse
+from enaml.core.parser import parse_file, parse_bytes
 
 VALID_DIR = Path(__file__).resolve().parent / "valid" / "enaml"
 PYTHON_VALID_DIR = Path(__file__).resolve().parent / "valid" / "python"
@@ -187,11 +187,13 @@ def _iter_enaml_fixtures():
 @pytest.mark.parametrize("path", _iter_python_snippets())
 def test_valid_python_fixtures_match_stdlib_ast(path):
     fixture_id = path.relative_to(PYTHON_VALID_DIR).as_posix()
-    source = path.read_text(encoding="utf-8")
+    source_bytes = path.read_bytes()
+    encoding, _ = tokenize.detect_encoding(io.BytesIO(source_bytes).readline)
+    source = source_bytes.decode(encoding)
     original = ast.parse(source)
 
     try:
-        enaml_ast = _unwrap_python_ast(parse(source))
+        enaml_ast = _unwrap_python_ast(parse_bytes(source_bytes, filename=str(path)))
     except Exception:
         temp = io.StringIO(source)
         print(f"Parsing failed for {fixture_id}:")
@@ -227,7 +229,8 @@ def test_valid_python_fixtures_match_stdlib_ast(path):
 )
 def test_valid_enaml_fixtures_parse_without_error(path):
     fixture_id = path.relative_to(VALID_DIR).as_posix()
-    source = path.read_text(encoding="utf-8")
+    source_bytes = path.read_bytes()
+    source = source_bytes.decode("utf-8")
     warning_context = (
         pytest.warns(SyntaxWarning, match="unhandled pragma")
         if "pragmas/" in fixture_id
@@ -236,7 +239,7 @@ def test_valid_enaml_fixtures_parse_without_error(path):
 
     with warning_context:
         try:
-            module = parse(source)
+            module = parse_file(path)
         except Exception:
             print(f"Parsing failed for {fixture_id}:")
             print(textwrap.indent(source, "  "))

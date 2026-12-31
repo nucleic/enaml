@@ -1,0 +1,2 @@
+enamldef Main(Window):
+    attr show_more: bool << flag == "b" or flag == "c"

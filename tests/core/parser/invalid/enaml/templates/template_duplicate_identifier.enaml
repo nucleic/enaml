@@ -1,0 +1,5 @@
+# messages = ["redeclaration of identifier 'a'"]
+# --- source ---
+template Main():
+    Field: a: pass
+    Foo(): a: pass
