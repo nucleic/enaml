@@ -1,4 +1,4 @@
-# messages = ["yield is not allowed"]
+# messages = ["yield statement not allowed in a subscription block"]
 # --- source ---
 enamldef Main(Window):
     text <<

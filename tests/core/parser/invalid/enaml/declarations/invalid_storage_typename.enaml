@@ -1,4 +1,4 @@
-# messages = ["storage typename must be"]
+# messages = ["invalid syntax"]
 # start = [2, 20]
 # end_line = 2
 # end_offset = 22

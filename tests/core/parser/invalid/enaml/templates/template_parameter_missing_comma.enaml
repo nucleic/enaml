@@ -1,4 +1,4 @@
-# messages = ["expected ',' between template parameters"]
+# messages = ["invalid syntax. Perhaps you forgot a comma?"]
 # --- source ---
 template Main(A B):
     pass
