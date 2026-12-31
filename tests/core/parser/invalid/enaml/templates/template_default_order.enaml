@@ -1,4 +1,4 @@
-# messages = ["parameter without a default follows parameter with a default", "non-default argument follows default argument"]
+# messages = ["parameter without a default follows parameter with a default"]
 # --- source ---
 template Main(A=None, B):
     pass
