@@ -8,7 +8,6 @@
 import io
 import os
 import tokenize
-import warnings
 from pathlib import Path
 from typing import Callable, Iterator, Optional, TextIO
 
@@ -87,12 +86,6 @@ def parse(
     for sources existing in a file.
 
     """
-    warnings.warn(
-        "parse(source: str, ...) is deprecated; use parse_file(path, ...) "
-        "or parse_bytes(bytes, ...) instead",
-        DeprecationWarning,
-        stacklevel=2,
-    )
     return _parse(
         io.StringIO(source),
         filename,

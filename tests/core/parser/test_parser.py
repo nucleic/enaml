@@ -21,13 +21,6 @@ def _is_stdlib_ast(node):
     return isinstance(node, ast.AST) and type(node).__module__ == "ast"
 
 
-def test_parse_str_is_deprecated_and_uses_text_compatibility(tmp_path):
-    source = "enamldef Main(Window):\n    attr value = 1\n"
-    with pytest.deprecated_call(match="parse\\(source: str"):
-        module = parse(source)
-    assert isinstance(module, enaml_ast.Module)
-
-
 def test_parse_file_and_parse_bytes_accept_utf8(tmp_path):
     source = "enamldef Main(Window):\n    attr name = 'café'\n"
     path = tmp_path / "utf8.enaml"
