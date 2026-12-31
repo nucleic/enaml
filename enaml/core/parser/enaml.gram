@@ -145,17 +145,12 @@ child_def[enaml_ast.ChildDef]:
             LOCATIONS
         )
      }
-    | a=NAME ':' b=NAME ':' c=child_def_body {
+    | a=NAME ':' b=NAME &&':' c=child_def_body {
         enaml_ast.ChildDef(
             typename=a.string,
             identifier=b.string,
             body=[x for x in c if not isinstance(x, ast.Pass)],
             LOCATIONS
-        )
-     }
-    | a=NAME ':' b=NAME !':' NEWLINE {
-        self.raise_syntax_error_known_location(
-            "expected ':' after child identifier", b
         )
      }
 

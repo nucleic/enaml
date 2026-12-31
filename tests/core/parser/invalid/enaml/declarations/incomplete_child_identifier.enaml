@@ -1,4 +1,4 @@
-# messages = ["expected ':' after child identifier"]
+# messages = ["expected ':'"]
 # --- source ---
 enamldef Main(Window):
     Label: label_

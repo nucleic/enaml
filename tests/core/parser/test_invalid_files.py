@@ -38,4 +38,3 @@ def test_invalid_fixtures_raise_matching_syntax_error(invalid_fixture):
         assert getattr(error, "end_lineno", None) == expectation.end_line
     if expectation.end_offset is not None:
         assert getattr(error, "end_offset", None) == expectation.end_offset
-

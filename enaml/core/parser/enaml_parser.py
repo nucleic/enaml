@@ -371,7 +371,7 @@ class EnamlParser(Parser):
             (a := self.name())
             and (self.expect(":"))
             and (b := self.name())
-            and (self.expect(":"))
+            and (self.expect_forced(self.expect(":"), "':'"))
             and (c := self.child_def_body())
         ):
             tok = self._tokenizer.get_last_non_whitespace_token()
@@ -384,17 +384,6 @@ class EnamlParser(Parser):
                 col_offset=start_col_offset,
                 end_lineno=end_lineno,
                 end_col_offset=end_col_offset,
-            )
-        self._reset(mark)
-        if (
-            (a := self.name())
-            and (self.expect(":"))
-            and (b := self.name())
-            and self.negative_lookahead(self.expect, ":")
-            and (self.expect("NEWLINE"))
-        ):
-            self.raise_syntax_error_known_location(
-                "expected ':' after child identifier", b
             )
         self._reset(mark)
         return None
@@ -840,7 +829,9 @@ class EnamlParser(Parser):
             return template_inst
         self._reset(mark)
         if storage_expr := self.storage_expr():
-            self.raise_syntax_error_known_location("invalid template item", storage_expr)
+            self.raise_syntax_error_known_location(
+                "invalid template item", storage_expr
+            )
         self._reset(mark)
         return None
 
@@ -870,9 +861,7 @@ class EnamlParser(Parser):
         # template_params: template_param NAME | ','.template_param+ [',' '*' NAME] | '*' NAME
         mark = self._mark()
         if (a := self.template_param()) and (b := self.name()):
-            self.raise_syntax_error(
-                "expected ',' between template parameters"
-            )
+            self.raise_syntax_error("expected ',' between template parameters")
         self._reset(mark)
         if (a := self._gather_23()) and (b := self._tmp_25(),):
             return enaml_ast.TemplateParameters(
